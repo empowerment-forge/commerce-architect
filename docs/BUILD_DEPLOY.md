@@ -142,6 +142,13 @@ to `develop` also publishes and deploys the validated images for development
 acceptance. Merging `develop` to `main` is a promotion event: it must reuse the
 exact tested image digests and must not rebuild the application images.
 
+All application changes enter `develop` before `main`. Production releases use
+pull requests from `develop` to `main` and a regular merge commit that preserves
+the release branch's ancestry. Do not squash or rebase a release pull request.
+Feature pull requests targeting `develop` may use the repository's established
+merge conventions. The immutable artifact pin and production approval controls
+remain required for every release.
+
 An explicitly selected feature-branch manual dispatch may publish a backend
 image only after the same exact-image validation and security scan succeeds.
 The workflow requires the caller to pin the full feature commit SHA and emits an
