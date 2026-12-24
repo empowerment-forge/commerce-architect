@@ -36,14 +36,26 @@ env:
 jobs:
   release-validation:
     if: >-
-      github.event.action != 'closed' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event_name == 'pull_request' &&
+      github.event.action != 'closed'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: read
 
     steps:
+      - name: Require same-repository develop source
+        env:
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "${PR_HEAD_REF}" != "develop" ] || [ "${PR_HEAD_REPO}" != "${BASE_REPO}" ]; then
+            echo "Production PRs must originate from this repository's develop branch."
+            exit 1
+          fi
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -61,14 +73,9 @@ jobs:
         id: pin
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          if [ "${PR_HEAD_REF}" != "develop" ]; then
-            echo "Non-release workflow PR; immutable artifact pin validation is not applicable."
-            exit 0
-          fi
           marker='<!-- commerce-production-pin:v1 -->'
           if [ "$(grep --fixed-strings --count "${marker}" <<<"${PR_BODY}")" -ne 1 ]; then
             echo "The release PR body must contain exactly one production artifact pin marker."
@@ -104,7 +111,6 @@ jobs:
           echo "record_digest=${record_digest}" >>"${GITHUB_OUTPUT}"
 
       - name: Validate pinned promotion record and images
-        if: github.event.pull_request.head.ref == 'develop'
         env:
           RECORD_DIGEST: ${{ steps.pin.outputs.record_digest }}
           SOURCE_SHA: ${{ steps.pin.outputs.source_sha }}
