@@ -299,30 +299,31 @@ class LogoutView(APIView):
         return response
 
 
+def account_representation(user):
+    email_verified, verified_at = verification_metadata(user)
+    phone = (
+        AccountProfile.objects.filter(user=user)
+        .values_list("phone", flat=True)
+        .first()
+        or ""
+    )
+    return {
+        "id": user.id,
+        "username": user.username,
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "phone": phone,
+        "email": user.email,
+        "email_verified": email_verified,
+        "email_verified_at": verified_at,
+    }
+
+
 class MeView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        email_verified, verified_at = verification_metadata(request.user)
-        phone = (
-            AccountProfile.objects.filter(user=request.user)
-            .values_list("phone", flat=True)
-            .first()
-            or ""
-        )
-        return Response(
-            {
-                "id": request.user.id,
-                "username": request.user.username,
-                "first_name": request.user.first_name,
-                "last_name": request.user.last_name,
-                "phone": phone,
-                "email": request.user.email,
-                "email_verified": email_verified,
-                "email_verified_at": verified_at,
-            },
-            status=status.HTTP_200_OK,
-        )
+        return Response(account_representation(request.user), status=status.HTTP_200_OK)
 
     def patch(self, request):
         serializer = AccountIdentitySerializer(
@@ -333,19 +334,8 @@ class MeView(APIView):
         )
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
-        phone = (
-            AccountProfile.objects.filter(user=user)
-            .values_list("phone", flat=True)
-            .first()
-            or ""
-        )
         return Response(
-            {
-                "first_name": user.first_name,
-                "last_name": user.last_name,
-                "phone": phone,
-                "detail": "Personal information updated.",
-            }
+            {**account_representation(user), "detail": "Personal information updated."}
         )
 
 
