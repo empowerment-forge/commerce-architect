@@ -31,6 +31,7 @@ class AccountSecurityState(models.Model):
         User, on_delete=models.CASCADE, related_name="security_state"
     )
     session_generation = models.PositiveBigIntegerField(default=0)
+    operator_reauthentication_attempts = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
