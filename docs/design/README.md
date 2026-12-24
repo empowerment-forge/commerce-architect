@@ -11,7 +11,7 @@ This directory is the repository home for stable design records and approved imp
 
 The original plan is preserved exactly as authored, including its historical draft status and local paths. A packet's historical contract is distinct from implementation and acceptance evidence. Future work is not authorized merely by being listed in the plan.
 
-## Existing Authentication records
+## Authentication
 
 Authentication is an independent platform foundation, not an Organization operator role or a commerce capability. Its existing documents already separate requirements, current architecture, and acceptance testing:
 
@@ -24,7 +24,7 @@ Authentication is an independent platform foundation, not an Organization operat
 | Password recovery UAT | [UAT_PASSWORD_RECOVERY.md](../uat-testing/UAT_PASSWORD_RECOVERY.md) |
 | Account identity, profile, email and password management UAT | [UAT_AUTH_IDENTITY_PROFILE.md](../uat-testing/UAT_AUTH_IDENTITY_PROFILE.md) |
 
-A subsequent documentation-only reconciliation can establish an authentication design directory with stable links and traceability for these existing requirements. Do not replace historical assignments with reverse-engineered requirements or equate a UAT checklist with evidence of completed acceptance.
+The [authentication design and traceability index](authentication/README.md) maps these records by workflow and records historical differences and open documentation gaps. Do not replace historical assignments with reverse-engineered requirements or equate a UAT checklist with evidence of completed acceptance.
 
 ## Documentation lifecycle
 
