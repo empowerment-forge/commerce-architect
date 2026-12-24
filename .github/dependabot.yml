@@ -4,9 +4,20 @@ updates:
     directory: /frontend
     target-branch: develop
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 2
     groups:
-      routine-npm-updates:
+      routine-npm-runtime:
+        # Keep React, React DOM, and their TypeScript declarations together.
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
+        update-types:
+          - minor
+          - patch
+      routine-npm-tooling:
         patterns:
           - "*"
         update-types:
@@ -21,9 +32,20 @@ updates:
     directory: /backend
     target-branch: develop
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 2
     groups:
-      routine-pip-updates:
+      routine-pip-test-tooling:
+        # The shared requirements file contains runtime and test dependencies.
+        patterns:
+          - "pytest*"
+          - "iniconfig"
+          - "pluggy"
+          - "pygments"
+        update-types:
+          - minor
+          - patch
+      routine-pip-runtime:
         patterns:
           - "*"
         update-types:
@@ -38,7 +60,8 @@ updates:
     directory: /
     target-branch: develop
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 1
     groups:
       routine-actions-updates:
         patterns:
