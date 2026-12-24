@@ -1,0 +1,31 @@
+name: Trusted release source
+
+on:
+  pull_request_target:
+    branches:
+      - main
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - edited
+      - ready_for_review
+
+# No checkout, external actions, caches, deployment credentials or PR code.
+permissions: {}
+
+jobs:
+  release-source-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require same-repository develop source
+        env:
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "${PR_HEAD_REF}" != "develop" ] || [ "${PR_HEAD_REPO}" != "${BASE_REPO}" ]; then
+            echo "Production PRs must originate from this repository's develop branch."
+            exit 1
+          fi
