@@ -121,3 +121,43 @@ def test_audit_row_is_read_only_and_active_superuser_only_in_admin():
     assert model_admin.has_module_permission(request)
     assert not model_admin.has_view_permission(inactive_request)
     assert admin.site.is_registered(OrganizationAuditEvent)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "key",
+    ["passwordHash", "authToken", "verificationToken", "cardNumber", "APISecret",
+     "payment.card_number", "session-id", "credential"],
+)
+@pytest.mark.parametrize("state_field", ["before_state", "after_state"])
+def test_audit_rejects_nested_credential_key_variants(key, state_field):
+    organization = Organization.objects.create(name="Audit Key Safety")
+    actor = verified_user("audit-key-safety")
+    with pytest.raises(ValueError, match="credential-like key"):
+        with transaction.atomic():
+            append_audit_event(
+                organization=organization,
+                actor=actor,
+                action="organization.settings.updated",
+                target_type="organization_settings",
+                target_identifier="settings",
+                **{state_field: {"nested": [{key: "do-not-store"}]}},
+            )
+    assert OrganizationAuditEvent.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_audit_retains_non_sensitive_camel_case_keys():
+    organization = Organization.objects.create(name="Audit Safe Keys")
+    actor = verified_user("audit-safe-keys")
+    state = {"displayName": "Example", "nested": [{"capabilityEnabled": True}]}
+    with transaction.atomic():
+        event = append_audit_event(
+            organization=organization,
+            actor=actor,
+            action="organization.settings.updated",
+            target_type="organization_settings",
+            target_identifier="settings",
+            after_state=state,
+        )
+    assert event.after_state == state

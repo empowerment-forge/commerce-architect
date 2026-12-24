@@ -1,5 +1,6 @@
 """Allowlisted append-only Organization audit events."""
 
+import re
 from uuid import UUID, uuid4
 
 from django.db import transaction
@@ -42,8 +43,11 @@ _FORBIDDEN_STATE_KEY_PARTS = frozenset(
 def _assert_safe_state(value):
     if isinstance(value, dict):
         for key, child in value.items():
-            normalized = str(key).casefold().replace("-", "_")
-            if any(part in normalized.split("_") for part in _FORBIDDEN_STATE_KEY_PARTS):
+            # Split acronym and camelCase boundaries before case-folding.
+            normalized = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", str(key))
+            normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", normalized)
+            key_parts = re.split(r"[^a-z0-9]+", normalized.casefold())
+            if _FORBIDDEN_STATE_KEY_PARTS.intersection(key_parts):
                 raise ValueError("Audit state contains a credential-like key.")
             _assert_safe_state(child)
     elif isinstance(value, (list, tuple)):

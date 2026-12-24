@@ -24,6 +24,7 @@ from .serializers import (
     SessionTokenRefreshSerializer,
     VerifyEmailSerializer,
 )
+from .throttling import OperatorReauthenticationThrottle
 from .services import (
     InvalidCurrentPassword,
     change_password_and_revoke_sessions,
@@ -383,8 +384,7 @@ class PasswordChangeView(APIView):
 
 class ReauthenticateView(APIView):
     permission_classes = [permissions.IsAuthenticated]
-    throttle_classes = [ScopedRateThrottle]
-    throttle_scope = "operator_reauthentication"
+    throttle_classes = [OperatorReauthenticationThrottle]
 
     def post(self, request):
         serializer = ReauthenticationSerializer(data=request.data)

@@ -1,0 +1,47 @@
+"""Account-wide, durable throttling for operator password reauthentication."""
+
+from django.db import transaction
+from rest_framework.throttling import UserRateThrottle
+
+from .models import AccountSecurityState
+
+
+class OperatorReauthenticationThrottle(UserRateThrottle):
+    """Preserve the configured rolling rate across Gunicorn workers and replicas.
+
+    Serialize each reservation on the account's existing security-state row.
+    Keep only the bounded history required by DRF's rolling-window calculation.
+    As before, every authenticated request to this endpoint consumes an attempt.
+    """
+
+    scope = "operator_reauthentication"
+
+    def allow_request(self, request, view):
+        if self.rate is None:
+            return True
+        if not request.user.is_authenticated:
+            self.history = []
+            self.now = self.timer()
+            return False
+
+        with transaction.atomic():
+            security, _ = AccountSecurityState.objects.select_for_update().get_or_create(
+                user_id=request.user.pk
+            )
+            self.now = self.timer()
+            cutoff = self.now - self.duration
+            self.history = sorted(
+                (
+                    attempt
+                    for attempt in security.operator_reauthentication_attempts
+                    if attempt > cutoff
+                ),
+                reverse=True,
+            )
+            if len(self.history) >= self.num_requests:
+                return False
+
+            self.history.insert(0, self.now)
+            security.operator_reauthentication_attempts = self.history
+            security.save(update_fields=["operator_reauthentication_attempts"])
+            return True

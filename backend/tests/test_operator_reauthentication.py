@@ -1,8 +1,10 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from django.core.cache import cache
+from django.db import close_old_connections, connections
 from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -10,6 +12,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from accounts.models import AccountSecurityState
 from accounts.serializers import SessionTokenObtainPairSerializer
 from accounts.services import change_password_and_revoke_sessions
+from accounts.throttling import OperatorReauthenticationThrottle
 from organizations.authorization import OperatorAuthorizationDenied, resolve_operator_authorization
 from organizations.models import Organization, OrganizationMembership
 from organizations.permissions import ORGANIZATION_CAPABILITIES_MANAGE
@@ -87,16 +90,20 @@ def test_correct_password_returns_opaque_five_minute_proof(owner_context):
 @pytest.mark.django_db
 def test_wrong_password_is_rejected_and_failures_are_throttled(owner_context):
     organization, user = owner_context
-    cache.clear()
-    client = authenticated_client(user)
     payload = {
         "organization_id": organization.pk,
         "purpose": RECENT_AUTHENTICATION_PURPOSE,
         "password": "wrong-password",
     }
-    responses = [client.post("/api/auth/reauthenticate/", payload, format="json") for _ in range(6)]
+    responses = [
+        authenticated_client(user, session_id=f"attempt-session-{index}").post(
+            "/api/auth/reauthenticate/", payload, format="json"
+        )
+        for index in range(6)
+    ]
     assert [response.status_code for response in responses[:5]] == [400] * 5
     assert responses[5].status_code == 429
+    assert len(AccountSecurityState.objects.get(user=user).operator_reauthentication_attempts) == 5
 
 
 @pytest.mark.django_db
@@ -216,3 +223,40 @@ def test_refresh_preserves_session_id_and_proof_does_not_elevate_permissions(own
             organization.pk,
             ORGANIZATION_CAPABILITIES_MANAGE,
         )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_reauthentication_throttle_serializes_concurrent_account_attempts():
+    user = verified_user("reauth-concurrent")
+    AccountSecurityState.objects.get_or_create(user=user)
+    barrier = Barrier(6)
+
+    def attempt():
+        close_old_connections()
+        try:
+            barrier.wait(timeout=15)
+            throttle = OperatorReauthenticationThrottle()
+            return throttle.allow_request(SimpleNamespace(user=user), None)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(lambda _: attempt(), range(6)))
+    assert results.count(True) == 5
+    assert results.count(False) == 1
+    assert len(AccountSecurityState.objects.get(user=user).operator_reauthentication_attempts) == 5
+
+
+@pytest.mark.django_db
+def test_reauthentication_throttle_expires_history_and_isolates_accounts():
+    user = verified_user("reauth-expiry")
+    other = verified_user("reauth-other")
+    request = SimpleNamespace(user=user)
+    with patch.object(OperatorReauthenticationThrottle, "timer", staticmethod(lambda: 1000.0)):
+        assert all(OperatorReauthenticationThrottle().allow_request(request, None) for _ in range(5))
+        assert not OperatorReauthenticationThrottle().allow_request(request, None)
+        assert OperatorReauthenticationThrottle().allow_request(SimpleNamespace(user=other), None)
+
+    with patch.object(OperatorReauthenticationThrottle, "timer", staticmethod(lambda: 1061.0)):
+        assert OperatorReauthenticationThrottle().allow_request(request, None)
+    assert AccountSecurityState.objects.get(user=user).operator_reauthentication_attempts == [1061.0]
