@@ -867,7 +867,7 @@ Apply and reset while Product Commerce is disabled are denied; enabling while
 presentation remains hidden provides a deliberate preparation path. A mere
 hide/show action is not a soft reset; the latter changes Product active flags.
 
-The broader [Catalog Portability working specification](../../../drafts/catalog-portability/catalog-portability-v1.md)
+The broader [Catalog Portability working specification](../../catalog-portability/v1.0/catalog-portability-v1.md)
 is contextual design material, not evidence that its future packets exist.
 Its installation CLI trusts OS/execution credentials, not OrganizationMembership;
 adding an `--actor` option would not authenticate a merchant. Known invocation

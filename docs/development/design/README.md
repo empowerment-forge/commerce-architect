@@ -1,6 +1,6 @@
 # Commerce Architect design documentation
 
-This directory is the repository home for stable design records and approved implementation contracts. Existing drafts and historical prompts remain in their original locations unless separately reconciled.
+This directory is the repository home for stable design records and approved implementation contracts.
 
 ## Operator Experience
 
@@ -10,6 +10,10 @@ This directory is the repository home for stable design records and approved imp
 - [OP-02 — Audit and recent-authentication primitives](operator-experience/requirements/OP-02.md)
 
 The original plan is preserved exactly as authored, including its historical draft status and local paths. A packet's historical contract is distinct from implementation and acceptance evidence. Future work is not authorized merely by being listed in the plan.
+
+## Catalog Portability
+
+[CATALOG_PORTABILITY.md](../../CATALOG_PORTABILITY.md) is the authoritative reference. The [v1.0 archive](../archive/catalog-portability/v1.0/README.md) preserves the historical drafts.
 
 ## Authentication
 
@@ -29,8 +33,8 @@ The [authentication design and traceability index](authentication/README.md) map
 ## Documentation lifecycle
 
 - Business exploration and design feedstock may remain outside the repository.
-- `docs/development/drafts/`: proposals, decisions under review, and planning material.
 - `docs/development/design/`: stable design records and individually authorized packet contracts; distinguish approved requirements from proposed future design and observed runtime behavior.
+- `docs/development/archive/`: historical design records and drafts.
 - `docs/development/ai-prompts/`: historical implementation assignments, retained for provenance.
 - `docs/uat-testing/`: manual acceptance procedures and any recorded results.
 
