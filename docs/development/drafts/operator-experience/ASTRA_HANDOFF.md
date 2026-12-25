@@ -11,7 +11,7 @@ and not implementation authority.
 - `origin/develop`: T11 merge `c79301a`
 - The branch was reconciled by merging `origin/develop`; no draft content was
   rewritten and no merge into `develop` occurred.
-- Unique branch work remains documentation only under `docs/drafts/`.
+- Unique branch work remains documentation only under `docs/development/drafts/`.
 
 ## Implemented operator-related foundations
 
@@ -34,13 +34,13 @@ context switching, or operator authorization service was found.
 ## Existing design material
 
 The operator proposal and decisions remain under
-`docs/drafts/operator-experience/`. Existing identity, platform philosophy,
+`docs/development/drafts/operator-experience/`. Existing identity, platform philosophy,
 historical architecture, UX, and catalog documents provide context but do not
 implement delegated operator authorization. The preserved Catalog Portability
 materials are:
 
-- `docs/drafts/catalog-portability/catalog-portability-v1.md`
-- `docs/drafts/catalog-portability/t08-media-implementation-contract.md`
+- `docs/development/drafts/catalog-portability/catalog-portability-v1.md`
+- `docs/development/drafts/catalog-portability/t08-media-implementation-contract.md`
 - `docs/CATALOG_PORTABILITY.md` as the separate current committed contract
 
 ## Important baseline differences

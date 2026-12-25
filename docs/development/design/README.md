@@ -17,21 +17,21 @@ Authentication is an independent platform foundation, not an Organization operat
 
 | Concern | Existing documentation |
 | --- | --- |
-| Current account/session architecture, JWT, registration, verification and recovery | [USERAUTH_ARCHITECTURE.md](../USERAUTH_ARCHITECTURE.md) |
+| Current account/session architecture, JWT, registration, verification and recovery | [USERAUTH_ARCHITECTURE.md](../../USERAUTH_ARCHITECTURE.md) |
 | Registration and email verification historical implementation assignment | [auth-registration-verification.md](../ai-prompts/auth-registration-verification.md) |
 | Password recovery historical implementation assignment | [auth-password-recovery.md](../ai-prompts/auth-password-recovery.md) |
-| Registration, verification, login, logout and session UAT | [UAT_REGISTRATION_VERIFICATION.md](../uat-testing/UAT_REGISTRATION_VERIFICATION.md) |
-| Password recovery UAT | [UAT_PASSWORD_RECOVERY.md](../uat-testing/UAT_PASSWORD_RECOVERY.md) |
-| Account identity, profile, email and password management UAT | [UAT_AUTH_IDENTITY_PROFILE.md](../uat-testing/UAT_AUTH_IDENTITY_PROFILE.md) |
+| Registration, verification, login, logout and session UAT | [UAT_REGISTRATION_VERIFICATION.md](../../uat-testing/UAT_REGISTRATION_VERIFICATION.md) |
+| Password recovery UAT | [UAT_PASSWORD_RECOVERY.md](../../uat-testing/UAT_PASSWORD_RECOVERY.md) |
+| Account identity, profile, email and password management UAT | [UAT_AUTH_IDENTITY_PROFILE.md](../../uat-testing/UAT_AUTH_IDENTITY_PROFILE.md) |
 
 The [authentication design and traceability index](authentication/README.md) maps these records by workflow and records historical differences and open documentation gaps. Do not replace historical assignments with reverse-engineered requirements or equate a UAT checklist with evidence of completed acceptance.
 
 ## Documentation lifecycle
 
 - Business exploration and design feedstock may remain outside the repository.
-- `docs/drafts/`: proposals, decisions under review, and planning material.
-- `docs/design/`: stable design records and individually authorized packet contracts; distinguish approved requirements from proposed future design and observed runtime behavior.
-- `docs/ai-prompts/`: historical implementation assignments, retained for provenance.
+- `docs/development/drafts/`: proposals, decisions under review, and planning material.
+- `docs/development/design/`: stable design records and individually authorized packet contracts; distinguish approved requirements from proposed future design and observed runtime behavior.
+- `docs/development/ai-prompts/`: historical implementation assignments, retained for provenance.
 - `docs/uat-testing/`: manual acceptance procedures and any recorded results.
 
 Before handing a new packet to an implementation agent, commit its requirements, explicit non-goals, acceptance criteria and predecessor dependencies. Record implementation PRs and test evidence separately. A code merge is not itself a requirement approval or independent acceptance.

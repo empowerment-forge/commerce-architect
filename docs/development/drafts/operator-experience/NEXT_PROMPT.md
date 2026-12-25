@@ -14,12 +14,12 @@ Do NOT merge the branch.
 
 Keep all work under:
 
-docs/drafts/operator-experience/
+docs/development/drafts/operator-experience/
 
 The current working documents are:
 
-docs/drafts/operator-experience/OPERATOR_EXPERIENCE_AUTHORIZATION.md
-docs/drafts/operator-experience/DECISIONS.md
+docs/development/drafts/operator-experience/OPERATOR_EXPERIENCE_AUTHORIZATION.md
+docs/development/drafts/operator-experience/DECISIONS.md
 
 These remain drafts until explicitly promoted later.
 
@@ -29,7 +29,7 @@ PRIMARY GOAL
 
 Reconcile the current operator-experience draft against the actual repository state, including develop and any relevant local branches/worktrees, and determine whether the design is mature enough to promote into:
 
-docs/design/operator-experience/
+docs/development/design/operator-experience/
 
 The review should answer:
 
@@ -195,7 +195,7 @@ PROMOTION READINESS
 At the end, classify the draft into one of these outcomes:
 
 A. READY TO PROMOTE
-The design is internally consistent, reconciled with repository reality, and can move to docs/design/operator-experience/ as approved target architecture, while clearly stating that implementation may lag.
+The design is internally consistent, reconciled with repository reality, and can move to docs/development/design/operator-experience/ as approved target architecture, while clearly stating that implementation may lag.
 
 B. READY WITH MINOR EDITS
 Only small wording, terminology, cross-reference, or status corrections are needed before promotion.
@@ -214,7 +214,7 @@ If A or B:
   - DECISIONS.md
   should graduate together
 
-Do NOT actually move the files to docs/design/ unless explicitly instructed in a later request.
+Do NOT actually move the files to docs/development/design/ unless explicitly instructed in a later request.
 
 ---
 
@@ -224,7 +224,7 @@ Update the draft documents only where reconciliation findings genuinely require 
 
 If useful, create:
 
-docs/drafts/operator-experience/RECONCILIATION.md
+docs/development/drafts/operator-experience/RECONCILIATION.md
 
 Keep it concise and evidence-focused.
 

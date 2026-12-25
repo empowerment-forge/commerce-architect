@@ -2,8 +2,8 @@
 
 > **Historical implementation assignment:** the completed capability is merged
 > and recorded by milestone `milestone/auth-password-recovery`. Current behavior
-> belongs in [USERAUTH_ARCHITECTURE.md](../USERAUTH_ARCHITECTURE.md); acceptance
-> evidence belongs in [UAT_PASSWORD_RECOVERY.md](../uat-testing/UAT_PASSWORD_RECOVERY.md).
+> belongs in [USERAUTH_ARCHITECTURE.md](../../USERAUTH_ARCHITECTURE.md); acceptance
+> evidence belongs in [UAT_PASSWORD_RECOVERY.md](../../uat-testing/UAT_PASSWORD_RECOVERY.md).
 
 ## Objective
 
@@ -291,7 +291,7 @@ or unrelated authentication surfaces.
 
 ## Test and UAT contract
 
-[uat-testing/UAT_PASSWORD_RECOVERY.md](../uat-testing/UAT_PASSWORD_RECOVERY.md)
+[uat-testing/UAT_PASSWORD_RECOVERY.md](../../uat-testing/UAT_PASSWORD_RECOVERY.md)
 is the practical acceptance script. It covers:
 
 - known active verified account and unknown-address requests with
