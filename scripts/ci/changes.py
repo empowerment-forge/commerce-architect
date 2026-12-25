@@ -1,0 +1,163 @@
+"""Classify the exact Git trees used by the CI workflow."""
+
+import json
+import os
+from pathlib import PurePosixPath
+import re
+import subprocess
+import sys
+
+SHA = re.compile(r"[0-9a-f]{40}")
+ASSETS = {".md", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif",
+          ".svg", ".pdf", ".drawio", ".mmd", ".mermaid"}
+PROTECTED = {".github", "scripts"}
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args])
+
+
+def doc_path(path):
+    parts = PurePosixPath(path).parts
+    if not parts or parts[0] in PROTECTED:
+        return False
+    if parts[0] == "docs" and len(parts) > 1:
+        return parts[-1] == ".gitkeep" or PurePosixPath(path).suffix.lower() in ASSETS
+    if len(parts) == 1:
+        return PurePosixPath(path).suffix.lower() == ".md"
+    # These names are explicitly ignored in both application contexts.
+    return parts[-1] in {"README.md", "AGENTS.md"}
+
+
+def changes(before, after):
+    raw = git("diff", "--raw", "-z", "--no-renames", before, after, "--")
+    if not raw:
+        return []
+    fields = raw[:-1].split(b"\0")
+    result = []
+    for metadata, name in zip(fields[::2], fields[1::2], strict=True):
+        old, new, _, _, status = metadata.decode("ascii").removeprefix(":").split()
+        result.append((name.decode("utf-8"), old, new, status))
+    return result
+
+
+def eligible(change, before, after):
+    path, old, new, status = change
+    modes = {"A": ("000000", "100644"), "M": ("100644", "100644"),
+             "D": ("100644", "000000")}
+    if not doc_path(path) or modes.get(status) != (old, new):
+        return False
+    for tree, mode in ((before, old), (after, new)):
+        if mode == "000000":
+            continue
+        content = git("show", f"{tree}:{path}")
+        if content.startswith(b"#!") or (PurePosixPath(path).name == ".gitkeep" and content):
+            return False
+    return True
+
+
+def documentation_delta(before, after):
+    entries = changes(before, after)
+    return bool(entries) and all(eligible(entry, before, after) for entry in entries)
+
+
+def commit(sha):
+    if not isinstance(sha, str) or not SHA.fullmatch(sha) or sha == "0" * 40:
+        raise ValueError("Missing or invalid comparison SHA")
+    if git("rev-parse", "--verify", f"{sha}^{{commit}}").decode().strip() != sha:
+        raise ValueError("Comparison endpoint is not the expected commit")
+    return sha
+
+
+def ancestor(before, after):
+    subprocess.run(["git", "merge-base", "--is-ancestor", before, after], check=True)
+
+
+def classify(event, payload, ref, source, expected, feature):
+    if event == "workflow_dispatch":
+        if feature and ref in {"refs/heads/main", "refs/heads/develop"}:
+            raise ValueError("Feature publication requires a separate feature ref")
+        mode = "feature" if feature else "validate"
+        if feature or expected:
+            if not SHA.fullmatch(expected) or expected != source:
+                raise ValueError("expected_sha must equal the exact dispatched commit SHA")
+        if ref == "refs/heads/develop" and expected and not feature:
+            freshness(source, True)
+            mode = "prepare"
+        return "full", False, "", mode, "Explicit manual validation"
+    if event not in {"pull_request", "push"}:
+        raise ValueError(f"Unsupported event {event}")
+    mode = "push" if event == "push" else "validate"
+    try:
+        checked = commit(source)
+        if git("rev-parse", "HEAD").decode().strip() != checked:
+            raise ValueError("Checkout does not match event SHA")
+    except (ValueError, subprocess.CalledProcessError) as error:
+        raise ValueError("Unable to verify checkout") from error
+
+    try:
+        if event == "push":
+            if ref != "refs/heads/develop" or payload["after"] != checked:
+                raise ValueError("Unexpected push ref or after SHA")
+            base = commit(payload["before"])
+            ancestor(base, checked)
+            contributed = None
+        else:
+            pr = payload["pull_request"]
+            if pr["base"]["ref"] != "develop":
+                raise ValueError("Unexpected pull request base")
+            base, head = commit(pr["base"]["sha"]), commit(pr["head"]["sha"])
+            if git("show", "-s", "--format=%P", checked).decode().split() != [base, head]:
+                raise ValueError("Synthetic merge parents do not match the event")
+            merge_bases = git("merge-base", "--all", base, head).decode().split()
+            if len(merge_bases) != 1:
+                raise ValueError("Expected a unique PR merge base")
+            contributed = (merge_bases[0], head)
+            print(f"PR contribution {contributed[0]}..{head}")
+        effective = changes(base, checked)
+        docs = any(path.lower().endswith(".md") or doc_path(path) or status == "D"
+                   or path.startswith("scripts/ci/") or path == ".github/workflows/ci.yml"
+                   for path, _, _, status in effective)
+        if documentation_delta(base, checked) and (
+            contributed is None or documentation_delta(*contributed)
+        ):
+            return "docs", True, base, mode, "Every affected path and mode is eligible"
+        return "full", docs, base, mode, "Application, operational, unknown or empty change"
+    except (ValueError, KeyError, UnicodeError, subprocess.CalledProcessError) as error:
+        print(f"Comparison uncertain ({type(error).__name__}). Running full validation.")
+        return "full", False, "", mode, "Full fallback after comparison failure"
+
+
+def freshness(source, exact):
+    source = commit(source)
+    # The candidate stays checked out. Fetch only to inspect the current branch.
+    git("fetch", "--no-tags", "origin", "refs/heads/develop")
+    current = commit(git("rev-parse", "FETCH_HEAD").decode().strip())
+    if source != current:
+        ancestor(source, current)
+        if exact or not documentation_delta(source, current):
+            raise ValueError(f"Candidate {source} is stale. Current develop is {current}.")
+    print(f"Deployment candidate {source}, current develop {current}", flush=True)
+
+
+def main():
+    if sys.argv[1:] == ["freshness"]:
+        freshness(os.environ["GITHUB_SHA"], os.environ["MODE"] == "prepare")
+        return
+    with open(os.environ["GITHUB_EVENT_PATH"]) as event_file:
+        payload = json.load(event_file)
+    event, ref, sha = (os.environ[key] for key in
+                       ("GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_SHA"))
+    path, docs, base, mode, reason = classify(
+        event, payload, ref, sha, os.getenv("EXPECTED_SHA", ""),
+        os.getenv("PUBLISH_FEATURE") == "true")
+    print(f"{path} validation | {base or 'no verified base'}..{sha} | {reason}")
+    if path == "docs":
+        print("Repository HEAD may advance without changing the deployed application.")
+    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        for key, value in dict(path=path, docs=str(docs).lower(), base=base, mode=mode).items():
+            print(f"{key}={value}", file=output)
+
+
+if __name__ == "__main__":
+    main()
