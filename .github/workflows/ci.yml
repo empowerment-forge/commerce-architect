@@ -1,4 +1,7 @@
 name: CI
+run-name: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.expected_sha != '' && !inputs.publish_backend_feature_artifact && format('Prepare release {0}', inputs.expected_sha) || '' }}
+permissions:
+  contents: read
 
 on:
   push:
@@ -15,7 +18,7 @@ on:
         default: false
         type: boolean
       expected_sha:
-        description: Full feature commit SHA expected to be built and published
+        description: Full commit SHA. On develop, supplying it explicitly prepares a release.
         required: false
         type: string
 
@@ -24,17 +27,73 @@ env:
   FRONTEND_IMAGE: ghcr.io/empowerment-forge/commerce-architect-frontend
 
 jobs:
+  classify:
+    runs-on: ubuntu-latest
+    outputs:
+      path: ${{ steps.changes.outputs.path }}
+      docs: ${{ steps.changes.outputs.docs }}
+      mode: ${{ steps.changes.outputs.mode }}
+      docs-result: ${{ steps.links.outcome }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify the event
+        id: changes
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          PUBLISH_FEATURE: ${{ inputs.publish_backend_feature_artifact }}
+        run: python3 scripts/ci/changes.py
+      - name: Validate affected documentation
+        id: links
+        if: steps.changes.outputs.docs == 'true'
+        continue-on-error: true
+        env:
+          DOCS_BASE: ${{ steps.changes.outputs.base }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/docs-ci"
+          "$RUNNER_TEMP/docs-ci/bin/pip" install --only-binary=:all: --require-hashes -r scripts/ci/requirements-docs.txt
+          "$RUNNER_TEMP/docs-ci/bin/python" -m unittest discover -s scripts/ci
+          "$RUNNER_TEMP/docs-ci/bin/python" scripts/ci/docs_links.py "$DOCS_BASE" "$GITHUB_SHA"
+
   frontend-image-validation:
+    needs: classify
+    if: needs.classify.outputs.path == 'full'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: read
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Build frontend image once
         run: docker build --tag "${FRONTEND_IMAGE}:${GITHUB_SHA}" frontend
+
+      - name: Set up ORAS for development artifact reuse
+        if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
+        uses: oras-project/setup-oras@v1
+
+      - name: Set up Buildx for development artifact reuse
+        if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
+        uses: docker/setup-buildx-action@v4
+
+      - name: Authenticate for read-only development artifact access
+        if: needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Select previously published exact-SHA artifacts for validation
+        if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
+        run: |
+          bash scripts/ci/images.sh select "${FRONTEND_IMAGE}:${GITHUB_SHA}"
 
       - name: Start controlled API target
         run: |
@@ -158,34 +217,62 @@ jobs:
           exit-code: 1
 
       - name: Export validated frontend image
-        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
         run: |
           docker save "${FRONTEND_IMAGE}:${GITHUB_SHA}" \
             | gzip > frontend-image.tar.gz
 
       - name: Upload validated frontend image
-        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
         uses: actions/upload-artifact@v7
         with:
           name: frontend-image-${{ github.sha }}
           path: frontend-image.tar.gz
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
+          overwrite: true
 
   backend-image-validation:
+    needs: classify
+    if: needs.classify.outputs.path == 'full'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: read
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Build backend image once
         run: docker build --tag "${BACKEND_IMAGE}:${GITHUB_SHA}" backend
 
       - name: Build frontend image for proxy integration
         run: docker build --tag "${FRONTEND_IMAGE}:${GITHUB_SHA}" frontend
+
+      - name: Set up ORAS for development artifact reuse
+        if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
+        uses: oras-project/setup-oras@v1
+
+      - name: Set up Buildx for development artifact reuse
+        if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
+        uses: docker/setup-buildx-action@v4
+
+      - name: Authenticate for read-only development artifact access
+        if: needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Select previously published exact-SHA artifacts for validation
+        if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
+        run: |
+          bash scripts/ci/images.sh select "${BACKEND_IMAGE}:${GITHUB_SHA}"
+          bash scripts/ci/images.sh select "${FRONTEND_IMAGE}:${GITHUB_SHA}"
 
       - name: Start CI PostgreSQL
         run: |
@@ -319,144 +406,90 @@ jobs:
           exit-code: 1
 
       - name: Export validated backend image
-        if: >-
-          (github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
-          (github.event_name == 'workflow_dispatch' &&
-          inputs.publish_backend_feature_artifact)
+        if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare') || needs.classify.outputs.mode == 'feature'
         run: |
           docker save "${BACKEND_IMAGE}:${GITHUB_SHA}" \
             | gzip > backend-image.tar.gz
 
       - name: Upload validated backend image
-        if: >-
-          (github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
-          (github.event_name == 'workflow_dispatch' &&
-          inputs.publish_backend_feature_artifact)
+        if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare') || needs.classify.outputs.mode == 'feature'
         uses: actions/upload-artifact@v7
         with:
           name: backend-image-${{ github.sha }}
           path: backend-image.tar.gz
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
+          overwrite: true
 
   test:
+    name: ${{ github.event_name == 'workflow_dispatch' && 'Manual validation' || 'test' }}
     if: always()
-    needs:
-      - frontend-image-validation
-      - backend-image-validation
+    needs: [classify, frontend-image-validation, backend-image-validation]
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-
     steps:
-      - name: Require all validation jobs
+      - name: Require the selected validation results
         env:
+          CLASSIFIER: ${{ needs.classify.result }}
+          VALIDATION_PATH: ${{ needs.classify.outputs.path }}
+          DOCS_SELECTED: ${{ needs.classify.outputs.docs }}
+          DOCS_RESULT: ${{ needs.classify.outputs.docs-result }}
           FRONTEND_RESULT: ${{ needs.frontend-image-validation.result }}
           BACKEND_RESULT: ${{ needs.backend-image-validation.result }}
         run: |
-          test "${FRONTEND_RESULT}" = "success"
-          test "${BACKEND_RESULT}" = "success"
+          case "$CLASSIFIER:$VALIDATION_PATH:$DOCS_SELECTED:$DOCS_RESULT:$FRONTEND_RESULT:$BACKEND_RESULT" in
+            success:docs:true:success:skipped:skipped) ;;
+            success:full:true:success:success:success) ;;
+            success:full:false:skipped:success:success) ;;
+            *) echo "Required validation failed or did not run as selected."; exit 1 ;;
+          esac
 
-  publish-and-deploy-backend:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
-    needs:
-      - test
+  deploy-development:
+    if: >-
+      github.ref == 'refs/heads/develop' &&
+      needs.classify.outputs.path == 'full' &&
+      ((github.event_name == 'push' && needs.classify.outputs.mode == 'push') ||
+      (github.event_name == 'workflow_dispatch' && needs.classify.outputs.mode == 'prepare'))
+    needs: [classify, test]
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     concurrency:
-      group: commerce-architect-backend-development
-      cancel-in-progress: true
+      group: commerce-architect-development
+      queue: max
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
-    outputs:
-      digest: ${{ steps.image.outputs.digest }}
-
     steps:
-      - name: Download validated backend image
-        uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
         with:
           name: backend-image-${{ github.sha }}
-
-      - name: Load validated backend image
-        run: gunzip --stdout backend-image.tar.gz | docker load
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Authenticate to GHCR
-        uses: docker/login-action@v3
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-image-${{ github.sha }}
+      - name: Load the two validated images
+        run: |
+          gunzip --stdout backend-image.tar.gz | docker load
+          gunzip --stdout frontend-image.tar.gz | docker load
+      - uses: docker/setup-buildx-action@v4
+      - uses: oras-project/setup-oras@v1
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish immutable commit tag
-        run: docker push "${BACKEND_IMAGE}:${GITHUB_SHA}"
-
-      - name: Resolve published image digest
-        id: image
-        run: |
-          digest=$(docker buildx imagetools inspect \
-            "${BACKEND_IMAGE}:${GITHUB_SHA}" \
-            --format '{{.Manifest.Digest}}')
-          case "${digest}" in
-            sha256:*) ;;
-            *) echo "Unable to resolve the published image digest."; exit 1 ;;
-          esac
-          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
-          echo "Deploying ${BACKEND_IMAGE}:${GITHUB_SHA} (${digest})"
-
-      - name: Deploy exact image digest to Railway development
+      - name: Publish, deploy, verify and record the coordinated pair
         env:
+          MODE: ${{ needs.classify.outputs.mode }}
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-        run: |
-          jq --null-input \
-            --arg image "${BACKEND_IMAGE}@${IMAGE_DIGEST}" \
-            '{services: {"93c267b7-e8cd-49c4-be9b-abe34aaa4373": {source: {image: $image}}}}' \
-          | npx --yes @railway/cli@5.37.4 environment edit \
-            --project 3ee1b9eb-3197-4b93-9ddd-de9e3f09c433 \
-            --environment development \
-            --message "Deploy backend ${GITHUB_SHA}" \
-            --json
-
-      - name: Require successful Railway deployment
-        env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-        run: |
-          expected_image="${BACKEND_IMAGE}@${IMAGE_DIGEST}"
-          for _ in {1..60}; do
-            deployments=$(npx --yes @railway/cli@5.37.4 deployment list \
-              --project 3ee1b9eb-3197-4b93-9ddd-de9e3f09c433 \
-              --environment development \
-              --service backend \
-              --limit 10 \
-              --json)
-            status=$(jq --raw-output --arg image "${expected_image}" \
-              '[.[] | select(.meta.image == $image)][0].status // "NOT_FOUND"' \
-              <<<"${deployments}")
-            case "${status}" in
-              SUCCESS) exit 0 ;;
-              FAILED|CRASHED|NEEDS_APPROVAL|SLEEPING|SKIPPED|REMOVED|REMOVING)
-                echo "Railway deployment reached terminal status: ${status}"
-                exit 1
-                ;;
-              NOT_FOUND|QUEUED|INITIALIZING|WAITING|BUILDING|DEPLOYING) sleep 10 ;;
-              *) echo "Unexpected Railway deployment status: ${status}"; exit 1 ;;
-            esac
-          done
-          echo "Railway deployment did not complete within 10 minutes."
-          exit 1
+        run: bash scripts/ci/deploy-development.sh
 
   publish-feature-validation-backend:
-    if: >-
-      github.event_name == 'workflow_dispatch' &&
-      inputs.publish_backend_feature_artifact &&
-      github.ref != 'refs/heads/develop' &&
-      github.ref != 'refs/heads/main'
-    needs:
-      - test
+    if: github.event_name == 'workflow_dispatch' && needs.classify.outputs.mode == 'feature'
+    needs: [classify, test]
     runs-on: ubuntu-latest
     concurrency:
       group: commerce-architect-backend-feature-validation-${{ github.sha }}
@@ -468,19 +501,10 @@ jobs:
       digest: ${{ steps.image.outputs.digest }}
 
     steps:
-      - name: Verify explicit feature commit selection
-        env:
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: |
-          set -euo pipefail
-          if ! [[ "${EXPECTED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "expected_sha must be a full lowercase commit SHA."
-            exit 1
-          fi
-          if [ "${EXPECTED_SHA}" != "${GITHUB_SHA}" ]; then
-            echo "The selected workflow ref does not resolve to expected_sha."
-            exit 1
-          fi
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oras-project/setup-oras@v1
 
       - name: Download validated backend image
         uses: actions/download-artifact@v8
@@ -501,280 +525,9 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish immutable feature-validation tag
-        run: |
-          feature_ref="${BACKEND_IMAGE}:feature-validation-${GITHUB_SHA}"
-          docker tag "${BACKEND_IMAGE}:${GITHUB_SHA}" "${feature_ref}"
-          docker push "${feature_ref}"
-
-      - name: Resolve published image digest
         id: image
         run: |
-          feature_ref="${BACKEND_IMAGE}:feature-validation-${GITHUB_SHA}"
-          digest=$(docker buildx imagetools inspect \
-            "${feature_ref}" --format '{{.Manifest.Digest}}')
-          case "${digest}" in
-            sha256:????????????????????????????????????????????????????????????????) ;;
-            *) echo "Unable to resolve the published feature image digest."; exit 1 ;;
-          esac
-          echo "digest=${digest}" >>"${GITHUB_OUTPUT}"
+          digest=$(bash scripts/ci/images.sh publish "${BACKEND_IMAGE}:${GITHUB_SHA}" \
+            "${BACKEND_IMAGE}:feature-validation-${GITHUB_SHA}")
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
           echo "Published validated feature backend ${GITHUB_SHA} at ${digest}."
-
-  publish-and-deploy-frontend:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
-    needs:
-      - test
-    runs-on: ubuntu-latest
-    concurrency:
-      group: commerce-architect-frontend-development
-      cancel-in-progress: true
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      digest: ${{ steps.image.outputs.digest }}
-
-    steps:
-      - name: Download validated frontend image
-        uses: actions/download-artifact@v8
-        with:
-          name: frontend-image-${{ github.sha }}
-
-      - name: Load validated frontend image
-        run: gunzip --stdout frontend-image.tar.gz | docker load
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Authenticate to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish immutable frontend commit tag
-        run: docker push "${FRONTEND_IMAGE}:${GITHUB_SHA}"
-
-      - name: Resolve published frontend image digest
-        id: image
-        run: |
-          digest=$(docker buildx imagetools inspect \
-            "${FRONTEND_IMAGE}:${GITHUB_SHA}" \
-            --format '{{.Manifest.Digest}}')
-          case "${digest}" in
-            sha256:*) ;;
-            *) echo "Unable to resolve the published frontend image digest."; exit 1 ;;
-          esac
-          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
-          echo "Deploying ${FRONTEND_IMAGE}:${GITHUB_SHA} (${digest})"
-
-      - name: Deploy exact frontend image digest to Railway development
-        env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-        run: |
-          jq --null-input \
-            --arg image "${FRONTEND_IMAGE}@${IMAGE_DIGEST}" \
-            '{services: {"430aa8c4-88a5-4b7f-b433-9c0a3ff6e642": {source: {image: $image}}}}' \
-          | npx --yes @railway/cli@5.37.4 environment edit \
-            --project 3ee1b9eb-3197-4b93-9ddd-de9e3f09c433 \
-            --environment development \
-            --message "Deploy frontend ${GITHUB_SHA}" \
-            --json
-
-      - name: Require successful Railway frontend deployment
-        env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-        run: |
-          expected_image="${FRONTEND_IMAGE}@${IMAGE_DIGEST}"
-          for _ in {1..60}; do
-            deployments=$(npx --yes @railway/cli@5.37.4 deployment list \
-              --project 3ee1b9eb-3197-4b93-9ddd-de9e3f09c433 \
-              --environment development \
-              --service frontend \
-              --limit 10 \
-              --json)
-            status=$(jq --raw-output --arg image "${expected_image}" \
-              '[.[] | select(.meta.image == $image)][0].status // "NOT_FOUND"' \
-              <<<"${deployments}")
-            case "${status}" in
-              SUCCESS) exit 0 ;;
-              FAILED|CRASHED|NEEDS_APPROVAL|SLEEPING|SKIPPED|REMOVED|REMOVING)
-                echo "Railway frontend deployment reached terminal status: ${status}"
-                exit 1
-                ;;
-              NOT_FOUND|QUEUED|INITIALIZING|WAITING|BUILDING|DEPLOYING) sleep 10 ;;
-              *) echo "Unexpected Railway frontend deployment status: ${status}"; exit 1 ;;
-            esac
-          done
-          echo "Railway frontend deployment did not complete within 10 minutes."
-          exit 1
-
-  record-development-promotion:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
-    needs:
-      - publish-and-deploy-backend
-      - publish-and-deploy-frontend
-    runs-on: ubuntu-latest
-    concurrency:
-      group: commerce-architect-promotion-record-${{ github.sha }}
-      cancel-in-progress: false
-    permissions:
-      contents: read
-      packages: write
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Set up ORAS
-        uses: oras-project/setup-oras@v1
-
-      - name: Authenticate to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Verify development deployment identities
-        env:
-          BACKEND_DIGEST: ${{ needs.publish-and-deploy-backend.outputs.digest }}
-          FRONTEND_DIGEST: ${{ needs.publish-and-deploy-frontend.outputs.digest }}
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-        run: |
-          set -euo pipefail
-          backend_image="${BACKEND_IMAGE}@${BACKEND_DIGEST}"
-          frontend_image="${FRONTEND_IMAGE}@${FRONTEND_DIGEST}"
-          case "${BACKEND_DIGEST}" in
-            sha256:????????????????????????????????????????????????????????????????) ;;
-            *) echo "Backend digest is missing or malformed."; exit 1 ;;
-          esac
-          case "${FRONTEND_DIGEST}" in
-            sha256:????????????????????????????????????????????????????????????????) ;;
-            *) echo "Frontend digest is missing or malformed."; exit 1 ;;
-          esac
-
-          backend_deployments=$(npx --yes @railway/cli@5.49.6 deployment list \
-            --project 3ee1b9eb-3197-4b93-9ddd-de9e3f09c433 \
-            --environment ce144653-b03a-4d0f-b306-3b0aabff8dda \
-            --service 93c267b7-e8cd-49c4-be9b-abe34aaa4373 \
-            --limit 10 --json)
-          frontend_deployments=$(npx --yes @railway/cli@5.49.6 deployment list \
-            --project 3ee1b9eb-3197-4b93-9ddd-de9e3f09c433 \
-            --environment ce144653-b03a-4d0f-b306-3b0aabff8dda \
-            --service 430aa8c4-88a5-4b7f-b433-9c0a3ff6e642 \
-            --limit 10 --json)
-          test "$(jq --raw-output \
-            '[.[] | select(.status == "SUCCESS")][0].meta.image' \
-            <<<"${backend_deployments}")" = "${backend_image}"
-          test "$(jq --raw-output \
-            '[.[] | select(.status == "SUCCESS")][0].meta.image' \
-            <<<"${frontend_deployments}")" = "${frontend_image}"
-
-      - name: Require development public smoke checks
-        env:
-          DEVELOPMENT_URL: https://dev-commerce.empowerment-forge.com
-        run: |
-          set -euo pipefail
-          scripts/health-smoke.sh "${DEVELOPMENT_URL}" 200 ok ok
-          test "$(curl --silent --show-error --output /dev/null \
-            --write-out '%{http_code}' "${DEVELOPMENT_URL}/")" = "200"
-          test "$(curl --silent --show-error --output /dev/null \
-            --write-out '%{http_code}' \
-            "${DEVELOPMENT_URL}/client-side-route")" = "200"
-          test "$(curl --silent --show-error --output /dev/null \
-            --write-out '%{http_code}' \
-            "${DEVELOPMENT_URL}/api/products/")" = "200"
-          test "$(curl --silent --show-error --output /dev/null \
-            --write-out '%{http_code}' \
-            "${DEVELOPMENT_URL}/api/auth/me/")" = "401"
-          test "$(curl --silent --show-error --output /dev/null \
-            --write-out '%{http_code}' "${DEVELOPMENT_URL}/api/")" = "404"
-          test "$(curl --silent --show-error --output /dev/null \
-            --write-out '%{http_code}' "${DEVELOPMENT_URL}/admin/")" = "302"
-          curl --fail --silent --show-error \
-            "${DEVELOPMENT_URL}/static/admin/css/base.css" >/dev/null
-
-          for prefix in api admin static health; do
-            headers="/tmp/development-${prefix}-headers"
-            status=$(curl --silent --show-error --output /dev/null \
-              --dump-header "${headers}" --write-out '%{http_code}' \
-              "${DEVELOPMENT_URL}/${prefix}")
-            test "${status}" = "308"
-            location=$(awk 'tolower($1) == "location:" {
-              sub(/\r$/, "", $2); print $2
-            }' "${headers}")
-            test "${location}" = "/${prefix}/"
-            case "${location}" in
-              http://*|*railway.internal*|*:8080*|*:8000*)
-                echo "Unsafe bare-prefix redirect: ${location}"
-                exit 1
-                ;;
-            esac
-          done
-
-      - name: Create immutable promotion record
-        env:
-          BACKEND_DIGEST: ${{ needs.publish-and-deploy-backend.outputs.digest }}
-          FRONTEND_DIGEST: ${{ needs.publish-and-deploy-frontend.outputs.digest }}
-          PROMOTION_RECORD_IMAGE: ghcr.io/empowerment-forge/commerce-architect-promotion-records
-        run: |
-          set -euo pipefail
-          jq --null-input \
-            --arg source_sha "${GITHUB_SHA}" \
-            --arg backend_image "${BACKEND_IMAGE}" \
-            --arg backend_digest "${BACKEND_DIGEST}" \
-            --arg frontend_image "${FRONTEND_IMAGE}" \
-            --arg frontend_digest "${FRONTEND_DIGEST}" '
-              {
-                schema: "commerce-architect-promotion/v1",
-                source_sha: $source_sha,
-                backend: {
-                  image: $backend_image,
-                  digest: $backend_digest
-                },
-                frontend: {
-                  image: $frontend_image,
-                  digest: $frontend_digest
-                },
-                development: {
-                  environment_id: "ce144653-b03a-4d0f-b306-3b0aabff8dda",
-                  backend_service_id: "93c267b7-e8cd-49c4-be9b-abe34aaa4373",
-                  frontend_service_id: "430aa8c4-88a5-4b7f-b433-9c0a3ff6e642",
-                  deployment_completed: true
-                }
-              }
-            ' >promotion.json
-
-          record_ref="${PROMOTION_RECORD_IMAGE}:${GITHUB_SHA}"
-          if record_digest=$(oras resolve "${record_ref}" 2>/dev/null); then
-            if ! [[ "${record_digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo "Existing promotion record has an invalid manifest digest."
-              exit 1
-            fi
-            mkdir existing-record
-            oras pull "${PROMOTION_RECORD_IMAGE}@${record_digest}" \
-              --output existing-record
-            if ! cmp --silent promotion.json existing-record/promotion.json; then
-              echo "Refusing to overwrite a different promotion record for ${GITHUB_SHA}."
-              exit 1
-            fi
-            echo "The immutable promotion record already exists and matches."
-          else
-            oras push \
-              --artifact-type application/vnd.commerce-architect.promotion.v1 \
-              "${record_ref}" \
-              promotion.json:application/vnd.commerce-architect.promotion.v1+json
-            record_digest=$(oras resolve "${record_ref}")
-          fi
-
-          if ! [[ "${record_digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "Unable to resolve the promotion record manifest digest."
-            exit 1
-          fi
-          echo "Recorded tested development artifacts for ${GITHUB_SHA} at ${record_digest}."

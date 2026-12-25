@@ -7,3 +7,7 @@ node_modules
 frontend/node_modules
 outputs
 db.sqlite3
+
+# Repository documentation is outside the application input contract.
+**/README.md
+**/AGENTS.md

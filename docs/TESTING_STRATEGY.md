@@ -59,18 +59,44 @@ npm run build
 
 ## Production Images and Routing
 
-CI builds each production image once and validates that exact artifact. The
-frontend runtime checks cover SPA fallback, backend proxy behavior, safe
-bare-prefix redirects, and dotfile rejection. The backend runtime checks cover
-startup, database migrations, Django health, and deployment security settings.
-Trivy scans both production images for fixed HIGH/CRITICAL findings.
+Full CI validates the deployable frontend and backend images. The frontend
+runtime checks cover SPA fallback, backend proxy behavior, safe bare-prefix
+redirects, and dotfile rejection. The backend job builds the frontend for
+integration checks and exercises startup, migrations, Django health, and
+deployment security settings. Trivy scans the deployable pair for fixable
+HIGH and CRITICAL findings.
 
-Successful `develop` pushes publish and deploy validated images by immutable
-digest, require public development smoke checks, and create an immutable
-promotion record. Pull requests to `develop` validate without deployment.
-`develop` to `main` release pull requests validate their pinned promotion
-record; the merged release promotes those exact digests without rebuilding.
-See [BUILD_DEPLOY.md](BUILD_DEPLOY.md) for the canonical trigger matrix.
+CI considers the PR contribution and the exact merge candidate for pull
+requests. Pushes compare the event's before and after trees. Only positively
+eligible changes select the docs path. Internal Markdown links, referenced
+files, and heading fragments are checked across the resulting tree, including
+links from unchanged documents. Git-recognized moves carry forward the
+baseline for existing broken references. Links that become broken fail
+validation. External URLs, including commit-pinned provenance links, are
+excluded from network checks. Historical machine-local links in catalog
+drafts remain visible as existing baseline debt.
+
+The required `test` check accepts only the expected outcomes for the selected
+path. It requires successful docs validation and skipped application jobs on
+the docs path. Full validation requires both application jobs to succeed and
+any selected documentation check to pass. A partially failed or cancelled
+required path cannot pass the aggregate check.
+
+On PRs from this repository's `develop` branch to `main`, the required
+`release-validation` check validates documentation for a cumulative
+docs-only change. Other changes still require the exact-SHA asset pin.
+After merge, the workflow classifies the actual merge tree and merged
+contribution again before production deployment can start.
+
+See [Build and Deployment Contract](BUILD_DEPLOY.md) for deployment triggers
+and release preparation. Run the CI fixture suite locally with Python, Bash,
+Git, and jq:
+
+```bash
+python3 -m venv /tmp/commerce-docs-ci
+/tmp/commerce-docs-ci/bin/pip install --only-binary=:all: --require-hashes -r scripts/ci/requirements-docs.txt
+/tmp/commerce-docs-ci/bin/python -m unittest discover -s scripts/ci -v
+```
 
 ## Human and End-to-End Acceptance
 

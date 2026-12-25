@@ -128,19 +128,93 @@ the acceptance checks without undocumented provider knowledge.
 
 ## CI and artifact validation
 
-GitHub Actions validates the production frontend and backend images directly:
+| Event | Validation | Publication and development |
+| --- | --- | --- |
+| Pull request to `develop` | Documentation checks or full application checks. Mixed changes also check affected documentation. | Validation only |
+| Documentation-only push to `develop` | Documentation checks | Repository HEAD advances independently of the deployed source SHA |
+| Full-validation push to `develop` | Application checks and any affected documentation checks | Publish and deploy the paired images, verify development, and record the source SHA |
+| Dispatch CI without inputs | Full application checks | Validation only |
+| Dispatch CI for a feature artifact | Full application checks on the explicit SHA | Publish the feature backend digest |
+| Dispatch CI on `develop` with `expected_sha` | Full application checks on the explicit SHA | Prepare a release in development |
+| Documentation-only PR from `develop` to `main` | Classify the cumulative change and validate affected documentation | Manual owner merge advances repository history only |
+| Other PR from `develop` to `main` | Validate the exact-SHA artifact pin | Manual owner merge starts promotion of the pinned digests |
 
-1. Build each production image once.
-2. Run frontend tests, lint, build, and NGINX/runtime routing checks.
-3. Run backend pytest, Django system/deployment checks, migrations, and runtime
-   health checks against disposable PostgreSQL.
-4. Scan both images with Trivy for fixed HIGH/CRITICAL findings.
-5. Preserve deployment identity through immutable image digests.
+Full validation builds the frontend for its image job and again for backend
+proxy integration. It runs frontend tests, lint and compilation in the build,
+checks NGINX and routing, runs pytest and Django migration and health checks
+against disposable PostgreSQL, and scans the deployable pair with Trivy for
+fixable HIGH and CRITICAL vulnerabilities. Deployment uses the validated
+images by digest.
 
-Pull requests targeting `develop` and manual dispatches run validation. A push
-to `develop` also publishes and deploys the validated images for development
-acceptance. Merging `develop` to `main` is a promotion event: it must reuse the
-exact tested image digests and must not rebuild the application images.
+### Documentation convention
+
+Eligible paths are regular, non-executable root Markdown, exact `README.md` and
+`AGENTS.md` names outside protected automation paths, and Markdown, PNG,
+JPEG, GIF, WebP, AVIF, SVG, PDF, Draw.io and Mermaid files under `docs/`.
+Empty `.gitkeep` placeholders under `docs/` are also eligible. The backend
+and frontend Docker contexts exclude the exact README and AGENTS names at
+every depth. In particular, the frontend `LICENSE` remains a separate
+application input. Never consume eligible documentation as an image build
+input, runtime asset, or executable configuration. Move a file to an
+application or operational path if it needs to be consumed there.
+
+Changes under `.github/` or `scripts/`, Dockerfiles and ignore rules, dependency
+files, migrations, executable or non-regular entries, and unknown files
+select full validation. Git comparison uncertainty also selects full
+validation. The required `test` check enforces the selected job outcomes on
+PRs. See [Testing Strategy](TESTING_STRATEGY.md) for the link-check rules.
+
+### Prepare a release
+
+After fetching the intended `develop` head, review its full 40-character SHA.
+In GitHub Actions, open **CI → Run workflow**, select `develop`, leave feature
+publication disabled, and set `expected_sha` to that SHA. From an authenticated
+clone of the repository, the equivalent is:
+
+```bash
+git fetch origin develop
+sha=$(git rev-parse origin/develop)
+gh workflow run ci.yml --ref develop -f expected_sha="$sha"
+```
+
+The run is named **Prepare release** followed by the source SHA. The workflow
+checks that the input matches the dispatched commit and that the commit is
+still the current `develop` head before deployment. If `develop` advances,
+explicitly select the new head for a new run. Once the selected pair is
+published, deployed, and verified, use the source and record digest from the
+deployment summary as the release PR pin. A previously prepared SHA may
+reuse its exact images and record after validation. Verify the release PR
+still points to the intended SHA, and complete relevant human acceptance
+before authorizing production.
+
+### Development coordination and recovery
+
+Application pushes and preparation share one non-cancelling development
+deployment group with up to 100 pending jobs. Docs validation never joins
+that group. Jobs can finish validation out of commit order, so a queued
+candidate is checked against current `develop` and published descendant
+evidence before deployment. An intervening docs-only change normally lets
+the queued application candidate proceed. A newer material change or later
+published candidate requires using the current eligible head.
+
+The job checks for image and record conflicts, publishes both digests,
+deploys the backend before the frontend, and checks public smoke routes and
+both Railway deployment identities before recording success. The services
+activate separately. An interruption may leave one service updated or a
+Railway operation still running. Check the deployment job summary and the
+latest Railway deployments for both services, including migration status.
+Resolve any pending operations before retrying. A documentation-only run
+does not clear a failed application deployment or prove what is live.
+
+Use **Re-run failed jobs** when the original candidate remains eligible and
+its validated archives are available. Otherwise prepare the current
+`develop` SHA explicitly. An exact-SHA retry validates already published
+digests and will refuse a conflicting immutable reference. A same-digest
+configuration edit may leave a failed Railway deployment untouched. If this
+happens, verify the published digest and migration state, redeploy that exact
+digest in Railway development, then retry preparation for the record. Never
+derive a record from only one healthy service or assume an image rollback
+undoes a migration. See [Deployment sequence](#deployment-sequence).
 
 All application changes enter `develop` before `main`. Production releases use
 pull requests from `develop` to `main` and a regular merge commit that preserves
@@ -161,17 +235,37 @@ does not replace the canonical `develop` promotion record.
 After both development deployments and public smoke checks succeed, CI writes a
 small promotion record as an OCI artifact in GHCR. Its tag is the full develop
 source SHA, and its payload records that SHA plus the immutable frontend and
-backend digests. CI refuses to replace a different record at the same tag.
+backend digests. The v1 format allows production to consume the same record
+from either a normal development push or explicit release preparation.
+CI refuses to replace a different record at the same tag.
 
-When a `develop` to `main` pull request opens, release validation resolves the
-record tag and requires the reviewed pull-request body to pin both the develop
-SHA and the promotion record's own OCI manifest digest. Pull-request body edits
-retrigger validation. A later develop commit makes the pinned SHA differ from
-the PR head, so validation fails instead of silently selecting newer artifacts.
-After merge, production retrieves the record by its pinned manifest digest,
-verifies both application digests still exist, and deploys the backend before
-the frontend. The production workflow has non-canceling concurrency and does
-not contain a build step.
+Production PRs must originate from this repository's `develop` branch and
+the owner merges them manually. The required `release-validation` check
+compares the complete contribution since the merge base and the exact PR
+merge tree against `main`. A docs-only PR passes after classification and
+link validation succeed, without an artifact pin. A head update triggers
+validation of the new cumulative change. The closed event checks the actual
+merge commit against its first parent and checks the merged `develop`
+contribution again. A verified docs-only merge leaves production at its
+previous application digests and creates no new release tag or record.
+Repository HEAD and deployed application source SHA may therefore differ.
+
+Every other release candidate, including an uncertain comparison, requires
+an artifact pin. Release validation resolves the promotion-record tag and
+requires the reviewed PR body to pin both the `develop` SHA and its OCI
+manifest digest. PR body edits retrigger validation. A head update
+invalidates an older pin if the new candidate requires application
+promotion. Prepare the selected SHA in development if it has no record.
+After merge, production retrieves the record by manifest digest, verifies
+both application digests still exist, and deploys backend before frontend
+without building images. A merge event whose commit or parent identities
+cannot be verified stops before deployment.
+
+During rollout, the first PR that carries these workflow changes into
+`main` is operational and requires a full release pin. A later PR qualifies
+as docs-only only if its entire cumulative change is eligible. A docs-only
+merge leaves any previous production deployment failure for the operator to
+resolve separately.
 
 The maintained Railway and GitHub implementation is operational automation for
 the project maintainers; the runtime contract in this document remains
