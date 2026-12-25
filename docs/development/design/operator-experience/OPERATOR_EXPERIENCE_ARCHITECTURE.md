@@ -15,11 +15,13 @@ Django Admin administers the platform. Commerce Architect operates the business.
 - Audit and recent password authentication are shared operator security primitives; successful business mutations and their audit events must be coupled transactionally.
 - The intended first proof uses the existing configured storefront and SPA. No generic storefront composition, Customer/Order/Payment work, new domain routing or full Team/Product management is implied.
 
-The detailed source designs remain in [Operator Experience and Authorization](../../drafts/operator-experience/OPERATOR_EXPERIENCE_AUTHORIZATION.md), [Decisions](../../drafts/operator-experience/DECISIONS.md), [Organization Bootstrap and Capability Onboarding](../../archive/operator-experience/v1.0/ORGANIZATION_BOOTSTRAP_AND_CAPABILITY_ONBOARDING.md), and [Storefront Capabilities and First Operator Experience](../../drafts/operator-experience/STOREFRONT_CAPABILITIES_AND_FIRST_OPERATOR_EXPERIENCE.md). Their working-draft labels and unresolved policy questions are intentionally retained. They are not converted wholesale into implementation authority by this index.
+The [Operator Experience design directory](./) is the authoritative working location for Operator Experience design and implementation planning.
 
-## Recovered implementation plan
+The archive preserves four historical design and reasoning artifacts: [Operator Experience and Authorization](../../archive/operator-experience/v1.0/OPERATOR_EXPERIENCE_AUTHORIZATION.md), [Decisions](../../archive/operator-experience/v1.0/DECISIONS.md), [Organization Bootstrap and Capability Onboarding](../../archive/operator-experience/v1.0/ORGANIZATION_BOOTSTRAP_AND_CAPABILITY_ONBOARDING.md), and [Storefront Capabilities and First Operator Experience](../../archive/operator-experience/v1.0/STOREFRONT_CAPABILITIES_AND_FIRST_OPERATOR_EXPERIENCE.md). Archived proposals cannot independently establish implementation requirements or expand implementation scope.
 
-[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) is the byte-identical original planning artifact from 2026-09-11, including its seven detailed contracts and the recommended first Luna implementation prompt. Its SHA-256 is `2b3dea9041536a6bbc4e7941df3404ebc01f7829b972fb61726556b3117cc44f` (61,353 bytes). It was recovered from the previously untracked planning worktree. Local paths, initial migration numbers and statements about the old repository baseline are historical, not current runtime facts.
+## Implementation plan
+
+[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) is the working implementation baseline. It preserves the byte-identical original planning artifact from 2026-09-11, including its seven detailed contracts and the recommended first Luna implementation prompt. Its SHA-256 is `2b3dea9041536a6bbc4e7941df3404ebc01f7829b972fb61726556b3117cc44f` (61,353 bytes). It was recovered from the previously untracked planning worktree. Local paths, initial migration numbers and statements about the old repository baseline are historical, not current runtime facts.
 
 ## Implementation status and traceability
 
