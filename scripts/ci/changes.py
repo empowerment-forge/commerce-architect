@@ -73,7 +73,7 @@ def ancestor(before, after):
     subprocess.run(["git", "merge-base", "--is-ancestor", before, after], check=True)
 
 
-def classify(event, payload, ref, source, expected, feature):
+def classify(event, payload, ref, source, expected, feature, repository=""):
     if event == "workflow_dispatch":
         if feature and ref in {"refs/heads/main", "refs/heads/develop"}:
             raise ValueError("Feature publication requires a separate feature ref")
@@ -95,6 +95,21 @@ def classify(event, payload, ref, source, expected, feature):
     except (ValueError, subprocess.CalledProcessError) as error:
         raise ValueError("Unable to verify checkout") from error
 
+    pr = (payload.get("pull_request") or {}) if event == "pull_request" else {}
+    production = (pr.get("base") or {}).get("ref") == "main"
+    merged = production and payload.get("action") == "closed"
+    if production:
+        head_info = pr.get("head") or {}
+        if (not repository or head_info.get("ref") != "develop"
+                or (head_info.get("repo") or {}).get("full_name") != repository):
+            raise ValueError("Production PRs must originate from this repository's develop branch")
+    if merged:
+        if ref != "refs/heads/main" or pr.get("merged") is not True or pr.get("merge_commit_sha") != checked:
+            raise ValueError("Event does not identify the checked-out production merge")
+        parents = git("show", "-s", "--format=%P", checked).decode().split()
+        if len(parents) != 2 or parents[1] != pr["head"].get("sha"):
+            raise ValueError("Production merge must have the reviewed develop SHA as its second parent")
+
     try:
         if event == "push":
             if ref != "refs/heads/develop" or payload["after"] != checked:
@@ -103,12 +118,17 @@ def classify(event, payload, ref, source, expected, feature):
             ancestor(base, checked)
             contributed = None
         else:
-            pr = payload["pull_request"]
-            if pr["base"]["ref"] != "develop":
+            if pr["base"]["ref"] not in {"develop", "main"}:
                 raise ValueError("Unexpected pull request base")
-            base, head = commit(pr["base"]["sha"]), commit(pr["head"]["sha"])
-            if git("show", "-s", "--format=%P", checked).decode().split() != [base, head]:
-                raise ValueError("Synthetic merge parents do not match the event")
+            head = commit(pr["head"]["sha"])
+            if merged:
+                # The first parent is main immediately before this merge.
+                # The closed event's base ref may already have advanced.
+                base = commit(parents[0])
+            else:
+                base = commit(pr["base"]["sha"])
+                if git("show", "-s", "--format=%P", checked).decode().split() != [base, head]:
+                    raise ValueError("Synthetic merge parents do not match the event")
             merge_bases = git("merge-base", "--all", base, head).decode().split()
             if len(merge_bases) != 1:
                 raise ValueError("Expected a unique PR merge base")
@@ -150,7 +170,7 @@ def main():
                        ("GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_SHA"))
     path, docs, base, mode, reason = classify(
         event, payload, ref, sha, os.getenv("EXPECTED_SHA", ""),
-        os.getenv("PUBLISH_FEATURE") == "true")
+        os.getenv("PUBLISH_FEATURE") == "true", os.getenv("GITHUB_REPOSITORY", ""))
     print(f"{path} validation | {base or 'no verified base'}..{sha} | {reason}")
     if path == "docs":
         print("Repository HEAD may advance without changing the deployed application.")

@@ -1,5 +1,6 @@
 import contextlib
 import io
+from itertools import takewhile
 import os
 from pathlib import Path
 import subprocess
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SHA = "a" * 40
 
 
-class Trees(unittest.TestCase):
+class GitFixture(unittest.TestCase):
     def setUp(self):
         previous = Path.cwd()
         temp = tempfile.TemporaryDirectory()
@@ -40,6 +41,9 @@ class Trees(unittest.TestCase):
         git("commit", "-qm", "fixture", "--allow-empty")
         return git("rev-parse", "HEAD").decode().strip()
 
+
+
+class Trees(GitFixture):
     def push(self, head, before=None):
         return classify("push", {"before": before or self.base, "after": head},
                         "refs/heads/develop", head, "", False)
@@ -163,6 +167,135 @@ class Trees(unittest.TestCase):
         self.assertTrue(check(renamed, self.commit()))
 
 
+class ProductionTrees(GitFixture):
+    REPOSITORY = "owner/commerce-architect"
+
+    def setUp(self):
+        super().setUp()
+        git("branch", "main")
+
+    def release_candidate(self):
+        head = git("rev-parse", "develop").decode().strip()
+        git("switch", "-q", "main")
+        base = git("rev-parse", "HEAD").decode().strip()
+        git("merge", "--no-ff", "-qm", "release merge", head)
+        merge = git("rev-parse", "HEAD").decode().strip()
+        payload = {"action": "synchronize",
+                   "pull_request": {"base": {"ref": "main", "sha": base},
+                                    "head": {"ref": "develop", "sha": head,
+                                             "repo": {"full_name": self.REPOSITORY}}}}
+        return payload, merge
+
+    def production_path(self, payload, merge, closed=False):
+        if closed:
+            payload["action"] = "closed"
+            payload["pull_request"].update(merged=True, merge_commit_sha=merge)
+            # The merged range comes from the actual first parent.
+            payload["pull_request"]["base"]["sha"] = merge
+        ref = "refs/heads/main" if closed else "refs/pull/1/merge"
+        return classify("pull_request", payload, ref, merge, "", False, self.REPOSITORY)
+
+    def test_production_docs_candidate_and_actual_merge(self):
+        Path("docs/guide.md").rename("docs/renamed.md")
+        self.write("README.md", "[Guide](docs/renamed.md#start)")
+        self.commit()
+        payload, merge = self.release_candidate()
+        result = self.production_path(payload, merge)
+        self.assertEqual(result[:3], ("docs", True, self.base))
+        self.assertFalse(check(result[2], merge))
+        self.assertEqual(self.production_path(payload, merge, closed=True)[:3],
+                         ("docs", True, self.base))
+
+    def test_production_docs_deletion_breaks_unchanged_reference(self):
+        Path("docs/guide.md").unlink()
+        self.commit()
+        payload, merge = self.release_candidate()
+        path, docs, base, *_ = self.production_path(payload, merge)
+        self.assertEqual((path, docs), ("docs", True))
+        self.assertTrue(check(base, merge))
+
+    def test_production_application_mixed_operational_and_docs_tip(self):
+        for paths in [("backend/app.py",), ("backend/app.py", "docs/guide.md"),
+                      (".github/workflows/ci.yml",), ("backend/app.py", "separate-docs-tip")]:
+            with self.subTest(paths=paths):
+                git("switch", "-q", "develop")
+                git("reset", "--hard", self.base)
+                git("branch", "-f", "main", self.base)
+                for path in paths:
+                    if path == "separate-docs-tip":
+                        self.commit()
+                        self.write("docs/new.md")
+                    else:
+                        self.write(path, "changed")
+                self.commit()
+                payload, merge = self.release_candidate()
+                self.assertEqual(self.production_path(payload, merge)[0], "full")
+                self.assertEqual(self.production_path(payload, merge, closed=True)[0], "full")
+
+    def test_production_requires_both_contribution_and_effective_tree(self):
+        for contributed_app in (False, True):
+            with self.subTest(contributed_app=contributed_app):
+                git("switch", "-q", "develop")
+                git("reset", "--hard", self.base)
+                git("branch", "-f", "main", self.base)
+                self.write("docs/new.md")
+                if contributed_app:
+                    self.write("backend/app.py", "changed")
+                self.commit()
+                payload, _ = self.release_candidate()
+                # Simulate a merged tree whose application contents disagree
+                # with the contribution's application classification.
+                self.write("backend/app.py", "original\n" if contributed_app else "changed")
+                git("add", "backend/app.py")
+                git("commit", "--amend", "--no-edit", "-q")
+                merge = git("rev-parse", "HEAD").decode().strip()
+                self.assertEqual(self.production_path(payload, merge)[0], "full")
+                self.assertEqual(self.production_path(payload, merge, closed=True)[0], "full")
+
+    def test_production_unavailable_ambiguous_and_invalid_comparison(self):
+        self.write("docs/new.md")
+        self.commit()
+        payload, merge = self.release_candidate()
+        from changes import git as real_git
+
+        def ambiguous_git(*args):
+            if args[:2] == ("merge-base", "--all"):
+                return f"{self.base}\n{SHA}\n".encode()
+            return real_git(*args)
+
+        with patch("changes.git", side_effect=ambiguous_git):
+            self.assertEqual(self.production_path(payload, merge)[0], "full")
+        payload["pull_request"]["base"]["sha"] = SHA
+        self.assertEqual(self.production_path(payload, merge)[0], "full")
+        del payload["pull_request"]["base"]["sha"]
+        self.assertEqual(self.production_path(payload, merge)[0], "full")
+        payload["pull_request"]["base"]["sha"] = merge
+        self.assertEqual(self.production_path(payload, merge)[0], "full")
+        with self.assertRaises(ValueError):
+            self.production_path(payload, self.base)
+
+    def test_production_source_authorization_and_moved_head(self):
+        self.write("docs/new.md")
+        head = self.commit()
+        payload, merge = self.release_candidate()
+        head_info = payload["pull_request"]["head"]
+        head_info["ref"] = "feature"
+        with self.assertRaises(ValueError):
+            self.production_path(payload, merge)
+        head_info["ref"] = "develop"
+        head_info["repo"]["full_name"] = "fork/commerce-architect"
+        with self.assertRaises(ValueError):
+            self.production_path(payload, merge)
+        head_info["repo"]["full_name"] = self.REPOSITORY
+        self.assertEqual(self.production_path(payload, merge)[0], "docs")
+        head_info["sha"] = self.base
+        self.assertEqual(self.production_path(payload, merge)[0], "full")
+        with self.assertRaises(ValueError):
+            self.production_path(payload, merge, closed=True)
+        head_info["sha"] = head
+        self.assertEqual(self.production_path(payload, merge, closed=True)[0], "docs")
+
+
 class Workflow(unittest.TestCase):
     def run_bash(self, script, env=None):
         return subprocess.run(["bash", "-c", textwrap.dedent(script)], cwd=ROOT,
@@ -197,6 +330,48 @@ class Workflow(unittest.TestCase):
         self.assertIn("group: commerce-architect-development", deploy)
         self.assertIn("cancel-in-progress: false", deploy)
         self.assertNotIn("RAILWAY_TOKEN", workflow.split("  deploy-development:\n")[0])
+
+    def test_production_gate_and_exact_sha_pin(self):
+        workflow = (ROOT / ".github/workflows/production-promotion.yml").read_text()
+        validation, promotion = workflow.split("  production-promotion:\n", 1)
+        self.assertIn("needs: release-policy", promotion)
+        self.assertIn("needs.release-policy.result == 'success'", promotion)
+        self.assertIn("needs.release-policy.outputs.path == 'full'", promotion)
+        self.assertIn("github.event.pull_request.merged == true", promotion)
+
+        def run_step(section, name, env, prefix=""):
+            step = section.split(f"      - name: {name}\n", 1)[1]
+            lines = step.split("        run: |\n", 1)[1].splitlines()
+            commands = "\n".join(takewhile(lambda line: not line or line.startswith("          "), lines))
+            return self.run_bash(prefix + textwrap.dedent(commands), env)
+
+        for result, path, docs, expected in [
+            ("success", "docs", "success", 0),
+            ("success", "full", "skipped", 0),
+            ("success", "docs", "skipped", 1),
+            ("failure", "docs", "failure", 1),
+            ("skipped", "", "", 1),
+            ("cancelled", "full", "", 1),
+            ("success", "", "", 1),
+        ]:
+            with self.subTest(result=result, path=path, docs=docs):
+                run = run_step(validation, "Require a valid release path",
+                               {"POLICY_RESULT": result, "RELEASE_PATH": path, "DOCS_RESULT": docs})
+                self.assertEqual(run.returncode, expected, run.stderr)
+
+        digest = "sha256:" + "1" * 64
+        env = {"PR_BODY": f"<!-- commerce-production-pin:v1 -->\nsource_sha: {SHA}\nrecord_digest: {digest}\n",
+               "GITHUB_EVENT_NAME": "pull_request", "GITHUB_OUTPUT": "/dev/null",
+               "PROMOTION_RECORD_IMAGE": "records", "TEST_RECORD_DIGEST": digest}
+        registry = 'oras() { printf "%s\\n" "$TEST_RECORD_DIGEST"; }\n'
+        for section, step, head_var in [
+            (validation, "Load the reviewed production artifact pin", "PR_HEAD_SHA"),
+            (promotion, "Load the immutable production artifact pin", "MERGED_PR_HEAD_SHA"),
+        ]:
+            with self.subTest(step=step):
+                self.assertEqual(run_step(section, step, {**env, head_var: SHA}, registry).returncode, 0)
+                self.assertEqual(run_step(section, step, {**env, head_var: "b" * 40}, registry).returncode, 1)
+                self.assertEqual(run_step(section, step, {**env, head_var: SHA, "PR_BODY": ""}, registry).returncode, 1)
 
     def test_immutable_image_retry_and_conflict(self):
         script = """

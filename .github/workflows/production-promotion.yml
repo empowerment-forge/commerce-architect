@@ -34,8 +34,43 @@ env:
   PRODUCTION_URL: https://commerce.empowerment-forge.com
 
 jobs:
-  release-validation:
+  release-policy:
     if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.ref == 'develop' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action != 'closed' || github.event.pull_request.merged == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      path: ${{ steps.changes.outputs.path }}
+      docs-result: ${{ steps.links.outcome }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify the release changes
+        id: changes
+        run: python3 scripts/ci/changes.py
+      - name: Validate documentation for a docs-only release
+        id: links
+        if: steps.changes.outputs.path == 'docs'
+        env:
+          DOCS_BASE: ${{ steps.changes.outputs.base }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/docs-ci"
+          "$RUNNER_TEMP/docs-ci/bin/pip" install --only-binary=:all: --require-hashes -r scripts/ci/requirements-docs.txt
+          "$RUNNER_TEMP/docs-ci/bin/python" scripts/ci/docs_links.py "$DOCS_BASE" "$GITHUB_SHA"
+          echo "Documentation-only change. The production application retains its deployed digests."
+
+  release-validation:
+    needs: release-policy
+    if: >-
+      always() &&
       github.event_name == 'pull_request' &&
       github.event.action != 'closed'
     runs-on: ubuntu-latest
@@ -56,13 +91,27 @@ jobs:
             exit 1
           fi
 
+      - name: Require a valid release path
+        env:
+          POLICY_RESULT: ${{ needs.release-policy.result }}
+          RELEASE_PATH: ${{ needs.release-policy.outputs.path }}
+          DOCS_RESULT: ${{ needs.release-policy.outputs.docs-result }}
+        run: |
+          case "$POLICY_RESULT:$RELEASE_PATH:$DOCS_RESULT" in
+            success:docs:success|success:full:skipped) ;;
+            *) echo "Release classification or documentation validation did not succeed."; exit 1 ;;
+          esac
+
       - name: Set up Docker Buildx
+        if: needs.release-policy.outputs.path == 'full'
         uses: docker/setup-buildx-action@v4
 
       - name: Set up ORAS
+        if: needs.release-policy.outputs.path == 'full'
         uses: oras-project/setup-oras@v1
 
       - name: Authenticate to GHCR
+        if: needs.release-policy.outputs.path == 'full'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -70,6 +119,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Load the reviewed production artifact pin
+        if: needs.release-policy.outputs.path == 'full'
         id: pin
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
@@ -111,6 +161,7 @@ jobs:
           echo "record_digest=${record_digest}" >>"${GITHUB_OUTPUT}"
 
       - name: Validate pinned promotion record and images
+        if: needs.release-policy.outputs.path == 'full'
         env:
           RECORD_DIGEST: ${{ steps.pin.outputs.record_digest }}
           SOURCE_SHA: ${{ steps.pin.outputs.source_sha }}
@@ -142,13 +193,18 @@ jobs:
             "${FRONTEND_IMAGE}@${frontend_digest}" >/dev/null
 
   production-promotion:
+    needs: release-policy
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.action == 'closed' &&
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
       github.event.pull_request.merged == true &&
       github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.ref == 'develop' &&
-      github.event.pull_request.head.repo.full_name == github.repository)
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.release-policy.result == 'success' &&
+      needs.release-policy.outputs.path == 'full'))
     runs-on: ubuntu-latest
     environment: production
     concurrency:
