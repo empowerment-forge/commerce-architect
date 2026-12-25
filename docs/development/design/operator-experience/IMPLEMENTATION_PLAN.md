@@ -87,8 +87,8 @@ selected architecture:
    rewritten by capability migrations or transitions.
 8. Keep the current single configured public storefront. Multi-domain routing,
    a generic storefront-section table, and Storefront Content remain deferred.
-9. Preserve the current public header and login/register direction. Operator
-   routes are a separate Organization-scoped branch inside the existing SPA.
+9. Preserve the current public header and login/register direction. The
+   Organization-scoped management workspace runs at `/manage` inside the existing SPA.
 10. Every packet gets its own branch and PR into `develop`, passes the relevant
     repository checks, and leaves the application runnable if later packets are
     delayed.
@@ -381,8 +381,8 @@ and writes `organization.first_owner_offer.accepted` in one transaction.
 Add `/accept-organization-ownership` to the SPA. Read the token from the link,
 remove it from the visible URL immediately, retain it in memory for the current
 page only, use the existing login/verification direction when necessary, and
-require an explicit Accept action. A successful response may navigate to the
-new Organization's OP-05 route at `/manage/organizations/<id>`.
+require an explicit Accept action. After successful acceptance, the frontend may open `/manage`,
+where OP-05 retrieves current access context and establishes the workspace.
 
 **Expected migration.** Schema only; no Organizations, offers, Users, or
 memberships are fabricated.
@@ -529,7 +529,8 @@ existing storefront's intended state without changing public behavior.
 
 [OP-05.md](requirements/OP-05.md) is the authoritative implementation contract.
 It defines operator sign-in at `/manage`, the read-only access-context endpoint,
-Organization selection and the Organization and Capabilities areas. The packet
+Organization selection and the Organization and Capabilities areas through
+internal application navigation at `/manage`. The packet
 uses OP-01 and OP-02 and has no dependency on OP-03 bootstrap or OP-04 capability
 configuration. It introduces no migrations.
 
@@ -808,7 +809,7 @@ Keep API ownership aligned with domains:
   providers; it does not update Product Commerce or inspect operator grants.
 
 Views parse and serialize. Domain services lock, authorize, validate, mutate,
-and audit. Route IDs select requested scope but never establish authority. Public
+and audit. Organization IDs supplied to APIs select requested scope but never establish authority. Public
 description and direct Product endpoints call the same Product Commerce public
 eligibility function so their answers cannot diverge.
 
@@ -923,8 +924,8 @@ prepared development membership and have their own acceptance gates.
    active Owner membership and transactional audit.
 3. Normal login and live operator checks resolve only that User's Organization,
    role, and exact permissions.
-4. The User reaches `/manage/organizations/<id>` and sees Organization and
-   Capabilities without receiving Django Admin/platform authority.
+4. The User opens `/manage`, establishes the new Organization as the context,
+   and sees Organization and Capabilities without receiving Django Admin/platform authority.
 5. Product Commerce is disabled/hidden for the new Organization.
 6. Recent authenticated enable produces enabled/hidden and does not publish.
 7. Recent authenticated show produces enabled/shown and audits the change.
