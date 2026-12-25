@@ -216,7 +216,7 @@ development and the optional native Vite workflow.
     configuration, and checks
 -   [Current architecture](docs/ARCHITECTURE.md) — canonical runtime
     topology and system boundaries
--   [Architecture record](docs/ARCHITECTURE_v1.2.md) — frozen Phase 1 design
+-   [Architecture record](docs/development/archive/architecture/ARCHITECTURE_v1.2.md) — frozen Phase 1 design
     context, superseded where current implementation differs
 -   [Platform philosophy](docs/PLATFORM_PHILOSOPHY.md) — enduring project and
     adoption principles
