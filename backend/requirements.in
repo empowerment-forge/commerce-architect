@@ -1,12 +1,12 @@
 # Application runtime
 Django>=6.1.4,<6.2
-djangorestframework>=3.18.2
+djangorestframework>=3.18.3
 djangorestframework-simplejwt
 gunicorn
 psycopg2-binary
 whitenoise>=6.12,<7
 Pillow>=13.0.0,<14
-boto3>=1.40,<2
+boto3>=1.45.6,<2
 
 # Test tooling (the production image is also the CI/test image)
 pytest
