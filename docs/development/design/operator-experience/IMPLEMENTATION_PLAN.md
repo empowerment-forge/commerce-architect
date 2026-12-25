@@ -1,20 +1,21 @@
 # First Operator Experience implementation plan
 
-**Status:** Working draft, 2026-09-11. Implementation planning only. This
-document does not authorize code, migrations, deployment, promotion, or a merge
-of the operator architecture drafts.
+**Status:** Working implementation plan, originally drafted 2026-09-11. OP-05
+has a revised execution order and a dedicated implementation contract. The
+repository inventory in §2 and retained packet provenance describe the original
+planning baseline. Implementation and deployment require separate authorization.
 
 ## 1. Executive recommendation
 
-Implement the first operator proof as seven ordered packets:
+OP-01 (Organization membership and authorization policy) and OP-02 (audit and
+recent-authentication primitives) provide the existing foundations. Execute the
+remaining packets in this order:
 
-1. **OP-01 — Organization membership and authorization policy**
-2. **OP-02 — Audit and recent-authentication primitives**
-3. **OP-03 — Accepted first-Owner bootstrap**
-4. **OP-04 — Product Commerce state and explicit storefront initialization**
-5. **OP-05 — Operator access context and minimal shell**
-6. **OP-06 — Product Commerce capability controls**
-7. **OP-07 — Public storefront description and conditional Products section**
+1. **OP-05 — Operator authentication, access context and management interface**
+2. **OP-04 — Product Commerce state and explicit storefront initialization**
+3. **OP-06 — Product Commerce capability controls**
+4. **OP-07 — Public storefront description and conditional Products section**
+5. **OP-03 — Accepted first-Owner bootstrap**, followed by clean-installation sandbox validation.
 
 Seven packets are justified because the existing storefront needs an expand,
 explicit-initialize, enforce rollout. Combining schema introduction, data
@@ -23,16 +24,11 @@ capable of silently changing the live storefront. Separating the reusable
 membership, authentication, audit, and bootstrap foundations also keeps each PR
 small enough to review and to run independently.
 
-OP-01 is the correct starting point. Every later protected operation needs the
-same answer to identity eligibility, explicit Organization scope, active
-membership, fixed role grants, and current security generation. Beginning with
-a capability toggle or a shell would create client-only authority or temporary
-global checks that would immediately need replacement.
-
-Coding can begin with OP-01 after this plan is reviewed and implementation is
-separately authorized. The existing-storefront state decision does not block
-OP-01 through OP-03. It becomes a hard gate during OP-04 rollout and before
-OP-07 can merge into an auto-deploying `develop` branch.
+OP-05 is next. It uses the existing OP-01 authorization policy and a prepared
+development membership. It can be implemented and validated before automated
+first-Owner bootstrap and independently of Product Commerce configuration.
+The existing-storefront state decision remains a gate during OP-04 rollout and
+before OP-07 can merge into an auto-deploying `develop` branch.
 
 ## 2. Current repository reality
 
@@ -103,11 +99,11 @@ selected architecture:
 | --- | --- | --- | --- |
 | OP-01 | Membership schema, fixed permissions, operator eligibility, last-owner invariant helper | `organizations` next migration (`0002` on the inspected baseline) | Current `develop` |
 | OP-02 | Immutable audit events and five-minute, session-bound password reauthentication | `organizations` next migration (`0003` if sequential) | OP-01 |
-| OP-03 | Superuser-issued first-Owner offer and explicit verified-user acceptance | `organizations` next migration (`0004` if sequential) | OP-01, OP-02 |
+| OP-05 | [Operator sign-in, access context and read-only workspace at `/manage`](requirements/OP-05.md) | None | OP-01, OP-02 |
 | OP-04 | Product Commerce enabled/shown persistence, transition service, and explicit existing-storefront initializer | `catalog` next migration (`0006` on the inspected baseline) | OP-01, OP-02; reconcile current catalog head |
-| OP-05 | Access-context API and Organization/Capabilities operator shell | None | OP-01, OP-03, OP-04 |
 | OP-06 | Authorized recent-auth capability API and usable enable/disable/show/hide UI | None | OP-02, OP-04, OP-05 |
 | OP-07 | Backend storefront description, direct product enforcement, and conditional Products rendering | None | OP-04, OP-06, completed environment initialization gate |
+| OP-03 | Superuser-issued first-Owner offer and explicit verified-user acceptance | `organizations` next migration (`0004` if sequential) | OP-01, OP-02; integrate with the OP-05 workspace |
 
 Migration numbers are descriptive for the inspected baseline. An implementing
 agent must use the next migration in the actual branch and must not rename or
@@ -386,7 +382,7 @@ Add `/accept-organization-ownership` to the SPA. Read the token from the link,
 remove it from the visible URL immediately, retain it in memory for the current
 page only, use the existing login/verification direction when necessary, and
 require an explicit Accept action. A successful response may navigate to the
-new Organization route even though the full shell arrives in OP-05.
+new Organization's OP-05 route at `/manage/organizations/<id>`.
 
 **Expected migration.** Schema only; no Organizations, offers, Users, or
 memberships are fabricated.
@@ -421,7 +417,8 @@ the superuser to become a merchant member.
 **Likely PR title.** `feat: add accepted first owner bootstrap`
 
 **After merge.** A legitimate first Owner can exist through a supported flow;
-there is still no operator shell or enabled business capability.
+the User can then enter the existing management workspace. Acceptance does not
+enable a business capability.
 
 ### OP-04 — Product Commerce state and explicit storefront initialization
 
@@ -445,7 +442,7 @@ T12 service state before implementation.
 - `backend/catalog/services.py`
 - `backend/catalog/admin.py`
 - new `backend/catalog/forms.py`
-- existing Organization Admin change-form template from OP-03
+- Organization Admin change-form template for the initializer, added in OP-04 if needed
 - `backend/tests/test_product_commerce_capability.py`
 - `backend/tests/test_product_commerce_initialization.py`
 
@@ -528,87 +525,13 @@ enforcement. Never infer `enabled-shown` from the existence of Products.
 **After merge.** Environments can receive the schema and a human can record the
 existing storefront's intended state without changing public behavior.
 
-### OP-05 — Operator access context and minimal shell
+### OP-05 — Operator authentication, access context and management interface
 
-**Objective.** Give the React application a backend-owned list of accessible
-Organizations and render the first real Organization-scoped operator route with
-Organization and Capabilities areas.
-
-**Why this boundary is safe.** It is read-only. It proves routing, current
-authorization, and Organization isolation before mutation controls appear.
-
-**Dependencies.** OP-01, OP-03, and OP-04.
-
-**Likely files.** `backend/organizations/serializers.py`,
-`backend/organizations/views.py`, `backend/organizations/urls.py`,
-`backend/config/urls.py`, `backend/tests/test_operator_access_context_api.py`,
-`frontend/src/App.tsx`, new `frontend/src/api/operator.ts`, new
-`frontend/src/types/operator.ts`, new `frontend/src/pages/OperatorEntryPage.tsx`,
-new `frontend/src/pages/OperatorOrganizationPage.tsx`, shared header extraction
-if useful, and corresponding tests.
-
-Add `GET /api/operator/access-context/`. Return only active Organizations for
-which the current eligible User has an active membership and the Organization
-has an active owner. For each return numeric ID, name, status, role, explicit
-sorted permissions, currently implemented areas, and Product Commerce
-descriptor/state/action availability. Capability data is visible only with
-`organization.capabilities.view`; Product counts and other retained catalog data
-are absent. `/api/auth/me/` remains identity-focused.
-
-The first implemented `areas` are `organization` and `capabilities`; the latter
-appears only with its view permission. Do not return dead Team navigation or a
-fake Products management page. The stable information architecture still
-reserves Products and Team; Products becomes a real operator area with its later
-read/edit workflow, and Team with its invitation packet.
-
-Use route families `/operator/` and
-`/operator/organizations/:organizationId/` with a Capabilities child route.
-Because no router library exists, use a small explicit route parser and the
-existing NGINX SPA fallback; do not add a routing dependency solely for this
-slice. `/operator/` opens the sole accessible Organization or shows an explicit
-chooser for several. An inaccessible route shows a generic unavailable result
-without naming another Organization.
-
-An intentional operator route survives normal login/session restoration. An
-intentional storefront login remains on the storefront. A superuser is not sent
-to Admin or into an Organization automatically. Operator context is carried in
-the route and request, never a mutable global server session. The operator shell
-names the Organization and keeps personal account controls separate.
-
-**Expected migration.** None.
-
-**Backend/API changes.** Read-only access-context endpoint.
-
-**Frontend changes.** Route split, Organization chooser/shell, permission-based
-navigation, and preserved auth/account header behavior. Operator routes must no
-longer mount the public `ProductListPage`.
-
-**Tests required.** Backend: A/B isolation, only active memberships and active
-Organizations, no superuser bypass, unverified/stale denial, sorted stable
-permissions, permission-filtered capability details, and no unrelated member or
-catalog leakage. Frontend: unauthenticated intended operator login, session
-restoration, sole-context routing, multi-context chooser, inaccessible ID,
-Organization name, permission-filtered Organization/Capabilities navigation,
-absence of Team/Products placeholders, context switch cache reset, and current
-public header/auth tests remaining green.
-
-**Acceptance criteria.** An accepted Owner can reach the correct Organization
-shell and see Product Commerce disabled/hidden. A customer-like authenticated
-User with no membership remains in the account/storefront experience. Changing
-the route ID cannot reveal another Organization.
-
-**Non-goals.** Capability mutations, Team, Product operator reads/CRUD,
-ProductImage, persistent last-context preference, analytics dashboard, and a
-second frontend service.
-
-**Stop conditions.** Stop if the API requires embedding all accessible data in
-`/api/auth/me/`, if frontend-only role checks are proposed, or if switching
-Organization can reuse a response from the previous Organization.
-
-**Likely PR title.** `feat: add organization operator context and shell`
-
-**After merge.** Owners have a useful read-only operator destination and the UI
-has a safe seam for capability actions.
+[OP-05.md](requirements/OP-05.md) is the authoritative implementation contract.
+It defines operator sign-in at `/manage`, the read-only access-context endpoint,
+Organization selection and the Organization and Capabilities areas. The packet
+uses OP-01 and OP-02 and has no dependency on OP-03 bootstrap or OP-04 capability
+configuration. It introduces no migrations.
 
 ### OP-06 — Product Commerce capability controls
 
@@ -792,8 +715,10 @@ frontend condition is not backed by the direct product API gate.
 
 **Likely PR title.** `feat: enforce product commerce storefront presentation`
 
-**After merge.** The complete first operator proof is implemented. Product
-preparation/ProductImage and Team remain separately bounded next slices.
+**After merge.** The public storefront proof can be validated with a prepared
+development Owner. Automated first-Owner bootstrap and clean-installation
+sandbox validation follow. Product preparation/ProductImage and Team remain
+separately bounded slices.
 
 ## 6. Schema and migration strategy
 
@@ -889,15 +814,15 @@ eligibility function so their answers cannot diverge.
 
 ## 10. Frontend sequencing
 
-OP-03 introduces only the acceptance route needed to establish an Owner. OP-05
-then splits public and operator routes and adds a read-only shell. OP-06 adds the
-first operator mutation UI. OP-07 finally turns the public body into a composed
-set of backend-described sections.
+OP-05 introduces dedicated management sign-in and a read-only workspace.
+OP-04 establishes capability state before OP-06 adds the first operator
+mutation UI. OP-07 composes the public body from backend-described sections.
+OP-03 then adds the first-Owner acceptance route for the clean-installation proof.
 
 Keep the access token and recent-auth proof in memory. The existing HttpOnly
 refresh cookie remains unchanged. Preserve public login intent: opening Login
 from the storefront does not redirect an operator away from shopping, while an
-explicit `/operator/...` intent resumes after authentication. Do not place all
+explicit `/manage` route intent resumes after authentication. Do not place all
 auth, routing, operator shell, and storefront composition logic permanently in
 one growing `App.tsx`; extract page/API/type boundaries as each packet requires.
 
@@ -988,8 +913,9 @@ Additional sequence-wide stops:
 
 ## 14. Definition of complete proof slice
 
-The slice is complete only when one reviewed environment demonstrates all of
-the following with backend tests, frontend tests, and the stated UAT:
+After OP-03, clean-installation sandbox validation covers the complete proof
+below with backend tests, frontend tests and UAT. Earlier packets use a
+prepared development membership and have their own acceptance gates.
 
 1. An active superuser creates an active Organization and a first-Owner offer;
    no capability or membership is inferred.
@@ -997,7 +923,7 @@ the following with backend tests, frontend tests, and the stated UAT:
    active Owner membership and transactional audit.
 3. Normal login and live operator checks resolve only that User's Organization,
    role, and exact permissions.
-4. The User reaches `/operator/organizations/<id>/` and sees Organization and
+4. The User reaches `/manage/organizations/<id>` and sees Organization and
    Capabilities without receiving Django Admin/platform authority.
 5. Product Commerce is disabled/hidden for the new Organization.
 6. Recent authenticated enable produces enabled/hidden and does not publish.
