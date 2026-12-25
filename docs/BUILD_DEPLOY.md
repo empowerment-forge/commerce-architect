@@ -136,6 +136,8 @@ the acceptance checks without undocumented provider knowledge.
 | Dispatch CI without inputs | Full application checks | Validation only |
 | Dispatch CI for a feature artifact | Full application checks on the explicit SHA | Publish the feature backend digest |
 | Dispatch CI on `develop` with `expected_sha` | Full application checks on the explicit SHA | Prepare a release in development |
+| Documentation-only PR from `develop` to `main` | Classify the cumulative change and validate affected documentation | Manual owner merge advances repository history only |
+| Other PR from `develop` to `main` | Validate the exact-SHA artifact pin | Manual owner merge starts promotion of the pinned digests |
 
 Full validation builds the frontend for its image job and again for backend
 proxy integration. It runs frontend tests, lint and compilation in the build,
@@ -237,15 +239,33 @@ backend digests. The v1 format allows production to consume the same record
 from either a normal development push or explicit release preparation.
 CI refuses to replace a different record at the same tag.
 
-When a `develop` to `main` pull request opens, release validation resolves the
-record tag and requires the reviewed pull-request body to pin both the develop
-SHA and the promotion record's own OCI manifest digest. Pull-request body edits
-retrigger validation. A later develop commit makes the pinned SHA differ from
-the PR head, so validation fails instead of silently selecting newer artifacts.
-After merge, production retrieves the record by its pinned manifest digest,
-verifies both application digests still exist, and deploys the backend before
-the frontend. The production workflow has non-canceling concurrency and does
-not contain a build step.
+Production PRs must originate from this repository's `develop` branch and
+the owner merges them manually. The required `release-validation` check
+compares the complete contribution since the merge base and the exact PR
+merge tree against `main`. A docs-only PR passes after classification and
+link validation succeed, without an artifact pin. A head update triggers
+validation of the new cumulative change. The closed event checks the actual
+merge commit against its first parent and checks the merged `develop`
+contribution again. A verified docs-only merge leaves production at its
+previous application digests and creates no new release tag or record.
+Repository HEAD and deployed application source SHA may therefore differ.
+
+Every other release candidate, including an uncertain comparison, requires
+an artifact pin. Release validation resolves the promotion-record tag and
+requires the reviewed PR body to pin both the `develop` SHA and its OCI
+manifest digest. PR body edits retrigger validation. A head update
+invalidates an older pin if the new candidate requires application
+promotion. Prepare the selected SHA in development if it has no record.
+After merge, production retrieves the record by manifest digest, verifies
+both application digests still exist, and deploys backend before frontend
+without building images. A merge event whose commit or parent identities
+cannot be verified stops before deployment.
+
+During rollout, the first PR that carries these workflow changes into
+`main` is operational and requires a full release pin. A later PR qualifies
+as docs-only only if its entire cumulative change is eligible. A docs-only
+merge leaves any previous production deployment failure for the operator to
+resolve separately.
 
 The maintained Railway and GitHub implementation is operational automation for
 the project maintainers; the runtime contract in this document remains

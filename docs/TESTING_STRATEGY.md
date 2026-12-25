@@ -82,6 +82,12 @@ the docs path. Full validation requires both application jobs to succeed and
 any selected documentation check to pass. A partially failed or cancelled
 required path cannot pass the aggregate check.
 
+On PRs from this repository's `develop` branch to `main`, the required
+`release-validation` check validates documentation for a cumulative
+docs-only change. Other changes still require the exact-SHA asset pin.
+After merge, the workflow classifies the actual merge tree and merged
+contribution again before production deployment can start.
+
 See [Build and Deployment Contract](BUILD_DEPLOY.md) for deployment triggers
 and release preparation. Run the CI fixture suite locally with Python, Bash,
 Git, and jq:
