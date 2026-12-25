@@ -231,7 +231,7 @@ development and the optional native Vite workflow.
     [security policy](SECURITY.md) — repository policies
 
 Milestone-specific implementation assignments and UAT records remain under
-`docs/ai-prompts/` and `docs/uat-testing/`. They preserve implementation and
+`docs/development/ai-prompts/` and `docs/uat-testing/`. They preserve implementation and
 acceptance history; the current-state documents above take precedence.
 
 ------------------------------------------------------------------------
