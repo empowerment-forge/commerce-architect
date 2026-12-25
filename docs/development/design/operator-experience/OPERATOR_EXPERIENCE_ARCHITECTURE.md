@@ -39,10 +39,10 @@ The foundation packets do not implement the end-to-end first operator experience
 
 ## Related current foundations
 
-- [User Authentication Architecture](../../USERAUTH_ARCHITECTURE.md): shared identity, credentials, session lifecycle and security state.
-- [Catalog Portability](../../CATALOG_PORTABILITY.md): Organization-scoped catalog ownership and transaction/media boundaries.
-- [Platform Philosophy](../../PLATFORM_PHILOSOPHY.md): product and operational principles.
-- [UX Architecture](../../UX_ARCHITECTURE.md): application direction.
+- [User Authentication Architecture](../../../USERAUTH_ARCHITECTURE.md): shared identity, credentials, session lifecycle and security state.
+- [Catalog Portability](../../../CATALOG_PORTABILITY.md): Organization-scoped catalog ownership and transaction/media boundaries.
+- [Platform Philosophy](../../../PLATFORM_PHILOSOPHY.md): product and operational principles.
+- [UX Architecture](../../../UX_ARCHITECTURE.md): application direction.
 
 ## Future documentation
 
