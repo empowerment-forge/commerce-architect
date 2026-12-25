@@ -666,10 +666,10 @@ describe("App authentication flow", () => {
       if (String(input) === "/api/auth/refresh/") return response({ access: "restored-token" });
       if (String(input) === "/api/auth/me/" && options?.method === "PATCH") {
         return response({
+          ...verifiedUser,
           first_name: "Alicia",
           last_name: "Builder",
           phone: "+1 317 555 0199",
-          detail: "Personal information updated.",
         });
       }
       if (String(input) === "/api/auth/me/") return response(verifiedUser);

@@ -248,7 +248,6 @@ def test_profile_update_returns_same_account_as_get(client, verified, phone):
 
     assert response.status_code == current.status_code == 200
     account = response.json()
-    assert account.pop("detail") == "Personal information updated."
     assert account == current.json()
     assert account == {
         "id": user.id,

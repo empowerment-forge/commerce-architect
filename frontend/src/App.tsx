@@ -320,7 +320,7 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
         last_name: result.last_name,
         phone: result.phone,
       });
-      setProfileMessage(result.detail);
+      setProfileMessage("Personal information updated.");
     } catch (requestError) {
       setProfileError(errorMessage(requestError, "Unable to update personal information. Please try again."));
     } finally {
