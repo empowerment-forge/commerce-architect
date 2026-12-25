@@ -101,7 +101,7 @@ jobs:
             fi
           done
 
-          for prefix in api admin static; do
+          for prefix in api admin static health; do
             headers="/tmp/frontend-${prefix}-redirect-headers"
             status=$(curl --silent --show-error \
               --output /dev/null \
@@ -301,10 +301,13 @@ jobs:
             fi
             sleep 2
           done
+          scripts/health-smoke.sh http://127.0.0.1:8080 200 ok ok commerce.example
           ADMIN_SMOKE_USERNAME=admin-csrf-smoke \
             ADMIN_SMOKE_PASSWORD=ci-only-admin-password \
             PUBLIC_HOST=commerce.example \
             scripts/admin-csrf-smoke.sh
+          docker stop commerce-backend-postgres
+          scripts/health-smoke.sh http://127.0.0.1:8080 503 error unreachable commerce.example
 
       - name: Scan exact backend image
         uses: aquasecurity/trivy-action@v0.36.0
@@ -622,6 +625,9 @@ jobs:
       packages: write
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -675,6 +681,7 @@ jobs:
           DEVELOPMENT_URL: https://dev-commerce.empowerment-forge.com
         run: |
           set -euo pipefail
+          scripts/health-smoke.sh "${DEVELOPMENT_URL}" 200 ok ok
           test "$(curl --silent --show-error --output /dev/null \
             --write-out '%{http_code}' "${DEVELOPMENT_URL}/")" = "200"
           test "$(curl --silent --show-error --output /dev/null \
@@ -693,7 +700,7 @@ jobs:
           curl --fail --silent --show-error \
             "${DEVELOPMENT_URL}/static/admin/css/base.css" >/dev/null
 
-          for prefix in api admin static; do
+          for prefix in api admin static health; do
             headers="/tmp/development-${prefix}-headers"
             status=$(curl --silent --show-error --output /dev/null \
               --dump-header "${headers}" --write-out '%{http_code}' \

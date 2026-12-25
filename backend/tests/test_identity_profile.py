@@ -228,6 +228,41 @@ def test_me_returns_complete_identity_and_empty_phone_consistently(client):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("verified", [True, False])
+@pytest.mark.parametrize("phone", ["", "+44 20 7946 0958"])
+def test_profile_update_returns_same_account_as_get(client, verified, phone):
+    user = verified_user()
+    AccountProfile.objects.create(user=user, phone="+1 317 555 0100")
+    access = login(client).json()["access"]
+    if not verified:
+        EmailVerification.objects.filter(user=user).update(verified_at=None)
+
+    headers = {"HTTP_AUTHORIZATION": f"Bearer {access}"}
+    response = client.patch(
+        "/api/auth/me/",
+        {"first_name": " Updated ", "last_name": " Person ", "phone": phone},
+        content_type="application/json",
+        **headers,
+    )
+    current = client.get("/api/auth/me/", **headers)
+
+    assert response.status_code == current.status_code == 200
+    account = response.json()
+    assert account == current.json()
+    assert account == {
+        "id": user.id,
+        "username": user.username,
+        "first_name": "Updated",
+        "last_name": "Person",
+        "phone": phone or "+1 317 555 0100",
+        "email": user.email,
+        "email_verified": verified,
+        "email_verified_at": current.json()["email_verified_at"],
+    }
+    assert (account["email_verified_at"] is not None) == verified
+
+
+@pytest.mark.django_db
 def test_profile_update_is_authorized_scoped_and_preserves_blank_phone(client):
     user = verified_user()
     profile = AccountProfile.objects.create(user=user, phone="+1 317 555 0100")

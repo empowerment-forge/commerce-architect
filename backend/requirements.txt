@@ -12,12 +12,12 @@ botocore==1.43.91
     # via
     #   boto3
     #   s3transfer
-django==6.1
+django==6.1.4
     # via
     #   -r backend/requirements.in
     #   djangorestframework
     #   djangorestframework-simplejwt
-djangorestframework==3.18.0
+djangorestframework==3.18.2
     # via
     #   -r backend/requirements.in
     #   djangorestframework-simplejwt
@@ -35,7 +35,7 @@ packaging==26.3
     # via
     #   gunicorn
     #   pytest
-pillow==12.3.0
+pillow==13.0.0
     # via -r backend/requirements.in
 pluggy==1.6.0
     # via pytest
@@ -43,7 +43,7 @@ psycopg2-binary==2.9.12
     # via -r backend/requirements.in
 pygments==2.20.0
     # via pytest
-pyjwt==2.13.0
+pyjwt==2.15.0
     # via djangorestframework-simplejwt
 pytest==9.1.1
     # via
@@ -59,7 +59,7 @@ six==1.17.0
     # via python-dateutil
 sqlparse==0.6.0
     # via django
-urllib3==2.7.0
+urllib3==2.8.0
     # via botocore
 whitenoise==6.12.0
     # via -r backend/requirements.in

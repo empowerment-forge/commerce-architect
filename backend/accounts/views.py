@@ -17,12 +17,14 @@ from .serializers import (
     PasswordChangeSerializer,
     PasswordRecoveryConfirmSerializer,
     PasswordRecoveryRequestSerializer,
+    ReauthenticationSerializer,
     RegisterSerializer,
     ResendVerificationSerializer,
     SessionTokenObtainPairSerializer,
     SessionTokenRefreshSerializer,
     VerifyEmailSerializer,
 )
+from .throttling import OperatorReauthenticationThrottle
 from .services import (
     InvalidCurrentPassword,
     change_password_and_revoke_sessions,
@@ -38,6 +40,12 @@ from .services import (
     send_password_recovery_email,
     verification_metadata,
     verify_email,
+)
+from organizations.authorization import OperatorAuthorizationDenied, resolve_operator_authorization
+from organizations.permissions import ORGANIZATION_CAPABILITIES_MANAGE
+from organizations.reauthentication import (
+    RECENT_AUTHENTICATION_PURPOSE,
+    issue_recent_authentication,
 )
 
 
@@ -291,30 +299,31 @@ class LogoutView(APIView):
         return response
 
 
+def account_representation(user):
+    email_verified, verified_at = verification_metadata(user)
+    phone = (
+        AccountProfile.objects.filter(user=user)
+        .values_list("phone", flat=True)
+        .first()
+        or ""
+    )
+    return {
+        "id": user.id,
+        "username": user.username,
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "phone": phone,
+        "email": user.email,
+        "email_verified": email_verified,
+        "email_verified_at": verified_at,
+    }
+
+
 class MeView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        email_verified, verified_at = verification_metadata(request.user)
-        phone = (
-            AccountProfile.objects.filter(user=request.user)
-            .values_list("phone", flat=True)
-            .first()
-            or ""
-        )
-        return Response(
-            {
-                "id": request.user.id,
-                "username": request.user.username,
-                "first_name": request.user.first_name,
-                "last_name": request.user.last_name,
-                "phone": phone,
-                "email": request.user.email,
-                "email_verified": email_verified,
-                "email_verified_at": verified_at,
-            },
-            status=status.HTTP_200_OK,
-        )
+        return Response(account_representation(request.user), status=status.HTTP_200_OK)
 
     def patch(self, request):
         serializer = AccountIdentitySerializer(
@@ -325,20 +334,7 @@ class MeView(APIView):
         )
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
-        phone = (
-            AccountProfile.objects.filter(user=user)
-            .values_list("phone", flat=True)
-            .first()
-            or ""
-        )
-        return Response(
-            {
-                "first_name": user.first_name,
-                "last_name": user.last_name,
-                "phone": phone,
-                "detail": "Personal information updated.",
-            }
-        )
+        return Response(account_representation(user))
 
 
 class PasswordChangeView(APIView):
@@ -372,6 +368,56 @@ class PasswordChangeView(APIView):
             samesite=settings.REFRESH_COOKIE_SAMESITE,
         )
         return response
+
+
+class ReauthenticateView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [OperatorReauthenticationThrottle]
+
+    def post(self, request):
+        serializer = ReauthenticationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        organization_id = serializer.validated_data["organization_id"]
+        purpose = serializer.validated_data["purpose"]
+        if purpose != RECENT_AUTHENTICATION_PURPOSE:
+            return Response(
+                {"code": "unsupported_purpose", "detail": "This purpose is not supported."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            resolve_operator_authorization(
+                request,
+                organization_id,
+                ORGANIZATION_CAPABILITIES_MANAGE,
+            )
+        except OperatorAuthorizationDenied:
+            return Response(
+                {"code": "operator_not_authorized", "detail": "Operator authorization failed."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if not request.user.check_password(serializer.validated_data["password"]):
+            return Response(
+                {"code": "invalid_password", "detail": "Current password is incorrect."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            proof = issue_recent_authentication(
+                request=request,
+                organization_id=organization_id,
+                purpose=purpose,
+            )
+        except ValueError:
+            return Response(
+                {"code": "reauthentication_unavailable", "detail": "Sign in again before reauthenticating."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return Response(
+            {
+                "proof": proof,
+                "expires_in": settings.OPERATOR_RECENT_AUTHENTICATION_SECONDS,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class ChangeEmailView(APIView):

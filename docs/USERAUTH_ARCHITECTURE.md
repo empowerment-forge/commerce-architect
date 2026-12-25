@@ -60,7 +60,9 @@ All current authentication routes are mounted under `/api/auth/`:
     user's ID, username, first and last names, optional phone, current email, and
     matching verification metadata.
 -   `PATCH /api/auth/me/` updates only the authenticated user's first name, last
-    name, and optional phone. Email and credential changes are separate operations.
+    name, and optional phone. A successful response returns the same complete
+    account representation as `GET /api/auth/me/`, reflecting the saved values.
+    Email and credential changes are separate operations.
 -   `POST /api/auth/password-change/` verifies the current password, enforces the
     configured Django password policy, changes the password, and ends all refresh
     sessions so the user must sign in again.

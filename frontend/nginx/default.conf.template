@@ -7,6 +7,24 @@ server {
     root /usr/share/nginx/html;
     index index.html;
 
+    location = /health {
+        absolute_redirect off;
+        return 308 /health/;
+    }
+
+    location = /health/ {
+        set $backend_upstream "${BACKEND_HOST}:${BACKEND_PORT}";
+        proxy_pass http://$backend_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-Port $http_x_forwarded_port;
+        proxy_set_header Connection "";
+    }
+
     location = /api {
         absolute_redirect off;
         return 308 /api/;

@@ -36,14 +36,26 @@ env:
 jobs:
   release-validation:
     if: >-
-      github.event.action != 'closed' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event_name == 'pull_request' &&
+      github.event.action != 'closed'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: read
 
     steps:
+      - name: Require same-repository develop source
+        env:
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "${PR_HEAD_REF}" != "develop" ] || [ "${PR_HEAD_REPO}" != "${BASE_REPO}" ]; then
+            echo "Production PRs must originate from this repository's develop branch."
+            exit 1
+          fi
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -61,14 +73,9 @@ jobs:
         id: pin
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          if [ "${PR_HEAD_REF}" != "develop" ]; then
-            echo "Non-release workflow PR; immutable artifact pin validation is not applicable."
-            exit 0
-          fi
           marker='<!-- commerce-production-pin:v1 -->'
           if [ "$(grep --fixed-strings --count "${marker}" <<<"${PR_BODY}")" -ne 1 ]; then
             echo "The release PR body must contain exactly one production artifact pin marker."
@@ -104,7 +111,6 @@ jobs:
           echo "record_digest=${record_digest}" >>"${GITHUB_OUTPUT}"
 
       - name: Validate pinned promotion record and images
-        if: github.event.pull_request.head.ref == 'develop'
         env:
           RECORD_DIGEST: ${{ steps.pin.outputs.record_digest }}
           SOURCE_SHA: ${{ steps.pin.outputs.source_sha }}
@@ -333,6 +339,11 @@ jobs:
           echo "Railway frontend deployment did not complete within 10 minutes."
           exit 1
 
+      - name: Checkout repository for route smoke checks
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.pin.outputs.source_sha }}
+
       - name: Verify production routes and deployed identities
         env:
           BACKEND_DIGEST: ${{ steps.images.outputs.backend_digest }}
@@ -360,6 +371,8 @@ jobs:
             '[.[] | select(.status == "SUCCESS")][0].meta.image' \
             <<<"${frontend_deployments}")" = "${frontend_image}"
 
+          scripts/health-smoke.sh "${PRODUCTION_URL}" 200 ok ok
+
           status=$(curl --silent --show-error --output /tmp/index.html \
             --write-out '%{http_code}' "${PRODUCTION_URL}/")
           test "${status}" = "200"
@@ -381,7 +394,7 @@ jobs:
           curl --fail --silent --show-error \
             "${PRODUCTION_URL}/static/admin/css/base.css" >/dev/null
 
-          for prefix in api admin static; do
+          for prefix in api admin static health; do
             headers="/tmp/${prefix}-headers"
             status=$(curl --silent --show-error --output /dev/null \
               --dump-header "${headers}" --write-out '%{http_code}' \
