@@ -1,7 +1,7 @@
 # Current Architecture
 
 This is the canonical current runtime architecture. Historical design context is
-retained in [ARCHITECTURE_v1.2.md](ARCHITECTURE_v1.2.md).
+retained in [ARCHITECTURE_v1.2.md](development/archive/architecture/ARCHITECTURE_v1.2.md).
 
 ```text
 Browser
