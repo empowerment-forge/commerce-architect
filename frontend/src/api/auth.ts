@@ -104,7 +104,7 @@ export function updatePersonalInformation(
   lastName: string,
   phone: string,
 ) {
-  return request<AuthUser & { detail: string }>("/api/auth/me/", {
+  return request<AuthUser>("/api/auth/me/", {
     method: "PATCH",
     body: { first_name: firstName, last_name: lastName, phone },
   });

@@ -334,9 +334,7 @@ class MeView(APIView):
         )
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
-        return Response(
-            {**account_representation(user), "detail": "Personal information updated."}
-        )
+        return Response(account_representation(user))
 
 
 class PasswordChangeView(APIView):
