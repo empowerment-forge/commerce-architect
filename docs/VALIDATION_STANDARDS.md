@@ -17,6 +17,24 @@ Implementation pull requests should include a concise, standardized
 Detailed raw logs belong in GitHub Actions. Do not copy them into a pull-request
 description unless a relevant excerpt is needed to explain a failure.
 
+## CI/CD policy and acceptance
+
+The platform owner manually reviews and merges CI/CD policy changes, including
+workflow, classification, validation, deployment and release tooling changes.
+Ordinary authorized pull requests can use auto-merge and remain subject to the
+required checks. Owner review of workflow changes is a procedural boundary.
+The repository ruleset does not enforce independent review of workflow code.
+
+Before accepting a CI/CD policy change, independently verify that a docs-only
+PR can satisfy the required check, a broken link blocks it, and a mixed change
+runs full validation. After merge, confirm a docs-only push leaves the deployed
+pair intact. Prepare that exact `develop` SHA in development, verify both image
+digests and the v1 record, and verify the pinned release PR can validate.
+Exercise interruption recovery against development and record remaining human
+acceptance separately. Local simulations provide decision and failure-path
+coverage. GitHub Actions and Railway acceptance require actual authorized runs.
+Production promotion remains an explicit owner decision.
+
 ## Required Validation Summary
 
 Every implementation pull request should use the following subsections
