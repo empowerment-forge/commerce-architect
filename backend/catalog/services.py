@@ -76,23 +76,13 @@ def scoped_product_images(organization_id):
 
 
 @contextmanager
-def catalog_write_lock(organization_id):
-    """Lock one Organization for the complete catalog mutation transaction."""
-
-    organization_id = _organization_id(organization_id)
+def catalog_write_transaction(organization_id):
+    """Bound lock waits from the start of a catalog mutation transaction."""
     try:
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT_SECONDS}s'")
-            try:
-                organization = Organization.objects.select_for_update().get(
-                    pk=organization_id
-                )
-            except Organization.DoesNotExist as exc:
-                raise CatalogScopeError(
-                    f"Organization does not exist: {organization_id}"
-                ) from exc
-            yield organization
+            yield
     except DatabaseError as exc:
         if getattr(exc, "__cause__", None) is not None and getattr(
             exc.__cause__, "pgcode", None
@@ -101,3 +91,15 @@ def catalog_write_lock(organization_id):
                 f"catalog Organization {organization_id} is busy"
             ) from exc
         raise
+
+
+@contextmanager
+def catalog_write_lock(organization_id):
+    """Lock one Organization for the complete catalog mutation transaction."""
+    organization_id = _organization_id(organization_id)
+    with catalog_write_transaction(organization_id):
+        try:
+            organization = Organization.objects.select_for_update().get(pk=organization_id)
+        except Organization.DoesNotExist as exc:
+            raise CatalogScopeError(f"Organization does not exist: {organization_id}") from exc
+        yield organization
