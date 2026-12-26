@@ -44,3 +44,26 @@ NOT RUN / deferred: Administrator, Manager, Staff, superuser without qualifying 
 Core manual acceptance: 11/11 PASS; no confirmed functional defects. This is not exhaustive acceptance of every OP-05 scenario or a production release approval. The platform owner agreed to defer broader manual scenarios as the application matures.
 
 Follow-up usability enhancement identified during testing: conditional Manage business navigation from the public account panel using operator access context; preserve personal account access inside management, remove redundant sign-out action there, and standardize authentication labels. This is an enhancement, not a failure of the original OP-05 contract.
+
+## Follow-up execution — management navigation
+
+- Date: December 25, 2026 (US Eastern).
+- Tester: platform owner, independent of implementation agent.
+- Environment: hosted Railway development; same Owner and ordinary-user fixtures as above.
+- Implementation: [PR #156](https://github.com/empowerment-forge/commerce-architect/pull/156), head `165bb38908714497edcb2c69f84c67e13eeb532e`, merged commit `8918bfbbd0688ba862c58b1ad170fafdaf326084`.
+- Evidence: tester explicitly reported PASS for each of the eight follow-up scenarios. Exact deployed image digest, screenshots and network traces were not captured in this record.
+
+| ID | Scenario | Result | Confirmed behavior |
+| --- | --- | --- | --- |
+| 12 | Owner public account | PASS | Manage business displayed. |
+| 13 | Owner Manage business | PASS | Opens /manage without signing in again. |
+| 14 | Owner View site | PASS | Returns to storefront with session intact. |
+| 15 | Ordinary public account | PASS | Manage business not displayed. |
+| 16 | Ordinary direct management entry | PASS | Management access denied. |
+| 17 | Management personal account | PASS | No redundant Sign out button. |
+| 18 | Authentication terminology | PASS | Sign in and Sign out labels consistent. |
+| 19 | Sign out | PASS | Session ends and protected access removed. |
+
+Implementation agent reported 375 backend and 82 frontend tests passing, plus lint, production build, Django checks and migration consistency checks. These results were not independently rerun.
+
+Follow-up disposition: 8/8 PASS; cumulative recorded manual scenarios 19/19 PASS across the two executions. This is not a full rerun of all original scenarios against PR #156. Core OP-05 and navigation enhancement accepted in development; broader manual coverage listed above remains deferred. No production release approval is implied.
