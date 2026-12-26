@@ -23,6 +23,7 @@ type RequestOptions = {
   body?: unknown;
   token?: string | null;
   credentials?: RequestCredentials;
+  signal?: AbortSignal;
 };
 
 export const SESSION_EXPIRED_MESSAGE = "Your session has expired. Please log in again.";
@@ -44,11 +45,13 @@ type AuthenticatedRequesterOptions = {
   refreshAccessToken: () => Promise<{ access: string }>;
   onAccessToken: (access: string) => void;
   onSessionExpired: () => void;
+  getSessionSignal?: () => AbortSignal;
+  preserveSessionOnRefreshError?: boolean;
 };
 
 export async function apiRequest<T>(
   path: string,
-  { method = "GET", body, token = null, credentials }: RequestOptions = {},
+  { method = "GET", body, token = null, credentials, signal }: RequestOptions = {},
 ): Promise<T> {
   const headers: HeadersInit = {};
   if (token) {
@@ -63,6 +66,7 @@ export async function apiRequest<T>(
     headers: Object.keys(headers).length ? headers : undefined,
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials,
+    ...(signal && { signal }),
   });
 
   let responseBody: unknown;
@@ -90,13 +94,16 @@ export function createAuthenticatedRequester({
   refreshAccessToken,
   onAccessToken,
   onSessionExpired,
+  getSessionSignal,
+  preserveSessionOnRefreshError = false,
 }: AuthenticatedRequesterOptions): AuthenticatedRequester {
   let refreshInFlight: Promise<string> | null = null;
 
-  async function refreshOnce(): Promise<string> {
+  async function refreshOnce(sessionSignal?: AbortSignal): Promise<string> {
     if (!refreshInFlight) {
       refreshInFlight = refreshAccessToken()
         .then(({ access }) => {
+          sessionSignal?.throwIfAborted();
           onAccessToken(access);
           return access;
         })
@@ -111,6 +118,11 @@ export function createAuthenticatedRequester({
     path: string,
     options: Omit<RequestOptions, "token" | "credentials"> = {},
   ): Promise<T> {
+    const sessionSignal = getSessionSignal?.();
+    const signal = sessionSignal && options?.signal
+      ? AbortSignal.any([sessionSignal, options.signal])
+      : sessionSignal ?? options?.signal;
+    signal?.throwIfAborted();
     const access = getAccessToken();
     if (!access) {
       onSessionExpired();
@@ -118,24 +130,35 @@ export function createAuthenticatedRequester({
     }
 
     try {
-      return await apiRequest<T>(path, { ...options, token: access });
+      const result = await apiRequest<T>(path, { ...options, signal, token: access });
+      signal?.throwIfAborted();
+      return result;
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401) throw error;
     }
 
+    signal?.throwIfAborted();
     let replacementAccess = getAccessToken();
     try {
       if (!replacementAccess || replacementAccess === access) {
-        replacementAccess = await refreshOnce();
+        replacementAccess = await refreshOnce(sessionSignal);
       }
-    } catch {
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (preserveSessionOnRefreshError && !(error instanceof ApiError && error.status === 401)) {
+        throw error;
+      }
       onSessionExpired();
       throw new SessionExpiredError();
     }
 
+    signal?.throwIfAborted();
     try {
-      return await apiRequest<T>(path, { ...options, token: replacementAccess });
+      const result = await apiRequest<T>(path, { ...options, signal, token: replacementAccess });
+      signal?.throwIfAborted();
+      return result;
     } catch (error) {
+      signal?.throwIfAborted();
       if (error instanceof ApiError && error.status === 401) {
         onSessionExpired();
         throw new SessionExpiredError();
