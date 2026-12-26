@@ -458,6 +458,9 @@ installation-level portability retains its separate authority.
 
 ### OP-07 — Public storefront description and conditional Products section
 
+[OP-07.md](requirements/OP-07.md) defines the authoritative implementation contract
+for public eligibility, API responses, browser refresh and rollout evidence.
+
 **Objective.** Make the backend describe public storefront sections, enforce
 Product Commerce exposure on direct product requests, and render/fetch Products
 only when its section is eligible.
@@ -534,9 +537,9 @@ header/auth preservation with zero sections, enabled/shown loading/error/empty/
 card behavior, and no operator metadata displayed. Add deployed UAT that walks
 the complete state sequence and observes network requests.
 
-**Acceptance criteria.** Hiding immediately removes the whole Products section
-and prevents its data request. Direct `/api/products/` access cannot bypass the
-backend gate. Showing restores current product behavior. Disabling preserves all
+**Acceptance criteria.** After Hide commits, the next public entry or refresh
+omits the whole Products section and its data request. Direct
+`/api/products/` access enforces the same eligibility decision. Showing restores current product behavior. Disabling preserves all
 catalog rows and returns to hidden. The complete ten-step proof slice succeeds.
 
 **Non-goals.** Generic StorefrontSection persistence, custom domains,
@@ -760,7 +763,8 @@ prepared development membership and have their own acceptance gates.
    role, and exact permissions.
 4. The User opens `/manage`, establishes the new Organization as the context,
    and sees Organization and Capabilities without receiving Django Admin/platform authority.
-5. Product Commerce is disabled/hidden for the new Organization.
+5. An authorized operator explicitly records disabled/hidden for the new
+   Organization through Management, and the public storefront serves the clean shell.
 6. Recent authenticated enable produces enabled/hidden and does not publish.
 7. Recent authenticated show produces enabled/shown and audits the change.
 8. The public description includes Product Commerce and the current eligible
