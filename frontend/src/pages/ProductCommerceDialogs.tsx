@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import type { CommerceAction } from "../api/productCommerce";
+import { PasswordInput } from "../components/PasswordInput";
 import type { PasswordCooldown } from "./productCommerceProof";
 
 export const publicPresentationNotice =
@@ -124,16 +125,16 @@ export function ProductCommercePasswordDialog({
       <p className="mt-2 text-sm"><strong>{action.label}</strong> · {action.consequence}</p>
       <form className="mt-4 space-y-3" onSubmit={submit}>
         <div>
-          <label className="block text-sm font-medium" htmlFor={fieldId}>Current password</label>
-          <input
+          <label className="mb-1 block text-sm font-medium" htmlFor={fieldId}>Current password</label>
+          <PasswordInput
             autoComplete="current-password"
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 focus-visible:outline-blue-700"
+            className="focus-visible:outline-blue-700"
             data-initial-focus
             disabled={pending}
             id={fieldId}
             ref={field}
             required
-            type="password"
+            visibilityLabel="Hold to show current password"
           />
         </div>
         {error && <p className="text-sm text-red-800" role="alert">{error}</p>}

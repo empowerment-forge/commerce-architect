@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 
 import { confirmPasswordReset } from "../api/auth";
 import { ApiError } from "../api/client";
+import { PasswordInput } from "../components/PasswordInput";
 
 type Props = { onReset: () => void };
 type FieldErrors = { new_password?: string[]; confirm_password?: string[] };
@@ -81,10 +82,10 @@ export function PasswordResetPage({ onReset }: Props) {
         ) : (
           <form className="mt-5 space-y-4" onSubmit={submit}>
             <label className="block text-sm font-medium" htmlFor="new-password">New password</label>
-            <input aria-describedby={fieldErrors.new_password ? "new-password-errors" : undefined} className="w-full rounded-md border border-slate-300 px-3 py-2" id="new-password" name="new_password" required type="password" />
+            <PasswordInput aria-describedby={fieldErrors.new_password ? "new-password-errors" : undefined} autoComplete="new-password" id="new-password" name="new_password" required visibilityLabel="Hold to show new password" />
             {fieldErrors.new_password && <ul id="new-password-errors" role="alert">{fieldErrors.new_password.map((item) => <li key={item}>{item}</li>)}</ul>}
             <label className="block text-sm font-medium" htmlFor="confirm-password">Confirm password</label>
-            <input aria-describedby={fieldErrors.confirm_password ? "confirm-password-errors" : undefined} className="w-full rounded-md border border-slate-300 px-3 py-2" id="confirm-password" name="confirm_password" required type="password" />
+            <PasswordInput aria-describedby={fieldErrors.confirm_password ? "confirm-password-errors" : undefined} autoComplete="new-password" id="confirm-password" name="confirm_password" required visibilityLabel="Hold to show password confirmation" />
             {fieldErrors.confirm_password && <ul id="confirm-password-errors" role="alert">{fieldErrors.confirm_password.map((item) => <li key={item}>{item}</li>)}</ul>}
             <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={busy} type="submit">{busy ? "Changing…" : "Change password"}</button>
           </form>
