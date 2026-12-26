@@ -460,6 +460,9 @@ installation-level portability retains its separate authority.
 
 [OP-07.md](requirements/OP-07.md) defines the authoritative implementation contract
 for public eligibility, API responses, browser refresh and rollout evidence.
+The [implementation record](requirements/OP-07.md#implementation-record) tracks
+the implementation PR's validation. Independent OP-07 acceptance is **NOT RUN**.
+Merge remains on hold pending the documented development rollout gates.
 
 **Objective.** Make the backend describe public storefront sections, enforce
 Product Commerce exposure on direct product requests, and render/fetch Products

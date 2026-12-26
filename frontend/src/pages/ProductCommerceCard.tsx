@@ -9,7 +9,7 @@ import type { CommerceAction, CommerceCapability, CommerceState } from "../api/p
 import type { OperatorOrganization } from "../types/operator";
 import {
   destructiveButton, DisableProductCommerceDialog, primaryButton, ProductCommercePasswordDialog,
-  rolloutNotice, secondaryButton,
+  publicPresentationNotice, secondaryButton,
 } from "./ProductCommerceDialogs";
 import type { PasswordCooldown, ProductCommerceProof } from "./productCommerceProof";
 
@@ -348,7 +348,7 @@ export function ProductCommerceCard({
           </dl>
           <p className="text-sm">{capability.is_configured_storefront
             ? "This organization is the configured public storefront." : storefrontBlocker}</p>
-          <p className="text-sm">Changes here save configuration. {rolloutNotice}</p>
+          {capability.is_configured_storefront && <p className="text-sm">{publicPresentationNotice}</p>}
           <div className="space-y-3">
             {retryIntent && (
               <button className={secondaryButton} onClick={(event) => select(event.currentTarget, retryIntent.action, retryIntent)} type="button">
@@ -376,7 +376,12 @@ export function ProductCommerceCard({
         </>
       )}
       {phase === "confirm" && (
-        <DisableProductCommerceDialog organization={organization.name} onCancel={cancel} onConfirm={proceed} />
+        <DisableProductCommerceDialog
+          isConfiguredStorefront={capability?.is_configured_storefront === true}
+          organization={organization.name}
+          onCancel={cancel}
+          onConfirm={proceed}
+        />
       )}
       {phase === "password" && dialogIntent && (
         <ProductCommercePasswordDialog

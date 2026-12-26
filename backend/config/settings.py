@@ -328,6 +328,7 @@ STATICFILES_DIRS = [
 ]
 
 MIDDLEWARE = [
+    "storefront.middleware.public_storefront_cache_control",
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',

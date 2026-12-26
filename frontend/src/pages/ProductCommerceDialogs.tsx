@@ -4,8 +4,8 @@ import type { FormEvent, ReactNode } from "react";
 import type { CommerceAction } from "../api/productCommerce";
 import type { PasswordCooldown } from "./productCommerceProof";
 
-export const rolloutNotice =
-  "The public storefront continues to use its current behavior until OP-07 public enforcement is active.";
+export const publicPresentationNotice =
+  "The public Products section follows the saved presentation on the next public entry or refresh.";
 export const buttonClass =
   "rounded-md px-4 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 " +
   "focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:opacity-60";
@@ -57,13 +57,16 @@ function CapabilityDialog({
 }
 
 export function DisableProductCommerceDialog({
-  organization, onCancel, onConfirm,
-}: { organization: string; onCancel: () => void; onConfirm: () => void }) {
+  organization, isConfiguredStorefront, onCancel, onConfirm,
+}: {
+  organization: string; isConfiguredStorefront: boolean; onCancel: () => void; onConfirm: () => void;
+}) {
   return (
     <CapabilityDialog title="Disable Product Commerce?" onCancel={onCancel}>
       <p className="mt-2 break-words font-medium">{organization}</p>
       <p className="mt-2 text-sm">
-        This clears the configured public presentation. Existing products and images are retained. {rolloutNotice}
+        This clears the configured public presentation. Existing products and images are retained.
+        {isConfiguredStorefront && <> {publicPresentationNotice}</>}
       </p>
       <div className="mt-5 flex flex-wrap justify-end gap-2">
         <button className={secondaryButton} data-initial-focus onClick={onCancel} type="button">Cancel</button>

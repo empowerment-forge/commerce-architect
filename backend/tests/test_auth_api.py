@@ -18,7 +18,7 @@ from accounts.services import (
 )
 from django.core.cache import cache
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
-from catalog.models import Product
+from catalog.models import ProductCommerceConfiguration, Product
 from organizations.models import Organization
 
 
@@ -712,6 +712,9 @@ def test_email_change_delivery_failure_keeps_new_address_unverified(client):
 @pytest.mark.django_db
 def test_products_endpoint_is_public_without_jwt(client):
     organization = Organization.objects.create(name="Public Organization")
+    ProductCommerceConfiguration.objects.create(
+        organization=organization, is_enabled=True, is_publicly_shown=True,
+    )
     Product.objects.create(
         name="Public Product",
         description="Visible without auth",

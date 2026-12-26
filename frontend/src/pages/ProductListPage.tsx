@@ -1,40 +1,47 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
+import { ApiError } from "../api/client";
 import { getProducts } from "../api/products";
 import { ProductCard } from "../components/ProductCard";
 import type { Product } from "../types/product";
 
-export function ProductListPage() {
+export function ProductListPage({ onUnavailable }: { onUnavailable: () => void }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let isMounted = true;
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
 
     async function loadProducts() {
       try {
-        const data = await getProducts();
-        if (isMounted) {
-          setProducts(data);
+        const data = await getProducts(signal);
+        if (!signal.aborted) setProducts(data);
+      } catch (error) {
+        if (signal.aborted) return;
+        setProducts([]);
+        if (error instanceof ApiError && (
+          (error.status === 404 && error.body.code === "storefront_section_unavailable")
+          || (error.status === 503 && error.body.code === "catalog_not_configured")
+        )) {
+          onUnavailable();
+          return;
         }
-      } catch {
-        if (isMounted) {
-          setError("Unable to load products right now. Please try again later.");
-        }
+        setError("Unable to load products right now. Please try again later.");
       } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
+        if (!signal.aborted) setIsLoading(false);
       }
     }
 
-    loadProducts();
-
+    void loadProducts();
+    const cancel = () => controller.abort();
+    window.addEventListener("pagehide", cancel);
     return () => {
-      isMounted = false;
+      window.removeEventListener("pagehide", cancel);
+      cancel();
     };
-  }, []);
+  }, [onUnavailable]);
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">

@@ -48,14 +48,22 @@ def get_active_organization(organization_id):
         ) from exc
 
 
-def get_storefront_organization():
-    configured_id = getattr(settings, "STOREFRONT_ORGANIZATION_ID", None)
-    if configured_id is None:
-        raise CatalogNotConfigured()
+def resolve_storefront_organization():
+    """Resolve the configured target, including an inactive Organization."""
     try:
-        return get_active_organization(configured_id)
-    except CatalogScopeError as exc:
+        configured_id = _organization_id(
+            getattr(settings, "STOREFRONT_ORGANIZATION_ID", None)
+        )
+        return Organization.objects.get(pk=configured_id)
+    except (CatalogScopeError, Organization.DoesNotExist) as exc:
         raise CatalogNotConfigured() from exc
+
+
+def get_storefront_organization():
+    organization = resolve_storefront_organization()
+    if organization.status != Organization.STATUS_ACTIVE:
+        raise CatalogNotConfigured()
+    return organization
 
 
 def scoped_products(organization_id, *, active_only=False, physical_only=False):

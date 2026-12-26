@@ -92,11 +92,11 @@ STOREFRONT_BLOCKER_DETAIL = "This organization has no configured public storefro
 _ACTION_COPY = {
     "enable": ("Enable", "Records Product Commerce as enabled with public presentation hidden."),
     "show": (
-        "Show", "Configures the public Products section to appear when OP-07 public enforcement is active.",
+        "Show", "Shows the public Products section on the next public entry or refresh.",
     ),
     "hide": (
         "Hide",
-        "Configures the public Products section to be hidden when OP-07 public enforcement is active. "
+        "Hides the public Products section on the next public entry or refresh. "
         "Product Commerce stays enabled.",
     ),
     "disable": (
@@ -131,6 +131,11 @@ def read_product_commerce_state(*, request, organization_id) -> ProductCommerceS
     """Read effective state for an authorized operator without creating a row."""
     resolve_operator_authorization(request, organization_id, PRODUCT_COMMERCE.read_permission)
     _require_product_commerce(PRODUCT_COMMERCE.key)
+    return get_product_commerce_state(organization_id)
+
+
+def get_product_commerce_state(organization_id) -> ProductCommerceState:
+    """Read persisted flags or the unconfigured default without writing."""
     configuration = ProductCommerceConfiguration.objects.filter(
         organization_id=organization_id,
     ).first()

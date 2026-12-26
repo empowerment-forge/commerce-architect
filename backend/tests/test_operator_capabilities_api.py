@@ -91,8 +91,8 @@ def test_read_exact_schema_and_action_order(owner_context, state, labels):
                     "Enable": "Records Product Commerce as enabled with public presentation hidden.",
                     "Keep disabled": "Records Product Commerce as disabled with public presentation hidden. "
                                      "Existing catalog data is retained.",
-                    "Show": "Configures the public Products section to appear when OP-07 public enforcement is active.",
-                    "Hide": "Configures the public Products section to be hidden when OP-07 public enforcement is active. "
+                    "Show": "Shows the public Products section on the next public entry or refresh.",
+                    "Hide": "Hides the public Products section on the next public entry or refresh. "
                             "Product Commerce stays enabled.",
                     "Disable": "Disables Product Commerce and clears its configured public presentation. "
                                "Existing catalog data is retained.",

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import {
@@ -20,7 +20,7 @@ import { KnownEmailResend } from "./components/KnownEmailResend";
 import { PasswordRecoveryRequestForm } from "./components/PasswordRecoveryRequestForm";
 import { ResendVerificationForm } from "./components/ResendVerificationForm";
 import { OperatorWorkspace } from "./pages/OperatorWorkspace";
-import { ProductListPage } from "./pages/ProductListPage";
+import { PublicStorefront } from "./pages/PublicStorefront";
 import { PasswordResetPage } from "./pages/PasswordResetPage";
 import { VerificationPage } from "./pages/VerificationPage";
 
@@ -500,6 +500,20 @@ function ManageBusinessLink({ request }: { request: AuthenticatedRequester }) {
 }
 
 function App() {
+  const [publicEntry, setPublicEntry] = useState(0);
+  useLayoutEffect(() => {
+    const enter = () => setPublicEntry((entry) => entry + 1);
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) enter();
+    };
+    window.addEventListener("popstate", enter);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      window.removeEventListener("popstate", enter);
+      window.removeEventListener("pageshow", restore);
+    };
+  }, []);
+
   const management = ["/manage", "/manage/"].includes(window.location.pathname);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -793,7 +807,7 @@ function App() {
           )}
         </main>
       )}
-      <ProductListPage />
+      <PublicStorefront key={publicEntry} />
     </>
   );
 }

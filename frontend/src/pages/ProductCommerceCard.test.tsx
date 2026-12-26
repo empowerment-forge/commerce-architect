@@ -24,8 +24,8 @@ const orchard: OperatorOrganization = { ...harbor, id: 11, name: "Orchard", role
 const copy = {
   enable: "Records Product Commerce as enabled with public presentation hidden.",
   keepDisabled: "Records Product Commerce as disabled with public presentation hidden. Existing catalog data is retained.",
-  show: "Configures the public Products section to appear when OP-07 public enforcement is active.",
-  hide: "Configures the public Products section to be hidden when OP-07 public enforcement is active. Product Commerce stays enabled.",
+  show: "Shows the public Products section on the next public entry or refresh.",
+  hide: "Hides the public Products section on the next public entry or refresh. Product Commerce stays enabled.",
   disable: "Disables Product Commerce and clears its configured public presentation. Existing catalog data is retained.",
 };
 const action = (transition: Transition, label: string, consequence: string): CommerceAction =>
@@ -143,7 +143,7 @@ it("records first Enable, Show, Hide, Show and Disable using one proof and curre
   const { api, user } = await start();
   expect(screen.getByText("Disabled", { exact: true })).toBeVisible();
   expect(screen.getByText("Hidden", { exact: true })).toBeVisible();
-  expect(screen.getByText(/Changes here save configuration.*OP-07 public enforcement/)).toBeVisible();
+  expect(screen.getByText(/The public Products section follows the saved presentation on the next public entry or refresh/)).toBeVisible();
   expect(screen.getByText("This organization is the configured public storefront.")).toBeVisible();
   expect(screen.getByText(copy.keepDisabled)).toBeVisible();
   await choose(user, "Enable");
