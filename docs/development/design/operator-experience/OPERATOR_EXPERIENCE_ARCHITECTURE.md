@@ -4,7 +4,9 @@ This is a navigation and traceability record for the operator design and its imp
 
 ## Purpose and boundaries
 
-Django Admin administers the platform. Commerce Architect operates the business. The first Operator Experience is a purpose-built, Organization-scoped workspace in the existing application, not a separate identity system.
+Commerce Architect Management is the authoritative interface for ordinary business operations. It is a purpose-built, Organization-scoped workspace in the existing application, using the shared account identity.
+
+Django Admin is a restricted technical administration and recovery surface. Organization Owners and Administrators receive Django Admin access only through separate technical authority. Existing privileged maintenance and recovery can continue while a business capability is disabled. Direct PostgreSQL access is a lower-level recovery option. Normal capability configuration uses its authorized, audited domain service. Trusted catalog portability retains separate installation-level authority. A formal privileged-access and recovery policy may be developed separately.
 
 - One account identity: Django `User`. OrganizationMembership expresses operator access in the context of one Organization; Customer represents a separate commerce relationship. Registration does not confer Organization authority.
 - Organization is the business ownership and authorization scope. An explicit Organization ID identifies the requested context; the configured public storefront is not the operator scope.
@@ -23,7 +25,7 @@ The archive preserves four historical design and reasoning artifacts: [Operator 
 
 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) is the working implementation baseline. Its original 2026-09-11 text is preserved in Git at `677f57b`. The retained repository inventory, initial migration numbers and planning paths describe that historical baseline.
 
-[OP-05.md](requirements/OP-05.md) is the authoritative OP-05 contract. It establishes `/manage` as the operator entry point with dedicated sign-in and a read-only Organization workspace. Business capability configuration belongs in Management, with the same operator authorization for the first explicit state and later changes. It uses the OP-01 and OP-02 foundations and works with a prepared development membership independently of OP-03 bootstrap and OP-04 capability configuration. [OP-04.md](requirements/OP-04.md) is the authoritative contract for Product Commerce state and explicit storefront initialization. The remaining sequence is OP-04, OP-06, OP-07, then OP-03 and clean-installation sandbox validation.
+[OP-05.md](requirements/OP-05.md) is the authoritative OP-05 contract. It establishes `/manage` as the operator entry point with dedicated sign-in and a read-only Organization workspace. Business capability configuration belongs in Management, with the same operator authorization for the first explicit state and later changes. It uses the OP-01 and OP-02 foundations and works with a prepared development membership independently of OP-03 bootstrap and OP-04 capability configuration. [OP-04.md](requirements/OP-04.md) is the authoritative contract for Product Commerce state and explicit storefront initialization. [OP-06.md](requirements/OP-06.md) is the authoritative contract for native Product Commerce controls, including the first explicit state and subsequent transitions. The remaining sequence is OP-06, OP-07, then OP-03 and clean-installation sandbox validation.
 
 ## Implementation status and traceability
 
@@ -35,7 +37,7 @@ The status entries record implementation and release evidence. Acceptance eviden
 | OP-02 | [Audit and recent-authentication primitives](requirements/OP-02.md) | Merged to develop in [PR #100](https://github.com/empowerment-forge/commerce-architect/pull/100). Follow-up fixes and v0.3.6 release are recorded in the packet. |
 | OP-05 | [Operator authentication, access context and management interface](requirements/OP-05.md) | Implemented in [PR #153](https://github.com/empowerment-forge/commerce-architect/pull/153). Independent development results and follow-ups are recorded in [OP-05 UAT](../../../uat-testing/UAT_OP-05.md). |
 | OP-04 | [Product Commerce state and explicit storefront initialization](requirements/OP-04.md) | Schema and domain service implemented. An authorized operator records each configured storefront’s intended state through OP-06 Management before OP-07. |
-| OP-06 | Product Commerce capability controls | Planned. Exposes initial configuration and subsequent transitions in Management. |
+| OP-06 | [Product Commerce capability controls](requirements/OP-06.md) | Requirements defined. Exposes initial configuration and subsequent transitions in Management. |
 | OP-07 | Public storefront description and conditional Products section | Planned; enforcement gated on verified explicit configuration in each target environment. |
 | OP-03 | Accepted first-Owner bootstrap | Planned after OP-07, before clean-installation sandbox validation. |
 

@@ -1,7 +1,7 @@
 # First Operator Experience implementation plan
 
-**Status:** Working implementation plan, originally drafted 2026-09-11. OP-05
-and OP-04 have dedicated implementation contracts. The
+**Status:** Working implementation plan, originally drafted 2026-09-11. OP-04,
+OP-05 and OP-06 have dedicated implementation contracts. The
 repository inventory in §2 and retained packet provenance describe the original
 planning baseline. Implementation and deployment require separate authorization.
 
@@ -9,13 +9,13 @@ planning baseline. Implementation and deployment require separate authorization.
 
 OP-01 (Organization membership and authorization policy) and OP-02 (audit and
 recent-authentication primitives) provide the existing foundations. OP-05
-(operator authentication, access context and management interface) is implemented.
-Execute the remaining packets in this order:
+(operator authentication, access context and management interface) and OP-04
+(Product Commerce state and domain services) are implemented. Execute the
+remaining packets in this order:
 
-1. **OP-04 — Product Commerce state and explicit storefront initialization**
-2. **OP-06 — Product Commerce capability controls**
-3. **OP-07 — Public storefront description and conditional Products section**
-4. **OP-03 — Accepted first-Owner bootstrap**, followed by clean-installation sandbox validation.
+1. **OP-06 — Product Commerce capability controls**
+2. **OP-07 — Public storefront description and conditional Products section**
+3. **OP-03 — Accepted first-Owner bootstrap**, followed by clean-installation sandbox validation.
 
 Seven packets are justified because the existing storefront needs an expand,
 explicitly configure, enforce rollout. Combining schema introduction, data
@@ -24,10 +24,10 @@ capable of silently changing the live storefront. Separating the reusable
 membership, authentication, audit, and bootstrap foundations also keeps each PR
 small enough to review and to run independently.
 
-OP-04 is next. Its schema and services can ship independently of automated
-first-Owner bootstrap. OP-06 exposes native capability management. The
-configured storefront must have its chosen state recorded through OP-06
-before OP-07 can merge into an auto-deploying `develop` branch.
+OP-06 exposes native capability management independently of automated first-Owner
+bootstrap. The development storefront must have its chosen state recorded
+through OP-06 before OP-07 can merge into an auto-deploying `develop` branch.
+Verify the chosen state in each target environment before promoting OP-07 there.
 
 ## 2. Current repository reality
 
@@ -100,7 +100,7 @@ selected architecture:
 | OP-02 | Immutable audit events and five-minute, session-bound password reauthentication | `organizations` next migration (`0003` if sequential) | OP-01 |
 | OP-05 | [Operator sign-in, access context and read-only workspace at `/manage`](requirements/OP-05.md) | None | OP-01, OP-02 |
 | OP-04 | [Product Commerce state, transition service and explicit storefront initialization](requirements/OP-04.md) | `catalog` next migration (`0006` on the inspected baseline) | OP-01, OP-02; reconcile current catalog head |
-| OP-06 | Authorized native initial configuration and enable/disable/show/hide controls | None | OP-02, OP-04, OP-05 |
+| [OP-06](requirements/OP-06.md) | Authorized native initial configuration and enable/disable/show/hide controls | None | OP-02, OP-04, OP-05 |
 | OP-07 | Backend storefront description, direct product enforcement, and conditional Products rendering | None | OP-04, OP-06, verified explicit configuration in each target environment |
 | OP-03 | Superuser-issued first-Owner offer and explicit verified-user acceptance | `organizations` next migration (`0004` if sequential) | OP-01, OP-02; integrate with the OP-05 workspace |
 
@@ -440,104 +440,21 @@ configuration. It introduces no migrations.
 
 ### OP-06 — Product Commerce capability controls
 
-**Objective.** Expose initial configuration and subsequent enable, disable,
-show and hide actions in the native Capabilities area at `/manage`, using OP-02
-recent authentication and the same OP-04 domain service for every write.
+[OP-06.md](requirements/OP-06.md) is the authoritative implementation contract.
+It specifies the operator APIs, permission-driven controls, recent
+authentication, testing and independent acceptance. Reuse OP-01, OP-02, OP-04
+and OP-05. An eligible operator can record the first explicit state and
+subsequent transitions through the same audited domain service in Management.
+Public behavior remains under existing rules until OP-07.
 
-**Why this boundary is safe.** Public storefront behavior still does not consume
-the new state. Owners can exercise and audit the state machine before it controls
-the live public section.
+Commerce Architect Management is the authoritative surface for ordinary
+business operations. Existing Django Admin functionality and security remain
+in place for privileged technical administration and recovery. Trusted
+installation-level portability retains its separate authority.
 
-**Dependencies.** OP-02, OP-04 and OP-05. OP-06 must work with an absent
-configuration row, including on the existing configured storefront. A
-qualified existing Owner or Administrator can perform the first write before
-OP-03 bootstrap is available.
-
-**Likely files.** `backend/catalog/serializers.py`, `backend/catalog/views.py`,
-`backend/catalog/urls.py`, `backend/catalog/admin.py`,
-`backend/tests/test_operator_capability_api.py`,
-`frontend/src/api/client.ts`, new `frontend/src/api/capabilities.ts`,
-`frontend/src/types/operator.ts`, new
-`frontend/src/pages/OperatorCapabilitiesPage.tsx`, a recent-auth dialog
-component, and corresponding tests.
-
-Add:
-
-- `GET /api/operator/organizations/<organization_id>/capabilities/`
-- `POST /api/operator/organizations/<organization_id>/capabilities/product_commerce/transitions/`
-
-The transition request contains `transition` and UUID `operation_id`; send the
-opaque recent-auth proof in a dedicated `X-Recent-Authentication` header. The
-response includes current state, a `configured` flag indicating whether a row exists,
-available actions, stable blocker codes,
-human-safe consequences, whether Products exist only when the actor also has
-`product_commerce.products.view`, and whether this Organization is the configured
-public storefront. Show is blocked with `storefront_not_configured` when the
-Organization has no current public route; do not claim a public effect that
-cannot occur.
-
-The UI presents state-shaped controls rather than two independent toggles.
-When no row exists, distinguish **Not configured** from an explicit
-disabled/hidden choice. Offer **Enable** and **Keep disabled** to an authorized
-operator. Both use the ordinary transition endpoint with `enable` and
-`disable` respectively, the same permission and recent-auth checks, and a
-caller-supplied operation UUID. Show becomes available after Enable when its
-permission and public-route checks pass. The first write needs no separate
-route or workflow.
-
-Enable explains that the recorded presentation remains hidden. Show and Hide
-explain how the choice affects the public Products section once OP-07 is active.
-Disable requires explicit confirmation and explains that catalog data is retained
-while ordinary Product Commerce mutations stop. Prompt for the
-current password when no valid in-memory proof exists; retry only after the
-backend returns a new proof. Refresh context after a mutation.
-
-As part of making the state operational, update supported Django Product and
-ProductImage mutation paths to refuse writes while Product Commerce is disabled.
-Reads may remain available. Keep ProductImage creation/upload blocked as it is
-today. This closes the existing technical Admin bypass without creating the
-future operator Product workflow. Platform installation-only portability
-authority remains separate; do not expose T12 through this API.
-
-**Expected migration.** None.
-
-**Backend/API changes.** Capability query/transition endpoints and Admin write
-gate; domain authorization remains in the service, not the serializer/view.
-
-**Frontend changes.** Capabilities page, consequence/confirmation states,
-reauthentication dialog, in-memory proof, and backend-driven action visibility.
-
-**Tests required.** Backend tests for read and each transition; A/B route and
-body tampering; Owner/Admin success; Manager/Staff denial including forged
-payloads; missing/expired/wrong-session proof; stale generation; state conflict;
-show while disabled; disable-clears-presentation; first enable and first
-disable on an absent configured storefront; audit/replay; backend blocker
-authority; and Admin write denial while disabled. Frontend tests distinguish
-not configured from explicitly disabled/hidden and cover each
-state, available/blocked actions, password reauthentication, enable/disable/
-show/hide requests, explicit disable confirmation, server conflict refresh,
-Manager/Staff control absence, safe explanations, and proof held only in memory.
-
-**Acceptance criteria.** An eligible existing Owner or Administrator can
-record disabled/hidden with **Keep disabled** on an absent row, or start with
-**Enable** to record enabled/hidden. Verify subsequent show, hide and disable
-through the same controls, and one audit event per successful action.
-Manager/Staff and cross-Organization attempts fail on the backend. Public
-output has not changed yet.
-
-**Non-goals.** Product CRUD UI, ProductImage upload, Team, general feature flags,
-public section ordering, Customer, orders, inventory, and portability browser
-operations.
-
-**Stop conditions.** Stop if a view can update configuration without the domain
-service, if UI visibility is the only authorization barrier, if a transition
-requires a generic `PATCH` accepting arbitrary state pairs, or if the native
-controls cannot record an explicit state from an absent row.
+**Expected migration.** None. Refer a demonstrated dependency to human review.
 
 **Likely PR title.** `feat: add product commerce capability controls`
-
-**After merge.** Authorized Owners/Admins can manage real Product Commerce state
-and presentation, with public enforcement ready for a separate contraction PR.
 
 ### OP-07 — Public storefront description and conditional Products section
 
@@ -808,7 +725,7 @@ delegated actions, and no future-domain permissions.
 ## 13. Risks and stop conditions
 
 The main risks are unauthorized cross-Organization access, stale JWT authority,
-ownerless Organizations, non-atomic audit, an Admin or direct endpoint bypass,
+ownerless Organizations, non-atomic audit, bypass of native operator authorization,
 and accidental storefront publication state. The packet stop conditions above
 are release controls, not optional cleanup.
 
