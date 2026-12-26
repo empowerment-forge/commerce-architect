@@ -381,6 +381,32 @@ describe("App authentication flow", () => {
     });
   });
 
+  it("toggles the public Account panel with the username button", async () => {
+    const fetchMock = mockApi({
+      "/api/auth/refresh/": () => response({ access: "restored-token" }),
+      "/api/auth/me/": () => response(verifiedUser),
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    const username = await screen.findByRole("button", { name: "alice" });
+    expect(username).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("heading", { name: "Account" })).not.toBeInTheDocument();
+
+    await user.click(username);
+    expect(username).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("heading", { name: "Account" })).toBeVisible();
+
+    await user.click(username);
+    expect(username).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("heading", { name: "Account" })).not.toBeInTheDocument();
+
+    await user.click(username);
+    expect(username).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("heading", { name: "Account" })).toBeVisible();
+    expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain("/api/auth/logout/");
+  });
+
   it("closes the responsive Account action group without changing the session", async () => {
     mockApi({
       "/api/auth/refresh/": () => response({ access: "restored-token" }),
@@ -389,12 +415,13 @@ describe("App authentication flow", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "alice" }));
+    const username = await screen.findByRole("button", { name: "alice" });
+    await user.click(username);
     const accountActions = screen.getByRole("group", { name: "Account actions" });
     await user.click(within(accountActions).getByRole("button", { name: "Close" }));
 
     expect(screen.queryByRole("heading", { name: "Account" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "alice" })).toBeInTheDocument();
+    expect(username).toHaveAttribute("aria-expanded", "false");
   });
 
   it("keeps Update Account actions responsive and returns to the Account panel", async () => {
