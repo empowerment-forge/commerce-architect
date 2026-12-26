@@ -10,8 +10,13 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, OperationalError
 
 from accounts.models import AccountSecurityState
-from catalog.models import ProductCommerceConfiguration
-from catalog.services import CatalogBusyError, catalog_write_transaction
+from catalog.models import Product, ProductCommerceConfiguration
+from catalog.services import (
+    CatalogBusyError,
+    CatalogNotConfigured,
+    catalog_write_transaction,
+    get_storefront_organization,
+)
 from organizations.audit import append_audit_event
 from organizations.authorization import OperatorAuthorizationDenied, resolve_operator_authorization
 from organizations.models import Organization, OrganizationAuditEvent, OrganizationMembership
@@ -19,6 +24,7 @@ from organizations.permissions import (
     ORGANIZATION_CAPABILITIES_MANAGE,
     ORGANIZATION_CAPABILITIES_VIEW,
     PRESENTATION_MANAGE,
+    PRODUCTS_VIEW,
 )
 from organizations.reauthentication import (
     RECENT_AUTHENTICATION_PURPOSE,
@@ -82,6 +88,26 @@ _TRANSITIONS = {
     "hide": (frozenset({_ENABLED_SHOWN}), _ENABLED_HIDDEN),
     "disable": (frozenset({_ABSENT, _ENABLED_HIDDEN, _ENABLED_SHOWN}), _DISABLED),
 }
+STOREFRONT_BLOCKER_DETAIL = "This organization has no configured public storefront route."
+_ACTION_COPY = {
+    "enable": ("Enable", "Records Product Commerce as enabled with public presentation hidden."),
+    "show": (
+        "Show", "Configures the public Products section to appear when OP-07 public enforcement is active.",
+    ),
+    "hide": (
+        "Hide",
+        "Configures the public Products section to be hidden when OP-07 public enforcement is active. "
+        "Product Commerce stays enabled.",
+    ),
+    "disable": (
+        "Disable", "Disables Product Commerce and clears its configured public presentation. "
+        "Existing catalog data is retained.",
+    ),
+}
+_KEEP_DISABLED_COPY = (
+    "Keep disabled", "Records Product Commerce as disabled with public presentation hidden. "
+    "Existing catalog data is retained.",
+)
 
 
 def _require_product_commerce(capability_key):
@@ -109,6 +135,47 @@ def read_product_commerce_state(*, request, organization_id) -> ProductCommerceS
         organization_id=organization_id,
     ).first()
     return _configuration_state(configuration)
+
+
+def _is_configured_storefront(organization_id):
+    try:
+        return get_storefront_organization().pk == organization_id
+    except CatalogNotConfigured:
+        return False
+
+
+def read_product_commerce_capability(*, request, organization_id):
+    """Describe the selected Organization's state and authorized transitions."""
+    state = read_product_commerce_state(request=request, organization_id=organization_id)
+    context = resolve_operator_authorization(request, organization_id, PRODUCT_COMMERCE.read_permission)
+    is_storefront = _is_configured_storefront(organization_id)
+    actions = []
+    for transition, (predecessors, _) in _TRANSITIONS.items():
+        if state not in predecessors or not context.permissions.issuperset(
+            PRODUCT_COMMERCE.transition_permissions[transition],
+        ):
+            continue
+        label, consequence = (
+            _KEEP_DISABLED_COPY if state == _ABSENT and transition == "disable" else _ACTION_COPY[transition]
+        )
+        blockers = []
+        if transition == "show" and not is_storefront:
+            blockers.append({"code": "storefront_not_configured", "detail": STOREFRONT_BLOCKER_DETAIL})
+        actions.append({
+            "transition": transition, "label": label, "consequence": consequence, "blockers": blockers,
+        })
+
+    capability = {
+        "key": PRODUCT_COMMERCE.key,
+        "name": PRODUCT_COMMERCE.name,
+        "installed": PRODUCT_COMMERCE.installed,
+        "state": state,
+        "is_configured_storefront": is_storefront,
+        "actions": actions,
+    }
+    if PRODUCTS_VIEW in context.permissions:
+        capability["has_products"] = Product.objects.filter(organization_id=organization_id).exists()
+    return capability
 
 
 @contextmanager
@@ -185,6 +252,8 @@ def _apply_transition(organization, actor, transition, operation_id):
     allowed, after = _TRANSITIONS[transition]
     if before not in allowed:
         raise ProductCommerceError("invalid_transition", "This transition is unavailable in the current state.")
+    if transition == "show" and not _is_configured_storefront(organization.pk):
+        raise ProductCommerceError("storefront_not_configured", STOREFRONT_BLOCKER_DETAIL)
 
     if configuration is None:
         configuration = ProductCommerceConfiguration(organization=organization)
@@ -232,7 +301,6 @@ def transition_product_commerce(
     """Record one authorized transition or return its immutable replay result."""
     if isinstance(organization_id, bool) or not isinstance(organization_id, int) or organization_id <= 0:
         raise OperatorAuthorizationDenied
-    _require_product_commerce(capability_key)
     if not isinstance(transition, str) or transition not in PRODUCT_COMMERCE.transition_permissions:
         raise ProductCommerceError("invalid_transition", "Unknown Product Commerce transition.")
     if not isinstance(operation_id, UUID):

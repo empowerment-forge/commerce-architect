@@ -1,0 +1,150 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+
+import type { CommerceAction } from "../api/productCommerce";
+import type { PasswordCooldown } from "./productCommerceProof";
+
+export const rolloutNotice =
+  "The public storefront continues to use its current behavior until OP-07 public enforcement is active.";
+export const buttonClass =
+  "rounded-md px-4 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 " +
+  "focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:opacity-60";
+export const primaryButton = buttonClass + " bg-slate-900 text-white";
+export const secondaryButton = buttonClass + " border border-slate-300 bg-white text-slate-900";
+export const destructiveButton = buttonClass + " bg-red-700 text-white";
+
+function CapabilityDialog({
+  title, onCancel, children,
+}: { title: string; onCancel: () => void; children: ReactNode }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
+    return () => dialog.close();
+  }, []);
+
+  return (
+    <dialog
+      aria-labelledby={titleId}
+      className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-md rounded-xl border border-slate-200 p-5 backdrop:bg-slate-950/50"
+      onCancel={(event) => {
+        event.preventDefault();
+        onCancel();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onCancel();
+        }
+        if (event.key !== "Tab") return;
+        const controls = event.currentTarget.querySelectorAll<HTMLElement>(":is(button, input):enabled");
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (!first || !last) return;
+        if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }}
+      ref={dialogRef}
+    >
+      <h2 className="text-lg font-semibold" id={titleId}>{title}</h2>
+      {children}
+    </dialog>
+  );
+}
+
+export function DisableProductCommerceDialog({
+  organization, onCancel, onConfirm,
+}: { organization: string; onCancel: () => void; onConfirm: () => void }) {
+  return (
+    <CapabilityDialog title="Disable Product Commerce?" onCancel={onCancel}>
+      <p className="mt-2 break-words font-medium">{organization}</p>
+      <p className="mt-2 text-sm">
+        This clears the configured public presentation. Existing products and images are retained. {rolloutNotice}
+      </p>
+      <div className="mt-5 flex flex-wrap justify-end gap-2">
+        <button className={secondaryButton} data-initial-focus onClick={onCancel} type="button">Cancel</button>
+        <button className={destructiveButton} onClick={onConfirm} type="button">Disable Product Commerce</button>
+      </div>
+    </CapabilityDialog>
+  );
+}
+
+export function ProductCommercePasswordDialog({
+  organization, action, pending, error, cooldown, onCancel, onSubmit,
+}: {
+  organization: string;
+  action: CommerceAction;
+  pending: boolean;
+  error: string | null;
+  cooldown: PasswordCooldown | null;
+  onCancel: () => void;
+  onSubmit: (password: string) => void;
+}) {
+  const fieldId = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!cooldown) return;
+    const { deadline } = cooldown;
+    let timer: ReturnType<typeof setTimeout>;
+    function tick() {
+      const time = Date.now();
+      setNow(time);
+      if (time < deadline) timer = setTimeout(tick, Math.min(250, deadline - time));
+    }
+    timer = setTimeout(tick, 0);
+    return () => clearTimeout(timer);
+  }, [cooldown]);
+  useLayoutEffect(() => {
+    if (pending) cancelButton.current?.focus();
+    else if (error) field.current?.focus();
+  }, [error, pending]);
+
+  const seconds = cooldown ? Math.max(0, Math.ceil((cooldown.deadline - now) / 1000)) : 0;
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input = field.current;
+    if (pending || (cooldown && cooldown.deadline > Date.now()) || !input?.value) return;
+    const password = input.value;
+    input.value = "";
+    onSubmit(password);
+  }
+
+  return (
+    <CapabilityDialog title="Confirm your password" onCancel={onCancel}>
+      <p className="mt-2 break-words font-medium">{organization}</p>
+      <p className="mt-2 text-sm"><strong>{action.label}</strong> · {action.consequence}</p>
+      <form className="mt-4 space-y-3" onSubmit={submit}>
+        <div>
+          <label className="block text-sm font-medium" htmlFor={fieldId}>Current password</label>
+          <input
+            autoComplete="current-password"
+            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 focus-visible:outline-blue-700"
+            data-initial-focus
+            disabled={pending}
+            id={fieldId}
+            ref={field}
+            required
+            type="password"
+          />
+        </div>
+        {error && <p className="text-sm text-red-800" role="alert">{error}</p>}
+        {seconds > 0 && (
+          <p className="text-sm" role="status">
+            {cooldown?.fallback ? "Too many attempts. Try again in a minute." : `Too many attempts. Try again in ${seconds} seconds.`}
+          </p>
+        )}
+        {pending && <p className="text-sm" role="status">Confirming your password…</p>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <button className={secondaryButton} onClick={onCancel} ref={cancelButton} type="button">Cancel</button>
+          <button className={primaryButton} disabled={pending || seconds > 0} type="submit">Confirm and continue</button>
+        </div>
+      </form>
+    </CapabilityDialog>
+  );
+}
