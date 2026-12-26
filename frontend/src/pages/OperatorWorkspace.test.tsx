@@ -9,6 +9,8 @@ const identity = {
   phone: "", email: "alice@example.com", email_verified: true, email_verified_at: null,
 };
 
+const accessDeniedMessage = "You do not have access to the management workspace.";
+
 const harbor: OperatorOrganization = {
   id: 10, name: "Harbor", status: "active", role: "owner",
   areas: ["organization", "capabilities"],
@@ -29,18 +31,20 @@ function mockSession({
   refresh,
   login = () => reply({ access: "signed-in" }),
   logout = () => reply({ detail: "Logged out." }),
+  updateAccount = () => reply(identity),
 }: {
   signedIn?: boolean;
   access?: () => Response | Promise<Response>;
   refresh?: () => Response | Promise<Response>;
   login?: () => Response;
   logout?: () => Response;
+  updateAccount?: () => Response;
 } = {}) {
-  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     switch (String(input)) {
       case "/api/auth/refresh/":
         return refresh ? refresh() : signedIn ? reply({ access: "restored" }) : reply({}, 401);
-      case "/api/auth/me/": return reply(identity);
+      case "/api/auth/me/": return init?.method === "PATCH" ? updateAccount() : reply(identity);
       case "/api/auth/token/": return login();
       case "/api/auth/logout/": return logout();
       case "/api/operator/access-context/": return access();
@@ -134,13 +138,63 @@ describe("Management at /manage", () => {
     expect(window.location.pathname).toBe("/manage");
   });
 
-  it("denies an authenticated ordinary User while preserving account identity and sign-out", async () => {
-    mockSession({ access: () => reply({ code: "operator_not_authorized" }, 403) });
+  it.each([false, true])("redirects an ordinary User without ending the session (restored: %s)", async (signedIn) => {
+    const pending = deferredResponse();
+    const fetch = mockSession({ signedIn, access: () => pending.promise });
+    const replace = vi.spyOn(window.history, "replaceState");
+    const user = userEvent.setup();
     render(<App />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("You do not have access");
-    expect(screen.getByText("Signed in as alice")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Sign out" })).toBeVisible();
+    if (!signedIn) await submitLogin();
+
+    expect(await screen.findByText("Checking management access…")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Personal account" })).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Management areas" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Harbor")).not.toBeInTheDocument();
+    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/products/");
+    expect(window.location.pathname).toBe("/manage");
+
+    await act(() => pending.resolve(reply({ code: "operator_not_authorized" }, 403)));
+    expect(await screen.findByRole("alert")).toHaveTextContent(accessDeniedMessage);
+    expect(window.location.pathname).toBe("/");
+    expect(replace).toHaveBeenCalledExactlyOnceWith(null, "", "/");
+    expect(await screen.findByRole("button", { name: "alice" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Commerce Architect Management" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Personal account" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Management areas" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    await user.click(screen.getByRole("button", { name: "alice" }));
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeVisible();
+    expect(screen.queryByText(accessDeniedMessage)).not.toBeInTheDocument();
+    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/auth/logout/");
+    expect(fetch.mock.calls.filter(([url]) => url === "/api/auth/token/")).toHaveLength(signedIn ? 0 : 1);
+    expect(fetch.mock.calls.filter(([url]) => url === "/api/auth/refresh/")).toHaveLength(1);
+  });
+
+  it("clears the active Organization and open management account panel when access is revoked", async () => {
+    const revoked = deferredResponse();
+    const access = vi.fn<() => Response | Promise<Response>>()
+      .mockImplementationOnce(() => reply({ organizations: [harbor] }))
+      .mockImplementationOnce(() => revoked.promise);
+    const fetch = mockSession({ access });
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Harbor" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Personal account" }));
+    expect(screen.getByRole("heading", { name: "Account" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Organization" }));
+    expect(await screen.findByText("Checking management access…")).toBeVisible();
+    expect(screen.queryByText("Harbor")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Account" })).not.toBeInTheDocument();
+
+    await act(() => revoked.resolve(reply({ code: "operator_not_authorized" }, 403)));
+    expect(await screen.findByRole("alert")).toHaveTextContent(accessDeniedMessage);
+    expect(window.location.pathname).toBe("/");
+    expect(screen.getByRole("button", { name: "alice" })).toBeVisible();
+    expect(screen.queryByText("Harbor")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Account" })).not.toBeInTheDocument();
+    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/auth/logout/");
   });
 
   it("requires a chooser and revalidates switching without showing the previous scope or changing the URL", async () => {
@@ -170,14 +224,12 @@ describe("Management at /manage", () => {
     expect(access).toHaveBeenCalledTimes(3);
   });
 
-  it("removes a newly unauthorized area and ignores an access response after sign-out", async () => {
-    const late = deferredResponse();
+  it("keeps an authorized Organization selectable when an area becomes unavailable", async () => {
     const access = vi.fn<() => Response | Promise<Response>>()
       .mockImplementationOnce(() => reply({ organizations: [harbor] }))
-      .mockImplementationOnce(() => reply({
+      .mockImplementation(() => reply({
         organizations: [{ ...orchard, id: harbor.id, name: harbor.name }],
-      }))
-      .mockImplementationOnce(() => late.promise);
+      }));
     mockSession({ access });
     const user = userEvent.setup();
     render(<App />);
@@ -186,23 +238,22 @@ describe("Management at /manage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("selected management context is unavailable");
     expect(screen.queryByRole("heading", { name: "Harbor" })).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("Organization to manage"), "10");
-    expect(await screen.findByText("Checking management access…")).toBeVisible();
-
-    await user.click(screen.getByRole("button", { name: "Sign out" }));
-    expect(await screen.findByRole("heading", { name: "Operator sign-in" })).toBeVisible();
-    await act(() => late.resolve(reply({ organizations: [harbor] })));
-    expect(screen.queryByRole("heading", { name: "Harbor" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Harbor" })).toBeVisible();
+    expect(screen.getByText("Organization role: Staff")).toBeVisible();
+    expect(window.location.pathname).toBe("/manage");
   });
 
-  it("retries a transient access check without losing the session", async () => {
+  it.each([503, 403])("retries an access check with HTTP %s outside the denial contract", async (status) => {
     const access = vi.fn<() => Response>()
-      .mockImplementationOnce(() => reply({}, 503))
+      .mockImplementationOnce(() => reply({}, status))
       .mockImplementationOnce(() => reply({ organizations: [harbor] }));
     mockSession({ access });
     const user = userEvent.setup();
     render(<App />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
+    expect(screen.queryByText(accessDeniedMessage)).not.toBeInTheDocument();
+    expect(window.location.pathname).toBe("/manage");
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { name: "Harbor" })).toBeVisible();
   });
@@ -216,6 +267,7 @@ describe("Management at /manage", () => {
 
     expect(await screen.findByRole("heading", { name: "Operator sign-in" })).toBeVisible();
     expect(screen.getByRole("alert")).toHaveTextContent("Your session has expired");
+    expect(window.location.pathname).toBe("/manage");
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
     expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/products/");
   });
@@ -234,7 +286,8 @@ describe("Management at /manage", () => {
     render(<App />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
-    expect(screen.getByText("Signed in as alice")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Personal account" })).not.toBeInTheDocument();
+    expect(window.location.pathname).toBe("/manage");
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { name: "Harbor" })).toBeVisible();
   });
@@ -244,10 +297,14 @@ describe("Management at /manage", () => {
     const refresh = vi.fn<() => Response | Promise<Response>>()
       .mockImplementationOnce(() => reply({ access: "restored" }))
       .mockImplementationOnce(() => rotation.promise);
-    const fetch = mockSession({ refresh, access: () => reply({}, 401) });
+    const fetch = mockSession({ refresh, updateAccount: () => reply({}, 401) });
     const user = userEvent.setup();
     render(<App />);
 
+    await user.click(await screen.findByRole("button", { name: "Personal account" }));
+    await user.click(screen.getByRole("button", { name: "Update account" }));
+    await user.type(screen.getByLabelText("Last name"), "Example");
+    await user.click(screen.getByRole("button", { name: "Update information" }));
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     expect(screen.getByText("Signing out…")).toBeVisible();

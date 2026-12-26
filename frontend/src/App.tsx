@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 
 import {
   changePassword,
@@ -516,6 +516,14 @@ function App() {
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [restoreFailed, setRestoreFailed] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [managementDenied, setManagementDenied] = useState(false);
+
+  const returnToPublicSite = useCallback(() => {
+    if (!accessTokenRef.current) return;
+    window.history.replaceState(null, "", "/");
+    setVisiblePanel(null);
+    setManagementDenied(true);
+  }, []);
 
   const storeAccessToken = useCallback((access: string | null) => {
     accessTokenRef.current = access;
@@ -634,7 +642,7 @@ function App() {
     setVisiblePanel((panel) => panel === "account" ? null : "account");
   }
 
-  if (management) {
+  function renderManagementPage(content: ReactNode, authorized = false) {
     return (
       <>
         <header className="border-b border-slate-200 bg-white">
@@ -642,7 +650,7 @@ function App() {
             <h1 className="text-2xl font-bold">Commerce Architect Management</h1>
             <div className="flex flex-wrap items-center gap-4">
               <a className="text-sm font-semibold text-blue-700 underline" href="/">View site</a>
-              {user && accessToken && (
+              {authorized && user && accessToken && (
                 <>
                   <span className="break-all text-sm">Signed in as {user.username}</span>
                   <button
@@ -663,44 +671,55 @@ function App() {
         </header>
         <main className="mx-auto max-w-6xl space-y-5 px-4 py-8 sm:px-6">
           {sessionMessage && <p role={sessionMessageSuccess ? "status" : "alert"}>{sessionMessage}</p>}
-          {restoring || signingOut ? (
-            <p role="status">{restoring ? "Restoring your session…" : "Signing out…"}</p>
-          ) : restoreFailed ? (
-            <div className="space-y-3">
-              <p role="alert">Your session could not be restored. Try again.</p>
-              <button
-                className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
-                onClick={() => {
-                  refreshStarted.current = false;
-                  setRestoreFailed(false);
-                  setRestoring(true);
-                  setRestoreAttempt((attempt) => attempt + 1);
-                }}
-                type="button"
-              >
-                Try again
-              </button>
-            </div>
-          ) : user && accessToken ? (
-            <>
-              {visiblePanel === "account" && (
-                <AccountPanel
-                  request={authenticatedRequest}
-                  onClose={() => setVisiblePanel(null)}
-                  onPasswordChanged={finishPasswordChange}
-                  onUserChange={setUser}
-                  user={user}
-                />
-              )}
-              <OperatorWorkspace
-                key={`${user.id}:${user.email}:${user.email_verified}`}
-                request={authenticatedRequest}
-              />
-            </>
-          ) : <AuthPanel onLogin={completeLogin} operator />}
+          {authorized && user && visiblePanel === "account" && (
+            <AccountPanel
+              request={authenticatedRequest}
+              onClose={() => setVisiblePanel(null)}
+              onPasswordChanged={finishPasswordChange}
+              onUserChange={setUser}
+              user={user}
+            />
+          )}
+          {content}
         </main>
       </>
     );
+  }
+
+  if (management) {
+    if (restoring || signingOut) {
+      return renderManagementPage(<p role="status">{restoring ? "Restoring your session…" : "Signing out…"}</p>);
+    }
+    if (restoreFailed) {
+      return renderManagementPage(
+        <div className="space-y-3">
+          <p role="alert">Your session could not be restored. Try again.</p>
+          <button
+            className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
+            onClick={() => {
+              refreshStarted.current = false;
+              setRestoreFailed(false);
+              setRestoring(true);
+              setRestoreAttempt((attempt) => attempt + 1);
+            }}
+            type="button"
+          >
+            Try again
+          </button>
+        </div>,
+      );
+    }
+    if (user && accessToken) {
+      return (
+        <OperatorWorkspace
+          key={`${user.id}:${user.email}:${user.email_verified}`}
+          request={authenticatedRequest}
+          onAccessDenied={returnToPublicSite}
+          renderPage={renderManagementPage}
+        />
+      );
+    }
+    return renderManagementPage(<AuthPanel onLogin={completeLogin} operator />);
   }
 
   return (
@@ -727,6 +746,18 @@ function App() {
           )}
         </div>
       </header>
+      {managementDenied && (
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 pt-5 sm:px-6">
+          <p className="text-sm text-slate-700" role="alert">You do not have access to the management workspace.</p>
+          <button
+            className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
+            onClick={() => setManagementDenied(false)}
+            type="button"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       {!restoring && !signingOut && visiblePanel !== null && (
         <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6">
           {sessionMessage && (

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 
 import { ApiError } from "../api/client";
 import type { AuthenticatedRequester } from "../api/client";
@@ -13,7 +14,6 @@ type AccessResult = {
   check: AccessCheck;
 } & (
   | { status: "ready"; organizations: OperatorOrganization[] }
-  | { status: "denied" }
   | { status: "error" }
 );
 
@@ -30,41 +30,50 @@ const roleLabels = {
 };
 const buttonStyle = "rounded-md border border-slate-300 px-4 py-2 text-sm font-medium";
 
-export function OperatorWorkspace({ request }: { request: AuthenticatedRequester }) {
+type Props = {
+  request: AuthenticatedRequester;
+  onAccessDenied: () => void;
+  renderPage: (content: ReactNode, authorized?: boolean) => ReactNode;
+};
+
+export function OperatorWorkspace({ request, onAccessDenied, renderPage }: Props) {
   const [check, setCheck] = useState<AccessCheck>({ selection: null });
   const [result, setResult] = useState<AccessResult | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     getOperatorAccessContext(request, controller.signal).then(
-      ({ organizations }) => {
-        if (!controller.signal.aborted) {
+      (context) => {
+        if (controller.signal.aborted) return;
+        const organizations = context?.organizations;
+        if (!Array.isArray(organizations)) {
+          setResult({ check, status: "error" });
+        } else if (organizations.length === 0) {
+          onAccessDenied();
+        } else {
           setResult({ check, status: "ready", organizations });
         }
       },
       (error: unknown) => {
-        if (!controller.signal.aborted) {
-          setResult({
-            check,
-            status: error instanceof ApiError && error.status === 403 ? "denied" : "error",
-          });
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && error.status === 403 && error.body.code === "operator_not_authorized") {
+          onAccessDenied();
+        } else {
+          setResult({ check, status: "error" });
         }
       },
     );
     return () => controller.abort();
-  }, [check, request]);
+  }, [check, onAccessDenied, request]);
 
   // Changing scope replaces the check and immediately hides the previous response.
   // A retry can have the same selection, so compare the request object itself.
   const current = result?.check === check ? result : null;
   if (!current) {
-    return <p role="status">Checking management access…</p>;
-  }
-  if (current.status === "denied") {
-    return <p role="alert">You do not have access to the management workspace.</p>;
+    return renderPage(<p role="status">Checking management access…</p>);
   }
   if (current.status === "error") {
-    return (
+    return renderPage(
       <div className="space-y-3">
         <p role="alert">Management access could not be checked. Try again.</p>
         <button className={buttonStyle} onClick={() => setCheck({ selection: check.selection })} type="button">
@@ -84,7 +93,7 @@ export function OperatorWorkspace({ request }: { request: AuthenticatedRequester
   const area = selection?.area ?? defaultArea;
   const unavailable = Boolean((selection || organization) && !areas.includes(area));
 
-  return (
+  return renderPage(
     <div className="space-y-5">
       {(organizations.length > 1 || !organization || unavailable) && (
         <div>
@@ -140,6 +149,7 @@ export function OperatorWorkspace({ request }: { request: AuthenticatedRequester
           </section>
         </>
       )}
-    </div>
+    </div>,
+    true,
   );
 }
