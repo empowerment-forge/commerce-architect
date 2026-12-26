@@ -1,7 +1,7 @@
 # First Operator Experience implementation plan
 
 **Status:** Working implementation plan, originally drafted 2026-09-11. OP-04,
-OP-05 and OP-06 have dedicated implementation contracts. The
+OP-05, OP-06 and OP-07 have dedicated implementation contracts. The
 repository inventory in §2 and retained packet provenance describe the original
 planning baseline. Implementation and deployment require separate authorization.
 
@@ -458,13 +458,17 @@ installation-level portability retains its separate authority.
 
 ### OP-07 — Public storefront description and conditional Products section
 
+[OP-07.md](requirements/OP-07.md) defines the authoritative implementation contract
+for public eligibility, API responses, browser refresh and rollout evidence.
+
 **Objective.** Make the backend describe public storefront sections, enforce
 Product Commerce exposure on direct product requests, and render/fetch Products
 only when its section is eligible.
 
-**Why this boundary is safe.** It is the contract/enforcement phase after state
-has been explicitly configured in Management. Backend and frontend change together, while a
-missing legacy decision fails visibly rather than choosing hidden or shown.
+**Why this boundary is safe.** Backend enforcement and frontend composition
+change together. Existing storefronts require an explicit decision recorded in
+Management before rollout. A valid active storefront with no configuration
+serves the disabled/hidden public default.
 
 **Dependencies.** OP-04 and OP-06 must be deployed first in each target
 environment. Before merge to an auto-deploying branch, verify the configured
@@ -490,25 +494,22 @@ Add `GET /api/storefront/description/` with a small public representation:
 }
 ```
 
-The list is empty unless the configured Organization exists and is active,
-Product Commerce is installed, and its explicit row is enabled/shown. Return no
-operator permissions, disabled capability facts, readiness details, or retained
-data counts. One fixed Product Commerce position is sufficient; add no persisted
-ordering model.
+An active configured Organization exposes Product Commerce only when it is
+installed and its explicit row is enabled/shown. An absent row defaults to
+disabled/hidden and produces HTTP 200 with `{"sections":[]}`. Public reads
+create no configuration or audit records and emit no operational error solely
+for absence. Public descriptors carry no operator permissions, disabled
+capability facts, readiness details or retained data counts. Section placement
+is fixed in code.
 
-If a configured existing storefront has no explicit configuration row, return
-503 with stable code `storefront_capability_state_uninitialized` and emit an
-operational error that points to OP-06 Management configuration. Do not map
-absence to shown or hidden at this boundary. An invalid/missing configured
-Organization retains fail-closed unavailable behavior. An explicitly inactive
-Organization returns an empty section list so the shared frontend shell can
-remain present.
-
-Update `GET /api/products/` to apply the same backend public eligibility. An
-explicit disabled/hidden state returns a generic unavailable/not-found response
-without product serialization; uninitialized legacy state returns the 503 gate.
-Enabled/shown retains the existing active physical Product serializer and
-loading/error/empty/card behavior.
+Update `GET /api/products/` to apply the same backend public eligibility.
+An absent configuration or a hidden capability returns HTTP 404
+`storefront_section_unavailable` without Product serialization. Enabled/shown
+retains the existing active physical Product serializer and
+loading/error/empty/card behavior. Missing or invalid storefront Organization
+scope retains the existing unavailable behavior. An inactive Organization
+returns an empty description and keeps the existing Product 503. Genuine read
+failures follow normal server error handling.
 
 The public React route first requests the description. It mounts
 `ProductListPage` only for a returned Product Commerce descriptor. Disabled or
@@ -524,20 +525,22 @@ copy.
 **Frontend changes.** Storefront composition boundary and conditional Products
 section.
 
-**Tests required.** Backend: configured Organization A cannot leak B; missing or
-invalid configured ID; uninitialized explicit 503; inactive Organization;
-disabled/hidden and enabled/hidden return no section and no product
-representation; enabled/shown returns the descriptor and current eligible
-products; inactive/service Products remain excluded. Frontend: description
-request, no Product request while disabled/hidden, complete section omission,
-header/auth preservation with zero sections, enabled/shown loading/error/empty/
-card behavior, and no operator metadata displayed. Add deployed UAT that walks
-the complete state sequence and observes network requests.
+**Tests required.** Cover configured Organization isolation, missing or invalid
+configured IDs and inactive Organizations. Verify that absent configuration,
+disabled/hidden and enabled/hidden return an empty description and direct
+Product 404. Enabled/shown returns the descriptor and current eligible products,
+excluding inactive and service Products. In the browser, verify the
+description-first request, complete Products omission while unconfigured or
+hidden, the existing header and account controls, and current shown Product
+states. Verify the valid hidden response pair in deployment smoke checks.
+Exercise the full state sequence and observe network requests in deployed UAT.
 
-**Acceptance criteria.** Hiding immediately removes the whole Products section
-and prevents its data request. Direct `/api/products/` access cannot bypass the
-backend gate. Showing restores current product behavior. Disabling preserves all
-catalog rows and returns to hidden. The complete ten-step proof slice succeeds.
+**Acceptance criteria.** After Hide commits, the next public entry or refresh
+omits the whole Products section and its data request. Direct
+`/api/products/` access enforces the same eligibility decision. Showing
+restores current Product behavior. Disabling preserves all catalog rows and
+returns to hidden. A fresh storefront with no capability configuration serves
+a clean shell. The complete ten-step proof slice succeeds.
 
 **Non-goals.** Generic StorefrontSection persistence, custom domains,
 Organization discovery, welcome copy, CMS/page builder, ordering UI, product
@@ -598,17 +601,17 @@ last-owner/capability tests run on PostgreSQL, not SQLite.
    before promoting OP-07 there. Apply the same gate to each other target
    environment before enabling enforcement.
 
-Once OP-07 enforces the recorded state, enabled/shown preserves the current
-display of eligible Products and either hidden state omits the Products section.
-A storefront whose target Organization or intended state is unconfirmed stays
-unconfigured. Product existence, `Product.is_active`, Organization status and
-the old endpoint behavior provide context for the decision.
+Once OP-07 enforces the public policy, enabled/shown preserves the current
+display of eligible Products. An absent row and either hidden state omit the
+Products section and return the same direct Product 404. In operator reads,
+an absent row continues to report disabled/hidden with the configured marker
+unset.
 
-If OP-07 encounters a configured storefront without a row, it returns
-`storefront_capability_state_uninitialized` with HTTP 503. An explicit
-disabled/hidden row passes the configuration gate and serves no Products
-section. In operator reads, an absent row continues to report disabled/hidden
-with the configured marker unset.
+An unconfirmed target or intended state blocks rollout to an existing
+storefront. Verify owner intent, the explicit row and its associated audit
+evidence independently of successful deployment smoke checks. Product
+existence, `Product.is_active`, Organization status and the old endpoint
+behavior provide context for the decision.
 
 ## 8. Authentication and authorization sequencing
 
@@ -689,7 +692,7 @@ Required final frontend evidence includes:
 - acceptance, intended operator route, Organization chooser/context, and
   permission-filtered navigation;
 - all capability state/control interactions and recent-auth recovery;
-- no Product request and no Product section while disabled/hidden;
+- no Product request and no Product section while unconfigured or hidden;
 - shared header/auth behavior with zero sections;
 - current Product loading, error, empty, and card behavior when shown.
 
@@ -760,8 +763,14 @@ prepared development membership and have their own acceptance gates.
    role, and exact permissions.
 4. The User opens `/manage`, establishes the new Organization as the context,
    and sees Organization and Capabilities without receiving Django Admin/platform authority.
-5. Product Commerce is disabled/hidden for the new Organization.
-6. Recent authenticated enable produces enabled/hidden and does not publish.
+5. The valid active storefront Organization has zero configured or enabled
+   capabilities. Management reports **Not configured**. The browser serves the
+   clean shell without a Product request. The description returns HTTP 200 with
+   `{"sections":[]}` and a direct Product request returns HTTP 404
+   `storefront_section_unavailable`. Public reads leave configuration and audit
+   records untouched.
+6. Recent authenticated Enable records the first explicit enabled/hidden state
+   without publishing.
 7. Recent authenticated show produces enabled/shown and audits the change.
 8. The public description includes Product Commerce and the current eligible
    Products behavior renders.
