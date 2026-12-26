@@ -1,6 +1,6 @@
 # Commerce Architect Operator Experience Architecture
 
-**Documentation baseline:** 2026-12-23. This is a navigation and traceability record for the original operator design and its recovered implementation packets; it introduces no new architecture decisions or implementation authority. OP-01 and OP-02 contracts are recovered from the original planning record. OP-03 and later remain proposed work requiring explicit authorization.
+This is a navigation and traceability record for the operator design and its implementation packets. OP-01 and OP-02 are implemented foundations. OP-05 is the next packet and has a dedicated requirements document. Implementation requires separate authorization.
 
 ## Purpose and boundaries
 
@@ -21,21 +21,23 @@ The archive preserves four historical design and reasoning artifacts: [Operator 
 
 ## Implementation plan
 
-[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) is the working implementation baseline. It preserves the byte-identical original planning artifact from 2026-09-11, including its seven detailed contracts and the recommended first Luna implementation prompt. Its SHA-256 is `2b3dea9041536a6bbc4e7941df3404ebc01f7829b972fb61726556b3117cc44f` (61,353 bytes). It was recovered from the previously untracked planning worktree. Local paths, initial migration numbers and statements about the old repository baseline are historical, not current runtime facts.
+[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) is the working implementation baseline. Its original 2026-09-11 text is preserved in Git at `677f57b`. The retained repository inventory, initial migration numbers and planning paths describe that historical baseline.
+
+[OP-05.md](requirements/OP-05.md) is the authoritative OP-05 contract. It establishes `/manage` as the operator entry point with dedicated sign-in and a read-only Organization workspace. It uses the OP-01 and OP-02 foundations and works with a prepared development membership independently of OP-03 bootstrap and OP-04 capability configuration. The remaining sequence is OP-05, OP-04, OP-06, OP-07, then OP-03 and clean-installation sandbox validation.
 
 ## Implementation status and traceability
 
-Status below reflects the repository's verified `main` and `develop` heads immediately before this documentation change. “Merged” is implementation evidence, not proof of complete conformance or independent acceptance.
+The status entries record implementation and release evidence. Acceptance evidence is recorded in the individual contracts.
 
 | Packet | Contract | Status |
 | --- | --- | --- |
 | OP-01 | [Organization membership and authorization policy](requirements/OP-01.md) | Merged to develop in [PR #96](https://github.com/empowerment-forge/commerce-architect/pull/96); follow-up [PR #97](https://github.com/empowerment-forge/commerce-architect/pull/97); in `main` release v0.3.5 via [PR #99](https://github.com/empowerment-forge/commerce-architect/pull/99). |
-| OP-02 | [Audit and recent-authentication primitives](requirements/OP-02.md) | Merged to develop in [PR #100](https://github.com/empowerment-forge/commerce-architect/pull/100); two unresolved review findings recorded in the packet. Not in v0.3.5/main. |
-| OP-03 | Accepted first-Owner bootstrap | Planned; not authorized by this documentation. |
+| OP-02 | [Audit and recent-authentication primitives](requirements/OP-02.md) | Merged to develop in [PR #100](https://github.com/empowerment-forge/commerce-architect/pull/100). Follow-up fixes and v0.3.6 release are recorded in the packet. |
+| OP-05 | [Operator authentication, access context and management interface](requirements/OP-05.md) | Next implementation packet. |
 | OP-04 | Product Commerce state and explicit storefront initialization | Planned; requires explicit existing-storefront initialization decision. |
-| OP-05 | Operator access context and minimal shell | Planned. |
 | OP-06 | Product Commerce capability controls | Planned. |
 | OP-07 | Public storefront description and conditional Products section | Planned; enforcement gated on verified environment initialization. |
+| OP-03 | Accepted first-Owner bootstrap | Planned after OP-07, before clean-installation sandbox validation. |
 
 The foundation packets do not implement the end-to-end first operator experience, first Owner bootstrap, Product Commerce capability controls, or a storefront exposure gate. Do not begin the next packet merely because its contract appears in the historical plan.
 
