@@ -350,14 +350,44 @@ def test_recent_auth_is_required_even_for_first_write(owner, monkeypatch, case):
     assert not OrganizationAuditEvent.objects.exists()
 
 
-def test_exact_replay_preserves_historical_result_and_does_not_write(owner):
+def test_exact_replay_preserves_historical_result_and_does_not_write(owner, settings):
     organization, request = owner
+    settings.STOREFRONT_ORGANIZATION_ID = organization.pk
     first = transition_input(organization, request, "enable")
     assert transition_product_commerce(**first) == ENABLED
     assert transition_product_commerce(**transition_input(organization, request, "show")) == SHOWN
     saved = ProductCommerceConfiguration.objects.values().get()
 
     assert transition_product_commerce(**first) == ENABLED
+    assert ProductCommerceConfiguration.objects.values().get() == saved
+    assert OrganizationAuditEvent.objects.count() == 2
+
+
+@pytest.mark.parametrize("route", ["unset", "invalid", "inactive", "different"])
+def test_show_requires_the_resolver_to_select_this_organization(owner, settings, route):
+    organization, request = owner
+    other = Organization.objects.create(
+        name="Other storefront",
+        status="inactive" if route == "inactive" else "active",
+    )
+    routes = {"unset": None, "invalid": "invalid", "inactive": other.pk, "different": other.pk}
+    settings.STOREFRONT_ORGANIZATION_ID = routes[route]
+    seed_state(organization, ENABLED)
+    show = transition_input(organization, request, "show")
+    saved = ProductCommerceConfiguration.objects.values().get()
+
+    with pytest.raises(ProductCommerceError) as error:
+        transition_product_commerce(**show)
+    assert error.value.code == "storefront_not_configured"
+    assert ProductCommerceConfiguration.objects.values().get() == saved
+    assert not OrganizationAuditEvent.objects.exists()
+
+    settings.STOREFRONT_ORGANIZATION_ID = organization.pk
+    assert transition_product_commerce(**show) == SHOWN
+    settings.STOREFRONT_ORGANIZATION_ID = routes[route]
+    assert transition_product_commerce(**transition_input(organization, request, "hide")) == ENABLED
+    saved = ProductCommerceConfiguration.objects.values().get()
+    assert transition_product_commerce(**show) == SHOWN
     assert ProductCommerceConfiguration.objects.values().get() == saved
     assert OrganizationAuditEvent.objects.count() == 2
 
@@ -486,8 +516,9 @@ def run_in_parallel(*commands):
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("first_write", [True, False])
-def test_concurrent_disable_serializes_with_enable_or_show(owner, first_write):
+def test_concurrent_disable_serializes_with_enable_or_show(owner, settings, first_write):
     organization, request = owner
+    settings.STOREFRONT_ORGANIZATION_ID = organization.pk
     if not first_write:
         seed_state(organization, ENABLED)
     competing_action = "enable" if first_write else "show"
