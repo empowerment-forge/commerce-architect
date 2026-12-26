@@ -22,6 +22,8 @@ export class ApiError extends Error {
 
 type RequestOptions = {
   acceptJson?: boolean;
+  cache?: RequestCache;
+  expectedStatus?: number;
   recentAuthentication?: string;
   method?: "GET" | "POST" | "PATCH";
   body?: unknown;
@@ -56,7 +58,8 @@ type AuthenticatedRequesterOptions = {
 
 export async function apiRequest<T>(
   path: string,
-  { method = "GET", body, token = null, credentials, signal, acceptJson, recentAuthentication }: RequestOptions = {},
+  { method = "GET", body, token = null, credentials, signal, acceptJson,
+    recentAuthentication, cache, expectedStatus }: RequestOptions = {},
 ): Promise<T> {
   const headers: HeadersInit = {};
   if (acceptJson) headers.Accept = "application/json";
@@ -74,6 +77,7 @@ export async function apiRequest<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials,
     ...(signal && { signal }),
+    ...(cache && { cache }),
   });
 
   let responseBody: unknown;
@@ -82,7 +86,7 @@ export async function apiRequest<T>(
   } catch {
     responseBody = null;
   }
-  if (!response.ok) {
+  if (!response.ok || (expectedStatus !== undefined && response.status !== expectedStatus)) {
     const errorBody =
       responseBody && typeof responseBody === "object"
         ? (responseBody as ApiErrorBody)

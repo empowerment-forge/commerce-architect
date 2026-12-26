@@ -21,6 +21,7 @@ const verifiedUser = {
 function mockApi(routes: Record<string, () => Response>) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const path = String(input);
+    if (path === "/api/storefront/description/") return response({ sections: [] });
     return routes[path]?.() ?? response([], true);
   });
 }
@@ -251,6 +252,7 @@ describe("App authentication flow", () => {
   it("uses a generic global registration error for a network failure", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       if (String(input) === "/api/auth/refresh/") return response({}, false, 401);
+      if (String(input) === "/api/storefront/description/") return response({ sections: [] });
       throw new TypeError("network unavailable");
     });
     render(<App />);

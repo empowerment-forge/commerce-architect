@@ -17,7 +17,7 @@ from catalog.capabilities import (
     read_product_commerce_state,
     transition_product_commerce,
 )
-from catalog.models import CatalogOperationReceipt, Product, ProductCommerceConfiguration, ProductImage
+from catalog.models import CatalogOperationReceipt, ProductCommerceConfiguration
 from catalog.services import CatalogBusyError
 from organizations.authorization import OperatorAuthorizationDenied
 from organizations.models import Organization, OrganizationAuditEvent, OrganizationMembership
@@ -462,41 +462,6 @@ def test_audit_failure_rolls_back_configuration_and_event(owner, monkeypatch, ex
         transition_product_commerce(**transition_input(organization, request, "disable"))
     assert list(ProductCommerceConfiguration.objects.values()) == before
     assert not OrganizationAuditEvent.objects.exists()
-
-
-def test_public_catalog_response_and_rows_are_unchanged_across_states(owner, client, settings):
-    organization, request = owner
-    settings.STOREFRONT_ORGANIZATION_ID = organization.pk
-    settings.MEDIA_PUBLIC_BASE_URL = "https://media.example"
-    product = Product.objects.create(
-        organization=organization, name="Existing physical product", product_type="physical",
-        price="15.00", sku="PUBLIC-01", stock_quantity=3,
-    )
-    ProductImage.objects.create(product=product, storage_key="sha256/" + "b" * 64, sort_order=0)
-    ProductImage.objects.create(
-        product=product, storage_key="sha256/" + "a" * 64, is_primary=True, sort_order=1,
-    )
-    second = Product.objects.create(
-        organization=organization, name="Second physical product", product_type="physical",
-        price="23.00", sku="PUBLIC-02", stock_quantity=8,
-    )
-    CatalogOperationReceipt.objects.create(
-        organization=organization, operation_id=uuid4(), operation_type="import",
-        input_fingerprint="a" * 64,
-    )
-    models = (Organization, Product, ProductImage, CatalogOperationReceipt)
-    before = [list(model.objects.values()) for model in models]
-    baseline = client.get("/api/products/")
-    assert baseline.status_code == 200
-    assert {entry["name"] for entry in baseline.json()} == {product.name, second.name}
-    entry = next(entry for entry in baseline.json() if entry["name"] == product.name)
-    assert [image["is_primary"] for image in entry["images"]] == [True, False]
-
-    for action in ("disable", "enable", "show", "hide", "disable"):
-        transition_product_commerce(**transition_input(organization, request, action))
-        response = client.get("/api/products/")
-        assert (response.status_code, response.content) == (baseline.status_code, baseline.content)
-    assert [list(model.objects.values()) for model in models] == before
 
 
 def run_in_parallel(*commands):

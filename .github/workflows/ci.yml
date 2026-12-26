@@ -337,10 +337,16 @@ jobs:
             "${image}" python manage.py shell --command \
             "from django.contrib.auth import get_user_model; get_user_model().objects.create_superuser('admin-csrf-smoke', 'admin-csrf@example.invalid', 'ci-only-admin-password')"
 
+          storefront_id=$(docker run --rm "${runtime_environment[@]}" \
+            "${image}" python manage.py shell --verbosity 0 --command \
+            "from organizations.models import Organization; print(Organization.objects.create(name='CI Storefront').pk)")
+          [[ "${storefront_id}" =~ ^[1-9][0-9]*$ ]]
+
           docker run --detach \
             --name commerce-backend-app \
             --publish 8000:8000 \
             --env PORT=8000 \
+            --env STOREFRONT_ORGANIZATION_ID="${storefront_id}" \
             "${runtime_environment[@]}" \
             --env DJANGO_SECURE_SSL_REDIRECT=true \
             "${image}"
@@ -389,6 +395,14 @@ jobs:
             sleep 2
           done
           scripts/health-smoke.sh http://127.0.0.1:8080 200 ok ok commerce.example
+          python3 scripts/ci/storefront_smoke.py http://127.0.0.1:8080 \
+            --proxy-host commerce.example --expected hidden
+          docker run --rm "${runtime_environment[@]}" \
+            --env STOREFRONT_ORGANIZATION_ID="${storefront_id}" \
+            "${image}" python manage.py shell --verbosity 0 --command \
+            "from django.conf import settings; from catalog.models import ProductCommerceConfiguration; ProductCommerceConfiguration.objects.create(organization_id=settings.STOREFRONT_ORGANIZATION_ID, is_enabled=True, is_publicly_shown=True)"
+          python3 scripts/ci/storefront_smoke.py http://127.0.0.1:8080 \
+            --proxy-host commerce.example --expected eligible
           ADMIN_SMOKE_USERNAME=admin-csrf-smoke \
             ADMIN_SMOKE_PASSWORD=ci-only-admin-password \
             PUBLIC_HOST=commerce.example \

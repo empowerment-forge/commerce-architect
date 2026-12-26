@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.test import override_settings
 
 from catalog.admin import ProductAdmin
-from catalog.models import Product, ProductImage
+from catalog.models import ProductCommerceConfiguration, Product, ProductImage
 from catalog.services import (
     CatalogBusyError,
     CatalogNotConfigured,
@@ -35,6 +35,9 @@ def make_product(organization, name, *, product_type="physical", active=True):
 @pytest.mark.django_db
 def test_product_api_is_explicitly_scoped_to_active_physical_products(client):
     first = Organization.objects.create(name="First")
+    ProductCommerceConfiguration.objects.create(
+        organization=first, is_enabled=True, is_publicly_shown=True,
+    )
     second = Organization.objects.create(name="Second")
     make_product(first, "FIRST")
     make_product(first, "FIRST-INACTIVE", active=False)

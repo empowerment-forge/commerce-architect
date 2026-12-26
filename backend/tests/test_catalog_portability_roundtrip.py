@@ -2,10 +2,11 @@ import io
 import uuid
 
 import pytest
+from django.core.management import call_command
 from django.test import override_settings
 from PIL import Image
 
-from catalog.models import Product, ProductImage
+from catalog.models import ProductCommerceConfiguration, Product, ProductImage
 from catalog.portability.codec import decode_package
 from catalog.portability.exporter import build_export_package
 from catalog.portability.importer import apply_catalog_import
@@ -58,7 +59,12 @@ def apply_package(package, organization, *, adapter, mode="merge", inventory_pol
 
 @pytest.mark.django_db(transaction=True)
 def test_soft_reset_then_replace_restore_preserves_identity_and_image_presentation(client, tmp_path):
+    # Historical migration tests can leave the database before the capability table.
+    call_command("migrate", verbosity=0, interactive=False)
     organization = Organization.objects.create(name="Round Trip")
+    ProductCommerceConfiguration.objects.create(
+        organization=organization, is_enabled=True, is_publicly_shown=True,
+    )
     product = make_product(
         organization,
         "00000000-0000-4000-8000-000000000101",
