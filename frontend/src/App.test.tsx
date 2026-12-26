@@ -27,7 +27,7 @@ function mockApi(routes: Record<string, () => Response>) {
 
 async function openAndFillRegistration() {
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Login | Register" }));
+  await user.click(await screen.findByRole("button", { name: "Sign in | Register" }));
   await screen.findByRole("heading", { name: "Welcome back" });
   await user.click(screen.getByRole("button", { name: "Show register form" }));
   await user.type(screen.getByLabelText("Username"), "alice");
@@ -51,7 +51,7 @@ describe("App authentication flow", () => {
 
     render(<App />);
 
-    expect(await screen.findByRole("button", { name: "Login | Register" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Sign in | Register" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Welcome back" })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([url]) => url === "/api/auth/refresh/")).toHaveLength(1);
   });
@@ -65,7 +65,7 @@ describe("App authentication flow", () => {
     expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
     expect(screen.getByLabelText("Username or Email")).toBeInTheDocument();
     expect(screen.getByLabelText("Password")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Show login form" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Show sign in form" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Show register form" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByLabelText("Email")).not.toBeInTheDocument();
   });
@@ -74,11 +74,11 @@ describe("App authentication flow", () => {
     mockApi({ "/api/auth/refresh/": () => response({}, false, 401) });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Login | Register" }));
+    await user.click(await screen.findByRole("button", { name: "Sign in | Register" }));
     await user.click(screen.getByRole("button", { name: "Forgot password?" }));
     expect(screen.getByRole("heading", { name: "Reset your password" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Username")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back to login" }));
+    await user.click(screen.getByRole("button", { name: "Back to sign in" }));
     expect(screen.getByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
@@ -87,7 +87,7 @@ describe("App authentication flow", () => {
     mockApi({ "/api/auth/refresh/": () => response({}, false, 401) });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Login | Register" }));
+    await user.click(await screen.findByRole("button", { name: "Sign in | Register" }));
 
     const forgot = screen.getByRole("button", { name: "Forgot password?" });
     const resend = screen.getByRole("button", { name: "Need another verification email?" });
@@ -110,13 +110,13 @@ describe("App authentication flow", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "Login | Register" }));
+    await user.click(await screen.findByRole("button", { name: "Sign in | Register" }));
     await user.type(screen.getByLabelText("Username or Email"), "alice");
     await user.type(screen.getByLabelText("Password"), "wrong-password");
-    await user.click(screen.getByRole("button", { name: "Login" }));
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("No active account found");
     await user.click(screen.getByRole("button", { name: "Close" }));
-    await user.click(screen.getByRole("button", { name: "Login | Register" }));
+    await user.click(screen.getByRole("button", { name: "Sign in | Register" }));
 
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -137,7 +137,7 @@ describe("App authentication flow", () => {
     });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Login | Register" }));
+    await user.click(await screen.findByRole("button", { name: "Sign in | Register" }));
     await screen.findByRole("heading", { name: "Welcome back" });
 
     await user.click(screen.getByRole("button", { name: "Show register form" }));
@@ -182,7 +182,7 @@ describe("App authentication flow", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "Login | Register" }));
+    await user.click(await screen.findByRole("button", { name: "Sign in | Register" }));
     await user.click(screen.getByRole("button", { name: "Need another verification email?" }));
     await user.type(screen.getByLabelText("Email address"), "recover@example.com");
     await user.click(screen.getByRole("button", { name: "Resend verification email" }));
@@ -295,12 +295,12 @@ describe("App authentication flow", () => {
     });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Login | Register" }));
+    await user.click(await screen.findByRole("button", { name: "Sign in | Register" }));
     await screen.findByRole("heading", { name: "Welcome back" });
 
     await user.type(screen.getByLabelText("Username or Email"), "alice");
     await user.type(screen.getByLabelText("Password"), "SecurePass123!");
-    await user.click(screen.getByRole("button", { name: "Login" }));
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Verify your current email");
     expect(screen.getByLabelText("Email address")).toBeInTheDocument();
@@ -314,12 +314,12 @@ describe("App authentication flow", () => {
     });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Login | Register" }));
+    await user.click(await screen.findByRole("button", { name: "Sign in | Register" }));
     await screen.findByRole("heading", { name: "Welcome back" });
 
     await user.type(screen.getByLabelText("Username or Email"), "alice");
     await user.type(screen.getByLabelText("Password"), "wrong-password");
-    await user.click(screen.getByRole("button", { name: "Login" }));
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("No active account");
   });
@@ -339,15 +339,15 @@ describe("App authentication flow", () => {
     const storageSet = vi.spyOn(Storage.prototype, "setItem");
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Login | Register" }));
+    await user.click(await screen.findByRole("button", { name: "Sign in | Register" }));
     await screen.findByRole("heading", { name: "Welcome back" });
 
     await user.type(screen.getByLabelText("Username or Email"), "alice");
     await user.type(screen.getByLabelText("Password"), "SecurePass123!");
-    await user.click(screen.getByRole("button", { name: "Login" }));
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("button", { name: "alice" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Welcome back" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Logout" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "alice" }));
     expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
     expect(screen.getByText("alice@example.com")).toBeInTheDocument();
@@ -359,7 +359,7 @@ describe("App authentication flow", () => {
     const accountActions = screen.getByRole("group", { name: "Account actions" });
     expect(accountActions).toHaveClass("flex", "flex-wrap", "gap-3");
     expect(within(accountActions).getByRole("button", { name: "Update account" })).toBeInTheDocument();
-    expect(within(accountActions).getByRole("button", { name: "Logout" })).toBeInTheDocument();
+    expect(within(accountActions).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(within(accountActions).getByRole("button", { name: "Close" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Update account" }));
@@ -372,8 +372,8 @@ describe("App authentication flow", () => {
     await user.click(screen.getByRole("button", { name: "Back to account" }));
     expect(screen.getByText("Not Verified")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Logout" }));
-    expect(await screen.findByRole("button", { name: "Login | Register" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("button", { name: "Sign in | Register" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Account" })).not.toBeInTheDocument();
     expect(storageSet).not.toHaveBeenCalled();
     expect(fetchMock.mock.calls.find(([url]) => url === "/api/auth/change-email/" )?.[1]).toMatchObject({
@@ -498,9 +498,9 @@ describe("App authentication flow", () => {
     await user.type(screen.getByLabelText("New email"), "new@example.com");
     await user.click(screen.getByRole("button", { name: "Send verification to new email" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Your session has expired. Please log in again.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your session has expired. Please sign in again.");
     expect(screen.queryByText(/Given token not valid/i)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Login | Register" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign in | Register" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "alice" })).not.toBeInTheDocument();
   });
 

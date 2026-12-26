@@ -49,7 +49,7 @@ export function PasswordRecoveryRequestForm({ onCancel }: Props) {
           <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={busy} type="submit">
             {busy ? "Sending…" : "Send recovery email"}
           </button>
-          <button className="rounded-md border border-slate-300 px-4 py-2 font-medium" onClick={onCancel} type="button">Back to login</button>
+          <button className="rounded-md border border-slate-300 px-4 py-2 font-medium" onClick={onCancel} type="button">Back to sign in</button>
         </div>
       </form>
       {message && <p className="mt-4 text-sm text-emerald-700" role="status">{message}</p>}
