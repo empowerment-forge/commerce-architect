@@ -60,7 +60,7 @@ export function VerificationPage() {
           </>
         )}
         <a className="mt-6 inline-block font-medium text-blue-700 underline" href="/">
-          Return to login
+          Return to sign in
         </a>
       </section>
     </main>

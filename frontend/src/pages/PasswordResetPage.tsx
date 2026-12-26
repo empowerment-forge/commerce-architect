@@ -13,7 +13,7 @@ export function PasswordResetPage({ onReset }: Props) {
     return { uid: params.get("uid"), token: params.get("token") };
   });
   const [busy, setBusy] = useState(false);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
@@ -24,7 +24,7 @@ export function PasswordResetPage({ onReset }: Props) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    setSuccess(null);
+    setSuccess(false);
     setFieldErrors({});
     const form = event.currentTarget;
     const data = new FormData(form);
@@ -40,7 +40,7 @@ export function PasswordResetPage({ onReset }: Props) {
     }
     setBusy(true);
     try {
-      const result = await confirmPasswordReset(
+      await confirmPasswordReset(
         credentials.uid,
         credentials.token,
         newPassword,
@@ -48,7 +48,7 @@ export function PasswordResetPage({ onReset }: Props) {
       );
       form.reset();
       onReset();
-      setSuccess(result.detail);
+      setSuccess(true);
     } catch (requestError) {
       if (requestError instanceof ApiError) {
         const nextErrors: FieldErrors = {};
@@ -75,8 +75,8 @@ export function PasswordResetPage({ onReset }: Props) {
         <h1 className="text-2xl font-bold">Reset password</h1>
         {success ? (
           <>
-            <p className="mt-4 text-emerald-700" role="status">{success}</p>
-            <a className="mt-6 inline-block font-medium text-blue-700 underline" href="/login">Return to login</a>
+            <p className="mt-4 text-emerald-700" role="status">Password changed. Please sign in.</p>
+            <a className="mt-6 inline-block font-medium text-blue-700 underline" href="/login">Return to sign in</a>
           </>
         ) : (
           <form className="mt-5 space-y-4" onSubmit={submit}>

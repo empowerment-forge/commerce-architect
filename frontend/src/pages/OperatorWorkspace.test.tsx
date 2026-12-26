@@ -55,7 +55,7 @@ async function submitLogin() {
   await screen.findByRole("heading", { name: "Operator sign-in" });
   await user.type(screen.getByLabelText("Username or Email"), "alice@example.com");
   await user.type(screen.getByLabelText("Password"), "example-password");
-  await user.click(screen.getByRole("button", { name: "Login" }));
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
   return user;
 }
 
@@ -81,7 +81,7 @@ describe("Management at /manage", () => {
     expect(screen.getByText("Signed in as alice")).toBeVisible();
     expect(screen.getByText("Organization role: Owner")).toBeVisible();
     expect(screen.getByRole("heading", { name: "Harbor" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: /login \| register/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /sign in \| register/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Team|Products|Orders|Customers/ })).not.toBeInTheDocument();
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
       "/api/auth/refresh/", "/api/auth/token/", "/api/auth/me/", "/api/operator/access-context/",
@@ -95,6 +95,9 @@ describe("Management at /manage", () => {
 
     await user.click(screen.getByRole("button", { name: "Personal account" }));
     expect(screen.getByRole("button", { name: "Update account" })).toBeVisible();
+    expect(within(screen.getByRole("group", { name: "Account actions" }))
+      .queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Sign out" })).toHaveLength(1);
   });
 
   it("keeps invalid credentials in the existing sign-in flow", async () => {
@@ -254,5 +257,98 @@ describe("Management at /manage", () => {
     expect(await screen.findByRole("heading", { name: "Operator sign-in" })).toBeVisible();
     expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/auth/logout/");
     expect(fetch.mock.calls.filter(([url]) => url === "/api/operator/access-context/")).toHaveLength(1);
+  });
+});
+
+describe("Navigation between the storefront and management", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("offers an Owner explicit navigation in both directions using the existing session", async () => {
+    const refresh = vi.fn<() => Response>()
+      .mockImplementationOnce(() => reply({}, 401))
+      .mockImplementation(() => reply({ access: "restored" }));
+    const fetch = mockSession({ refresh });
+    const user = userEvent.setup();
+    const storefront = render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Sign in | Register" }));
+    await user.type(screen.getByLabelText("Username or Email"), "alice");
+    await user.type(screen.getByLabelText("Password"), "example-password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await user.click(await screen.findByRole("button", { name: "alice" }));
+
+    const manage = await screen.findByRole("link", { name: "Manage business" });
+    expect(manage).toHaveAttribute("href", "/manage");
+    expect(window.location.pathname).toBe("/");
+    expect(within(screen.getByRole("group", { name: "Account actions" }))
+      .getByRole("button", { name: "Sign out" })).toBeVisible();
+
+    // jsdom does not follow document links. Load their destinations as a browser would.
+    storefront.unmount();
+    window.history.replaceState({}, "", manage.getAttribute("href"));
+    const management = render(<App />);
+    expect(await screen.findByRole("heading", { name: "Harbor" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Operator sign-in" })).not.toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([url]) => url === "/api/operator/access-context/")).toHaveLength(2);
+
+    const viewSite = screen.getByRole("link", { name: "View site" });
+    expect(viewSite).toHaveAttribute("href", "/");
+    management.unmount();
+    window.history.replaceState({}, "", viewSite.getAttribute("href"));
+    render(<App />);
+    expect(await screen.findByRole("button", { name: "alice" })).toBeVisible();
+    expect(fetch.mock.calls.filter(([url]) => url === "/api/auth/token/")).toHaveLength(1);
+    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/auth/logout/");
+  });
+
+  it.each([403, 503])("keeps the link hidden while checking and after an access-context %s", async (status) => {
+    const pending = deferredResponse();
+    const fetch = mockSession({ access: () => pending.promise });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "alice" }));
+    await waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toContain("/api/operator/access-context/"));
+    expect(screen.queryByRole("link", { name: "Manage business" })).not.toBeInTheDocument();
+    await act(() => pending.resolve(reply({}, status)));
+    expect(screen.queryByRole("link", { name: "Manage business" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeVisible();
+  });
+
+  it("keeps the account signed in when a background access check cannot refresh temporarily", async () => {
+    const refresh = vi.fn<() => Response>()
+      .mockImplementationOnce(() => reply({ access: "restored" }))
+      .mockImplementationOnce(() => reply({}, 503));
+    mockSession({ refresh, access: () => reply({}, 401) });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "alice" }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("link", { name: "Manage business" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeVisible();
+  });
+
+  it("discards an old eligibility response after sign-out and a new sign-in", async () => {
+    const old = deferredResponse();
+    const access = vi.fn<() => Response | Promise<Response>>()
+      .mockImplementationOnce(() => old.promise)
+      .mockImplementation(() => reply({}, 403));
+    const fetch = mockSession({ access });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "alice" }));
+    const oldSignal = fetch.mock.calls.find(([url]) => url === "/api/operator/access-context/")?.[1]?.signal;
+
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(oldSignal?.aborted).toBe(true);
+    await user.click(await screen.findByRole("button", { name: "Sign in | Register" }));
+    await user.type(screen.getByLabelText("Username or Email"), "alice");
+    await user.type(screen.getByLabelText("Password"), "example-password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await user.click(await screen.findByRole("button", { name: "alice" }));
+    await waitFor(() => expect(access).toHaveBeenCalledTimes(2));
+    await act(() => old.resolve(reply({ organizations: [harbor] })));
+    expect(screen.queryByRole("link", { name: "Manage business" })).not.toBeInTheDocument();
   });
 });

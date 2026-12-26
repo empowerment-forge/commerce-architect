@@ -26,7 +26,7 @@ type RequestOptions = {
   signal?: AbortSignal;
 };
 
-export const SESSION_EXPIRED_MESSAGE = "Your session has expired. Please log in again.";
+export const SESSION_EXPIRED_MESSAGE = "Your session has expired. Please sign in again.";
 
 export class SessionExpiredError extends Error {
   constructor() {
@@ -35,10 +35,11 @@ export class SessionExpiredError extends Error {
   }
 }
 
-export type AuthenticatedRequester = <T>(
-  path: string,
-  options?: Omit<RequestOptions, "token" | "credentials">,
-) => Promise<T>;
+type AuthenticatedRequestOptions = Omit<RequestOptions, "token" | "credentials"> & {
+  preserveSessionOnRefreshError?: boolean;
+};
+
+export type AuthenticatedRequester = <T>(path: string, options?: AuthenticatedRequestOptions) => Promise<T>;
 
 type AuthenticatedRequesterOptions = {
   getAccessToken: () => string | null;
@@ -116,7 +117,7 @@ export function createAuthenticatedRequester({
 
   return async function authenticatedRequest<T>(
     path: string,
-    options: Omit<RequestOptions, "token" | "credentials"> = {},
+    options: AuthenticatedRequestOptions = {},
   ): Promise<T> {
     const sessionSignal = getSessionSignal?.();
     const signal = sessionSignal && options?.signal
@@ -145,7 +146,8 @@ export function createAuthenticatedRequester({
       }
     } catch (error) {
       signal?.throwIfAborted();
-      if (preserveSessionOnRefreshError && !(error instanceof ApiError && error.status === 401)) {
+      if ((options.preserveSessionOnRefreshError ?? preserveSessionOnRefreshError)
+        && !(error instanceof ApiError && error.status === 401)) {
         throw error;
       }
       onSessionExpired();
