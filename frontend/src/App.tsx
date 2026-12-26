@@ -630,6 +630,10 @@ function App() {
     setSessionMessageSuccess(true);
   }
 
+  function toggleAccountPanel() {
+    setVisiblePanel((panel) => panel === "account" ? null : "account");
+  }
+
   if (management) {
     return (
       <>
@@ -644,7 +648,7 @@ function App() {
                   <button
                     aria-expanded={visiblePanel === "account"}
                     className="text-sm font-semibold text-blue-700 underline"
-                    onClick={() => setVisiblePanel(visiblePanel === "account" ? null : "account")}
+                    onClick={toggleAccountPanel}
                     type="button"
                   >
                     Personal account
@@ -709,7 +713,14 @@ function App() {
           </div>
           {!restoring && !signingOut && (
             user && accessToken ? (
-              <button className="text-sm font-semibold text-blue-700 underline" onClick={() => setVisiblePanel("account")} type="button">{user.username}</button>
+              <button
+                aria-expanded={visiblePanel === "account"}
+                className="text-sm font-semibold text-blue-700 underline"
+                onClick={toggleAccountPanel}
+                type="button"
+              >
+                {user.username}
+              </button>
             ) : (
               <button className="text-sm font-semibold text-blue-700 underline" onClick={() => setVisiblePanel("auth")} type="button">Sign in | Register</button>
             )
