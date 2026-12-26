@@ -17,6 +17,7 @@ import { getOperatorAccessContext } from "./api/operator";
 import { ApiError, createAuthenticatedRequester, SessionExpiredError, SESSION_EXPIRED_MESSAGE } from "./api/client";
 import type { AuthenticatedRequester } from "./api/client";
 import { KnownEmailResend } from "./components/KnownEmailResend";
+import { PasswordInput } from "./components/PasswordInput";
 import { PasswordRecoveryRequestForm } from "./components/PasswordRecoveryRequestForm";
 import { ResendVerificationForm } from "./components/ResendVerificationForm";
 import { OperatorWorkspace } from "./pages/OperatorWorkspace";
@@ -198,8 +199,8 @@ function AuthPanel({ onClose, onLogin, operator = false }: AuthPanelProps) {
           </>
         )}
         <div>
-          <label className="block text-sm font-medium" htmlFor="auth-password">Password</label>
-          <input aria-describedby={fieldErrors.password ? "password-errors" : undefined} aria-invalid={Boolean(fieldErrors.password)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" id="auth-password" name="password" required type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} />
+          <label className="mb-1 block text-sm font-medium" htmlFor="auth-password">Password</label>
+          <PasswordInput aria-describedby={fieldErrors.password ? "password-errors" : undefined} aria-invalid={Boolean(fieldErrors.password)} id="auth-password" name="password" required autoComplete={mode === "login" ? "current-password" : "new-password"} visibilityLabel="Hold to show password" />
           {mode === "register" && <FieldErrors errors={fieldErrors.password} field="password" />}
         </div>
         <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={busy} type="submit">
@@ -425,15 +426,18 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
         </form>
         <form className="mt-6 space-y-4 border-t border-slate-200 pt-6" onSubmit={submitPassword}>
           <h3 className="text-lg font-semibold">Password</h3>
-          <label className="block min-w-0 text-sm font-medium">Current password
-            <input autoComplete="current-password" className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" name="current_password" required type="password" />
-          </label>
-          <label className="block min-w-0 text-sm font-medium">New password
-            <input autoComplete="new-password" className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" name="new_password" required type="password" />
-          </label>
-          <label className="block min-w-0 text-sm font-medium">Confirm new password
-            <input autoComplete="new-password" className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" name="new_password_confirmation" required type="password" />
-          </label>
+          <div>
+            <label className="mb-1 block text-sm font-medium" htmlFor="account-current-password">Current password</label>
+            <PasswordInput autoComplete="current-password" id="account-current-password" name="current_password" required visibilityLabel="Hold to show current password" />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium" htmlFor="account-new-password">New password</label>
+            <PasswordInput autoComplete="new-password" id="account-new-password" name="new_password" required visibilityLabel="Hold to show new password" />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium" htmlFor="account-confirm-password">Confirm new password</label>
+            <PasswordInput autoComplete="new-password" id="account-confirm-password" name="new_password_confirmation" required visibilityLabel="Hold to show new password confirmation" />
+          </div>
           <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={passwordBusy} type="submit">{passwordBusy ? "Changing…" : "Change password"}</button>
           {passwordError && <p className="text-sm text-red-700" role="alert">{passwordError}</p>}
         </form>
@@ -521,6 +525,7 @@ function App() {
   const [visiblePanel, setVisiblePanel] = useState<"auth" | "account" | null>(
     window.location.pathname === "/login" ? "auth" : null,
   );
+  const authTrigger = useRef<HTMLButtonElement>(null);
   const [sessionMessage, setSessionMessage] = useState<string | null>(null);
   const [sessionMessageSuccess, setSessionMessageSuccess] = useState(false);
   const accessTokenRef = useRef<string | null>(null);
@@ -656,6 +661,12 @@ function App() {
     setVisiblePanel((panel) => panel === "account" ? null : "account");
   }
 
+  function closeAuthPanel() {
+    setVisiblePanel(null);
+    setSessionMessage(null);
+    authTrigger.current?.focus();
+  }
+
   function renderManagementPage(content: ReactNode, authorized = false) {
     return (
       <>
@@ -742,6 +753,9 @@ function App() {
     return renderManagementPage(<AuthPanel onLogin={completeLogin} operator />);
   }
 
+  const publicPanelVisible = !restoring && !signingOut && visiblePanel !== null;
+  const authPanelOpen = publicPanelVisible && visiblePanel === "auth" && !user && !accessToken;
+
   return (
     <>
       <header className="border-b border-slate-200 bg-white">
@@ -761,7 +775,22 @@ function App() {
                 {user.username}
               </button>
             ) : (
-              <button className="text-sm font-semibold text-blue-700 underline" onClick={() => setVisiblePanel("auth")} type="button">Sign in | Register</button>
+              <button
+                aria-controls="public-auth-panel"
+                aria-expanded={authPanelOpen}
+                className="text-sm font-semibold text-blue-700 underline"
+                onClick={() => {
+                  if (authPanelOpen) closeAuthPanel();
+                  else {
+                    setVisiblePanel("auth");
+                    authTrigger.current?.focus();
+                  }
+                }}
+                ref={authTrigger}
+                type="button"
+              >
+                Sign in | Register
+              </button>
             )
           )}
         </div>
@@ -778,35 +807,30 @@ function App() {
           </button>
         </div>
       )}
-      {!restoring && !signingOut && visiblePanel !== null && (
-        <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6">
-          {sessionMessage && (
-            <p
-              className={`mb-4 text-sm ${sessionMessageSuccess ? "text-emerald-700" : "text-red-700"}`}
-              role={sessionMessageSuccess ? "status" : "alert"}
-            >
-              {sessionMessage}
-            </p>
-          )}
-          {visiblePanel === "account" && user && accessToken && (
-            <AccountPanel
-              request={authenticatedRequest}
-              onClose={() => setVisiblePanel(null)}
-              onLogout={logout}
-              onPasswordChanged={finishPasswordChange}
-              onUserChange={setUser}
-              showManagementLink
-              user={user}
-            />
-          )}
-          {visiblePanel === "auth" && !user && !accessToken && (
-            <AuthPanel
-              onClose={() => { setVisiblePanel(null); setSessionMessage(null); }}
-              onLogin={completeLogin}
-            />
-          )}
-        </main>
-      )}
+      <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6" hidden={!publicPanelVisible}>
+        {publicPanelVisible && sessionMessage && (
+          <p
+            className={`mb-4 text-sm ${sessionMessageSuccess ? "text-emerald-700" : "text-red-700"}`}
+            role={sessionMessageSuccess ? "status" : "alert"}
+          >
+            {sessionMessage}
+          </p>
+        )}
+        {publicPanelVisible && visiblePanel === "account" && user && accessToken && (
+          <AccountPanel
+            request={authenticatedRequest}
+            onClose={() => setVisiblePanel(null)}
+            onLogout={logout}
+            onPasswordChanged={finishPasswordChange}
+            onUserChange={setUser}
+            showManagementLink
+            user={user}
+          />
+        )}
+        <div hidden={!authPanelOpen} id="public-auth-panel">
+          {authPanelOpen && <AuthPanel onClose={closeAuthPanel} onLogin={completeLogin} />}
+        </div>
+      </main>
       <PublicStorefront key={publicEntry} />
     </>
   );

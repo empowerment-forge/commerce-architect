@@ -57,6 +57,38 @@ describe("App authentication flow", () => {
     expect(fetchMock.mock.calls.filter(([url]) => url === "/api/auth/refresh/")).toHaveLength(1);
   });
 
+  it("toggles the public authentication panel and returns focus from Close", async () => {
+    mockApi({ "/api/auth/refresh/": () => response({}, false, 401) });
+    const user = userEvent.setup();
+    render(<App />);
+
+    const trigger = await screen.findByRole("button", { name: "Sign in | Register" });
+    const panel = document.getElementById(trigger.getAttribute("aria-controls")!);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(panel).not.toBeVisible();
+
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(panel).toBeVisible();
+    expect(trigger).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Forgot password?" }));
+    expect(screen.getByRole("heading", { name: "Reset your password" })).toBeVisible();
+
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(panel).not.toBeVisible();
+    expect(trigger).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+  });
+
   it("opens the existing Login form only on the explicit login route", async () => {
     window.history.replaceState({}, "", "/login");
     mockApi({ "/api/auth/refresh/": () => response({}, false, 401) });

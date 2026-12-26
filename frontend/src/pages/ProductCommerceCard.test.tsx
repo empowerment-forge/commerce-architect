@@ -154,7 +154,13 @@ it("records first Enable, Show, Hide, Show and Disable using one proof and curre
   expect(passwordField()).toHaveAttribute("autocomplete", "current-password");
   expect(button("Enable")).toBeDisabled();
 
-  await confirmPassword(user);
+  await user.type(passwordField(), password);
+  await user.pointer({ keys: "[MouseLeft>]", target: button("Hold to show current password") });
+  expect(passwordField()).toHaveAttribute("type", "text");
+  await user.pointer("[/MouseLeft]");
+  expect(passwordField()).toHaveAttribute("type", "password");
+  expect(api.reauth).not.toHaveBeenCalled();
+  await choose(user, "Confirm and continue");
   expect(await screen.findByText("Product Commerce configuration saved.")).toBeVisible();
   expect(screen.getByText("Enabled", { exact: true })).toBeVisible();
   expect(screen.getByText("Hidden", { exact: true })).toBeVisible();
