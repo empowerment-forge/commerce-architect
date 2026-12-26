@@ -5,10 +5,13 @@ import { ApiError } from "../api/client";
 import type { AuthenticatedRequester } from "../api/client";
 import { getOperatorAccessContext } from "../api/operator";
 import type { ManagementArea, OperatorOrganization } from "../types/operator";
+import { ProductCommerceCard } from "./ProductCommerceCard";
+import { createProductCommerceProof } from "./productCommerceProof";
+import type { PasswordCooldown } from "./productCommerceProof";
 
 type Selection = { organizationId: number; area?: ManagementArea };
 
-type AccessCheck = { selection: Selection | null };
+type AccessCheck = { selection: Selection | null; authorizationLost?: boolean };
 
 type AccessResult = {
   check: AccessCheck;
@@ -33,12 +36,17 @@ const buttonStyle = "rounded-md border border-slate-300 px-4 py-2 text-sm font-m
 type Props = {
   request: AuthenticatedRequester;
   onAccessDenied: () => void;
+  onSignInAgain: () => void;
   renderPage: (content: ReactNode, authorized?: boolean) => ReactNode;
 };
 
-export function OperatorWorkspace({ request, onAccessDenied, renderPage }: Props) {
+export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, renderPage }: Props) {
   const [check, setCheck] = useState<AccessCheck>({ selection: null });
   const [result, setResult] = useState<AccessResult | null>(null);
+  const [proof] = useState(createProductCommerceProof);
+  const [cooldown, setCooldown] = useState<PasswordCooldown | null>(null);
+
+  useEffect(() => proof.clear, [proof]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -49,14 +57,22 @@ export function OperatorWorkspace({ request, onAccessDenied, renderPage }: Props
         if (!Array.isArray(organizations)) {
           setResult({ check, status: "error" });
         } else if (organizations.length === 0) {
+          proof.clear();
           onAccessDenied();
         } else {
+          const target = check.selection
+            ? organizations.find(({ id }) => id === check.selection?.organizationId)
+            : organizations.length === 1 ? organizations[0] : undefined;
+          if (!target?.areas.includes("capabilities") || !target.permissions.includes(areaPermissions.capabilities)) {
+            proof.clear();
+          }
           setResult({ check, status: "ready", organizations });
         }
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && error.status === 403 && error.body.code === "operator_not_authorized") {
+          proof.clear();
           onAccessDenied();
         } else {
           setResult({ check, status: "error" });
@@ -64,7 +80,7 @@ export function OperatorWorkspace({ request, onAccessDenied, renderPage }: Props
       },
     );
     return () => controller.abort();
-  }, [check, onAccessDenied, request]);
+  }, [check, onAccessDenied, proof, request]);
 
   // Changing scope replaces the check and immediately hides the previous response.
   // A retry can have the same selection, so compare the request object itself.
@@ -76,7 +92,7 @@ export function OperatorWorkspace({ request, onAccessDenied, renderPage }: Props
     return renderPage(
       <div className="space-y-3">
         <p role="alert">Management access could not be checked. Try again.</p>
-        <button className={buttonStyle} onClick={() => setCheck({ selection: check.selection })} type="button">
+        <button className={buttonStyle} onClick={() => setCheck({ ...check })} type="button">
           Try again
         </button>
       </div>
@@ -90,7 +106,8 @@ export function OperatorWorkspace({ request, onAccessDenied, renderPage }: Props
     : organizations.length === 1 ? organizations[0] : undefined;
   const areas = organization?.areas.filter((area) => organization.permissions.includes(areaPermissions[area])) ?? [];
   const defaultArea = areas.includes("capabilities") ? "capabilities" : "organization";
-  const area = selection?.area ?? defaultArea;
+  const requestedArea = selection?.area ?? defaultArea;
+  const area = check.authorizationLost && !areas.includes(requestedArea) ? defaultArea : requestedArea;
   const unavailable = Boolean((selection || organization) && !areas.includes(area));
 
   return renderPage(
@@ -103,7 +120,12 @@ export function OperatorWorkspace({ request, onAccessDenied, renderPage }: Props
             id="management-organization"
             onChange={(event) => {
               const target = organizations.find(({ id }) => String(id) === event.currentTarget.value);
-              if (target) setCheck({ selection: { organizationId: target.id } });
+              if (target && target.id !== organization?.id) {
+                proof.clear();
+                setCheck({ selection: { organizationId: target.id } });
+              } else if (target && unavailable) {
+                setCheck({ selection: { organizationId: target.id } });
+              }
             }}
             value={unavailable ? "" : organization?.id ?? ""}
           >
@@ -142,9 +164,19 @@ export function OperatorWorkspace({ request, onAccessDenied, renderPage }: Props
                 <dt>Your role</dt><dd>{roleLabels[organization.role]}</dd>
               </dl>
             ) : (
-              <p className="mt-3 text-sm text-slate-700">
-                Capability configuration controls are not yet implemented.
-              </p>
+              <ProductCommerceCard
+                accessDenied={Boolean(check.authorizationLost)}
+                cooldown={cooldown}
+                onAuthorizationLost={() => setCheck({
+                  selection: { organizationId: organization.id, area: "capabilities" },
+                  authorizationLost: true,
+                })}
+                onCooldown={setCooldown}
+                onSignInAgain={onSignInAgain}
+                organization={organization}
+                proof={proof}
+                request={request}
+              />
             )}
           </section>
         </>

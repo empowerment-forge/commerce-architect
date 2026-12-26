@@ -1,8 +1,17 @@
-from django.urls import path
+from django.urls import path, re_path
 
+from .capability_views import CapabilityListView, ProductCommerceTransitionView
 from .views import OperatorAccessContextView
 
 
 urlpatterns = [
     path("access-context/", OperatorAccessContextView.as_view(), name="operator-access-context"),
+    re_path(
+        r"^organizations/(?P<organization_id>[1-9][0-9]*)/capabilities/$",
+        CapabilityListView.as_view(), name="operator-capabilities",
+    ),
+    re_path(
+        r"^organizations/(?P<organization_id>[1-9][0-9]*)/capabilities/product_commerce/transitions/$",
+        ProductCommerceTransitionView.as_view(), name="operator-product-commerce-transitions",
+    ),
 ]

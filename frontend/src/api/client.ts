@@ -9,16 +9,20 @@ export type ApiErrorBody = {
 export class ApiError extends Error {
   status: number;
   body: ApiErrorBody;
+  retryAfter: string | null;
 
-  constructor(status: number, body: ApiErrorBody) {
+  constructor(status: number, body: ApiErrorBody, retryAfter: string | null = null) {
     super(body.detail ?? `Request failed with status ${status}`);
     this.name = "ApiError";
     this.status = status;
     this.body = body;
+    this.retryAfter = retryAfter;
   }
 }
 
 type RequestOptions = {
+  acceptJson?: boolean;
+  recentAuthentication?: string;
   method?: "GET" | "POST" | "PATCH";
   body?: unknown;
   token?: string | null;
@@ -52,9 +56,11 @@ type AuthenticatedRequesterOptions = {
 
 export async function apiRequest<T>(
   path: string,
-  { method = "GET", body, token = null, credentials, signal }: RequestOptions = {},
+  { method = "GET", body, token = null, credentials, signal, acceptJson, recentAuthentication }: RequestOptions = {},
 ): Promise<T> {
   const headers: HeadersInit = {};
+  if (acceptJson) headers.Accept = "application/json";
+  if (recentAuthentication) headers["X-Recent-Authentication"] = recentAuthentication;
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
@@ -81,7 +87,8 @@ export async function apiRequest<T>(
       responseBody && typeof responseBody === "object"
         ? (responseBody as ApiErrorBody)
         : {};
-    throw new ApiError(response.status, errorBody);
+    const retryAfter = response.status === 429 ? response.headers?.get("Retry-After") : null;
+    throw new ApiError(response.status, errorBody, retryAfter);
   }
   return responseBody as T;
 }

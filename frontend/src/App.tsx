@@ -659,7 +659,7 @@ function App() {
                     onClick={toggleAccountPanel}
                     type="button"
                   >
-                    Personal account
+                    Account
                   </button>
                   <button className="text-sm font-semibold text-blue-700 underline" onClick={logout} type="button">
                     Sign out
@@ -715,6 +715,12 @@ function App() {
           key={`${user.id}:${user.email}:${user.email_verified}`}
           request={authenticatedRequest}
           onAccessDenied={returnToPublicSite}
+          onSignInAgain={() => {
+            clearSession();
+            setVisiblePanel("auth");
+            setSessionMessage("Sign in again before reauthenticating.");
+            setSessionMessageSuccess(false);
+          }}
           renderPage={renderManagementPage}
         />
       );

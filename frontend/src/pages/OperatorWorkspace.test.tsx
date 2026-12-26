@@ -48,6 +48,14 @@ function mockSession({
       case "/api/auth/token/": return login();
       case "/api/auth/logout/": return logout();
       case "/api/operator/access-context/": return access();
+      case "/api/operator/organizations/10/capabilities/": return reply({
+        organization_id: 10,
+        capabilities: [{
+          key: "product_commerce", name: "Product Commerce", installed: true,
+          state: { configured: false, is_enabled: false, is_publicly_shown: false },
+          is_configured_storefront: false, actions: [],
+        }],
+      });
       case "/api/products/": return reply([]);
       default: throw new Error("Unexpected request: " + String(input));
     }
@@ -89,15 +97,18 @@ describe("Management at /manage", () => {
     expect(screen.queryByRole("button", { name: /Team|Products|Orders|Customers/ })).not.toBeInTheDocument();
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
       "/api/auth/refresh/", "/api/auth/token/", "/api/auth/me/", "/api/operator/access-context/",
+      "/api/operator/organizations/10/capabilities/",
     ]);
-    expect(fetch.mock.calls.at(-1)?.[1]?.headers).toEqual({ Authorization: "Bearer signed-in" });
+    expect(fetch.mock.calls.at(-1)?.[1]?.headers).toEqual({
+      Accept: "application/json", Authorization: "Bearer signed-in",
+    });
 
     await user.click(screen.getByRole("button", { name: "Organization" }));
     expect(await screen.findByText("Organization ID")).toBeVisible();
     expect(screen.getByText("Your membership")).toBeVisible();
     expect(window.location.pathname).toBe("/manage");
 
-    await user.click(screen.getByRole("button", { name: "Personal account" }));
+    await user.click(screen.getByRole("button", { name: "Account" }));
     expect(screen.getByRole("button", { name: "Update account" })).toBeVisible();
     expect(within(screen.getByRole("group", { name: "Account actions" }))
       .queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
@@ -147,7 +158,7 @@ describe("Management at /manage", () => {
     if (!signedIn) await submitLogin();
 
     expect(await screen.findByText("Checking management access…")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Personal account" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Account" })).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Management areas" })).not.toBeInTheDocument();
     expect(screen.queryByText("Harbor")).not.toBeInTheDocument();
     expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/products/");
@@ -159,7 +170,7 @@ describe("Management at /manage", () => {
     expect(replace).toHaveBeenCalledExactlyOnceWith(null, "", "/");
     expect(await screen.findByRole("button", { name: "alice" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Commerce Architect Management" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Personal account" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Account" })).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Management areas" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
@@ -181,7 +192,7 @@ describe("Management at /manage", () => {
     render(<App />);
 
     expect(await screen.findByRole("heading", { name: "Harbor" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Personal account" }));
+    await user.click(screen.getByRole("button", { name: "Account" }));
     expect(screen.getByRole("heading", { name: "Account" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Organization" }));
     expect(await screen.findByText("Checking management access…")).toBeVisible();
@@ -286,7 +297,7 @@ describe("Management at /manage", () => {
     render(<App />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
-    expect(screen.queryByRole("button", { name: "Personal account" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Account" })).not.toBeInTheDocument();
     expect(window.location.pathname).toBe("/manage");
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { name: "Harbor" })).toBeVisible();
@@ -301,7 +312,7 @@ describe("Management at /manage", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "Personal account" }));
+    await user.click(await screen.findByRole("button", { name: "Account" }));
     await user.click(screen.getByRole("button", { name: "Update account" }));
     await user.type(screen.getByLabelText("Last name"), "Example");
     await user.click(screen.getByRole("button", { name: "Update information" }));
