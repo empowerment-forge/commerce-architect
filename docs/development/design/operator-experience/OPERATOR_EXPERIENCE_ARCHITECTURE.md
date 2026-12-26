@@ -1,6 +1,6 @@
 # Commerce Architect Operator Experience Architecture
 
-This is a navigation and traceability record for the operator design and its implementation packets. OP-01, OP-02 and OP-05 are implemented. OP-04 is the next packet and has a dedicated requirements document. Implementation requires separate authorization.
+This is a navigation and traceability record for the operator design and its implementation packets. OP-01, OP-02 and OP-05 provide the operator foundations. OP-04 provides Product Commerce persistence and domain transitions. Implementation of subsequent packets requires separate authorization.
 
 ## Purpose and boundaries
 
@@ -34,7 +34,7 @@ The status entries record implementation and release evidence. Acceptance eviden
 | OP-01 | [Organization membership and authorization policy](requirements/OP-01.md) | Merged to develop in [PR #96](https://github.com/empowerment-forge/commerce-architect/pull/96); follow-up [PR #97](https://github.com/empowerment-forge/commerce-architect/pull/97); in `main` release v0.3.5 via [PR #99](https://github.com/empowerment-forge/commerce-architect/pull/99). |
 | OP-02 | [Audit and recent-authentication primitives](requirements/OP-02.md) | Merged to develop in [PR #100](https://github.com/empowerment-forge/commerce-architect/pull/100). Follow-up fixes and v0.3.6 release are recorded in the packet. |
 | OP-05 | [Operator authentication, access context and management interface](requirements/OP-05.md) | Implemented in [PR #153](https://github.com/empowerment-forge/commerce-architect/pull/153). Independent development results and follow-ups are recorded in [OP-05 UAT](../../../uat-testing/UAT_OP-05.md). |
-| OP-04 | [Product Commerce state and explicit storefront initialization](requirements/OP-04.md) | Next implementation packet. An authorized operator records each configured storefront’s intended state through OP-06 Management before OP-07. |
+| OP-04 | [Product Commerce state and explicit storefront initialization](requirements/OP-04.md) | Schema and domain service implemented. An authorized operator records each configured storefront’s intended state through OP-06 Management before OP-07. |
 | OP-06 | Product Commerce capability controls | Planned. Exposes initial configuration and subsequent transitions in Management. |
 | OP-07 | Public storefront description and conditional Products section | Planned; enforcement gated on verified explicit configuration in each target environment. |
 | OP-03 | Accepted first-Owner bootstrap | Planned after OP-07, before clean-installation sandbox validation. |

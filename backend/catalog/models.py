@@ -186,6 +186,26 @@ class ProductImage(models.Model):
         ]
 
 
+class ProductCommerceConfiguration(models.Model):
+    organization = models.OneToOneField(
+        Organization,
+        on_delete=models.PROTECT,
+        related_name="product_commerce_configuration",
+    )
+    is_enabled = models.BooleanField(default=False)
+    is_publicly_shown = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(is_publicly_shown=False) | models.Q(is_enabled=True),
+                name="product_commerce_shown_requires_enabled",
+            ),
+        ]
+
+
 class CatalogOperationReceipt(models.Model):
     """Immutable record of a successfully committed catalog operation."""
 
