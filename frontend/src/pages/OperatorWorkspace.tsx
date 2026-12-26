@@ -1,0 +1,145 @@
+import { useEffect, useState } from "react";
+
+import { ApiError } from "../api/client";
+import type { AuthenticatedRequester } from "../api/client";
+import { getOperatorAccessContext } from "../api/operator";
+import type { ManagementArea, OperatorOrganization } from "../types/operator";
+
+type Selection = { organizationId: number; area?: ManagementArea };
+
+type AccessCheck = { selection: Selection | null };
+
+type AccessResult = {
+  check: AccessCheck;
+} & (
+  | { status: "ready"; organizations: OperatorOrganization[] }
+  | { status: "denied" }
+  | { status: "error" }
+);
+
+const areaPermissions = {
+  organization: "organization.view",
+  capabilities: "organization.capabilities.view",
+};
+const areaLabels = { organization: "Organization", capabilities: "Capabilities" };
+const roleLabels = {
+  owner: "Owner",
+  administrator: "Administrator",
+  manager: "Manager",
+  staff: "Staff",
+};
+const buttonStyle = "rounded-md border border-slate-300 px-4 py-2 text-sm font-medium";
+
+export function OperatorWorkspace({ request }: { request: AuthenticatedRequester }) {
+  const [check, setCheck] = useState<AccessCheck>({ selection: null });
+  const [result, setResult] = useState<AccessResult | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getOperatorAccessContext(request, controller.signal).then(
+      ({ organizations }) => {
+        if (!controller.signal.aborted) {
+          setResult({ check, status: "ready", organizations });
+        }
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) {
+          setResult({
+            check,
+            status: error instanceof ApiError && error.status === 403 ? "denied" : "error",
+          });
+        }
+      },
+    );
+    return () => controller.abort();
+  }, [check, request]);
+
+  // Changing scope replaces the check and immediately hides the previous response.
+  // A retry can have the same selection, so compare the request object itself.
+  const current = result?.check === check ? result : null;
+  if (!current) {
+    return <p role="status">Checking management access…</p>;
+  }
+  if (current.status === "denied") {
+    return <p role="alert">You do not have access to the management workspace.</p>;
+  }
+  if (current.status === "error") {
+    return (
+      <div className="space-y-3">
+        <p role="alert">Management access could not be checked. Try again.</p>
+        <button className={buttonStyle} onClick={() => setCheck({ selection: check.selection })} type="button">
+          Try again
+        </button>
+      </div>
+    );
+  }
+
+  const { organizations } = current;
+  const { selection } = check;
+  const organization = selection
+    ? organizations.find(({ id }) => id === selection.organizationId)
+    : organizations.length === 1 ? organizations[0] : undefined;
+  const areas = organization?.areas.filter((area) => organization.permissions.includes(areaPermissions[area])) ?? [];
+  const defaultArea = areas.includes("capabilities") ? "capabilities" : "organization";
+  const area = selection?.area ?? defaultArea;
+  const unavailable = Boolean((selection || organization) && !areas.includes(area));
+
+  return (
+    <div className="space-y-5">
+      {(organizations.length > 1 || !organization || unavailable) && (
+        <div>
+          <label className="block text-sm font-medium" htmlFor="management-organization">Organization to manage</label>
+          <select
+            className="mt-1 w-full max-w-md rounded-md border border-slate-300 px-3 py-2"
+            id="management-organization"
+            onChange={(event) => {
+              const target = organizations.find(({ id }) => String(id) === event.currentTarget.value);
+              if (target) setCheck({ selection: { organizationId: target.id } });
+            }}
+            value={unavailable ? "" : organization?.id ?? ""}
+          >
+            <option disabled value="">Select an Organization</option>
+            {organizations.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </div>
+      )}
+      {unavailable && <p role="alert">The selected management context is unavailable.</p>}
+      {organization && !unavailable && (
+        <>
+          <div>
+            <h2 className="break-words text-xl font-semibold">{organization.name}</h2>
+            <p className="text-sm text-slate-700">Organization role: {roleLabels[organization.role]}</p>
+          </div>
+          <nav aria-label="Management areas" className="flex flex-wrap gap-2">
+            {areas.map((destination) => (
+              <button
+                aria-current={destination === area ? "page" : undefined}
+                className={`${buttonStyle} ${destination === area ? "bg-slate-900 text-white" : "bg-white"}`}
+                key={destination}
+                onClick={() => setCheck({ selection: { organizationId: organization.id, area: destination } })}
+                type="button"
+              >
+                {areaLabels[destination]}
+              </button>
+            ))}
+          </nav>
+          <section className="rounded-xl border border-slate-200 bg-white p-5">
+            <h3 className="text-lg font-semibold">{areaLabels[area]}</h3>
+            {area === "organization" ? (
+              <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                <dt>Organization ID</dt><dd>{organization.id}</dd>
+                <dt>Organization status</dt><dd>Active</dd>
+                <dt>Your membership</dt><dd>Active</dd>
+                <dt>Your role</dt><dd>{roleLabels[organization.role]}</dd>
+              </dl>
+            ) : (
+              <p className="mt-3 text-sm text-slate-700">
+                Capability configuration controls are not yet implemented.
+              </p>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
