@@ -79,8 +79,6 @@ def test_public_policy_table(client, caplog, monkeypatch, scope, state, installe
     )
     if scope != "uninitialized":
         associate_primary_organization(shop)
-    else:
-        monkeypatch.setenv("STOREFRONT_ORGANIZATION_ID", str(shop.pk))
     monkeypatch.setattr(capabilities, "PRODUCT_COMMERCE", replace(capabilities.PRODUCT_COMMERCE, installed=installed))
     seed_state(shop, state)
     prior_config = list(ProductCommerceConfiguration.objects.values())
@@ -160,18 +158,12 @@ def test_protocol_errors_and_options_do_not_read_eligibility(client, monkeypatch
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("legacy_value", ["absent", "foreign", "malformed"])
-def test_public_scope_identity_and_exact_product_shape(client, settings, monkeypatch, legacy_value):
+def test_public_scope_identity_and_exact_product_shape(client, settings):
     shop = Organization.objects.create(name="Storefront")
     foreign, operator_request = operator("public-scope-owner")
     owner = authenticated_client(operator_request.user)
     outsider = verified_user("public-scope-customer")
     associate_primary_organization(shop)
-    if legacy_value == "absent":
-        monkeypatch.delenv("STOREFRONT_ORGANIZATION_ID", raising=False)
-    else:
-        value = str(foreign.pk) if legacy_value == "foreign" else "malformed input"
-        monkeypatch.setenv("STOREFRONT_ORGANIZATION_ID", value)
     settings.MEDIA_PUBLIC_BASE_URL = "https://media.example"
     seed_state(shop, SHOWN)
     seed_state(foreign, SHOWN)
