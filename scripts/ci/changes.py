@@ -184,8 +184,9 @@ def main():
         payload = json.load(event_file)
     event, ref, sha = (os.environ[key] for key in
                        ("GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_SHA"))
+    expected = os.getenv("EXPECTED_SHA", "")
     path, docs, base, mode, reason = classify(
-        event, payload, ref, sha, os.getenv("EXPECTED_SHA", ""),
+        event, payload, ref, sha, expected,
         os.getenv("FEATURE_BRANCH", ""), os.getenv("GITHUB_REPOSITORY", ""))
     print(f"{path} validation | {base or 'no verified base'}..{sha} | {reason}")
     if path == "docs":
