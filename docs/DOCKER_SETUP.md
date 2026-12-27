@@ -117,8 +117,9 @@ A failed scan or test returns nonzero. The refresh currently rebuilds the
 local PostgreSQL image's upstream `gosu` with a patched Go toolchain and
 removes the unused fallback TLS key. It also replaces npm's bundled `tar`
 with a checksum-locked fixed version and adapts npm's extraction call for
-that version. Review these local Dockerfiles when upstream images ship the
-fixes. A PostgreSQL configuration that uses the fallback TLS key must
+that version. The patched bases are flattened so the replaced components
+and unused key are absent from their image layers. Review these local
+Dockerfiles when upstream images ship the fixes. A PostgreSQL configuration that uses the fallback TLS key must
 provide a replacement before activation.
 
 Use `refresh --activate` to update an existing running Podman Compose project

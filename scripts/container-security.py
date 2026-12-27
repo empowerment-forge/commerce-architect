@@ -126,14 +126,15 @@ def pull_bases(source, report):
     return bases
 
 
-def build_image(original, directory, bases, overrides, key, tag):
+def build_image(original, directory, bases, overrides, key, tag, *, flatten=False):
     text = original.read_text()
     inputs = {canonical(ref): bases[canonical(ref)] for ref in FROM.findall(text)}
     resolved = inputs | {ref: overrides[ref] for ref in inputs if ref in overrides}
     dockerfile = directory / f"{key}.Dockerfile"
     dockerfile.write_text(FROM.sub(lambda match: "FROM " + resolved[canonical(match[1])], text))
     ref = f"localhost/commerce-security-{key}:{tag}"
-    run("podman", "build", "--no-cache", "--pull=never",
+    storage = ("--squash-all",) if flatten else ()
+    run("podman", "build", "--no-cache", "--pull=never", *storage,
         "--label", f"org.commerce-architect.security.bases={json.dumps(inputs, sort_keys=True)}",
         "--file", str(dockerfile), "--tag", ref, str(original.parent))
     return image(ref)
@@ -144,7 +145,8 @@ def rebuild(source, directory, bases, tag, report):
     patched = {}
     for ref, dockerfile in PATCHED_BASES.items():
         key = dockerfile.stem
-        patched[key] = build_image(dockerfile, directory, bases, {}, key, tag)
+        # Do not retain deleted vulnerable files or keys in the patched base layers.
+        patched[key] = build_image(dockerfile, directory, bases, {}, key, tag, flatten=True)
         overrides[ref] = patched[key]["reference"]
     report["patched_bases"] = patched
     artifacts = {key: build_image(source / file, directory, bases, overrides, key, tag)
