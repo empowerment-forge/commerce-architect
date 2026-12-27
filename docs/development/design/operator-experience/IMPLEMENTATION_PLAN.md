@@ -68,8 +68,8 @@ selected architecture:
 1. Keep `User`, `OrganizationMembership`, and future `Customer` separate.
    Membership grants operator authority; registration and commerce history do
    not.
-2. Require an explicit Organization ID for Organization operations. Never use
-   `STOREFRONT_ORGANIZATION_ID` as an operator context default.
+2. Require an explicit Organization ID for Organization operations. Operator
+   context is independent of the installation's primary Organization.
 3. Resolve permissions from a fixed code mapping. Do not store copied grants,
    numeric levels, wildcards, Django groups, or per-member overrides.
 4. Treat the backend as authoritative. Frontend navigation and action hiding
@@ -589,9 +589,8 @@ last-owner/capability tests run on PostgreSQL, not SQLite.
 
 1. Deploy OP-04 for schema and domain services, then OP-06 for native
    capability management. Both leave public Product behavior unchanged.
-2. Confirm the active Organization associated with the installation and obtain
-   the platform owner's intended state in that environment. For OP-03 conversion
-   of existing deployments, follow the [verified legacy association procedure](requirements/OP-03.md#railway-rollout). An
+2. Confirm the active Organization in the persisted installation configuration
+   and obtain the platform owner's intended state in that environment. An
    authorized operator opens that Organization's Capabilities area in
    `/manage` and completes the usual recent-authentication check.
 3. Use **Keep disabled** to record disabled/hidden or **Enable** to record
@@ -837,7 +836,7 @@ Scope:
    - active OrganizationMembership for that User and Organization
    - at least one active Owner membership linked to an active User
    - the requested exact fixed permission
-   It must return a typed context with Organization, membership, role, and immutable resolved permission set. It must not use STOREFRONT_ORGANIZATION_ID, leak inaccessible Organizations, or allow a superuser bypass.
+   It must return a typed context with Organization, membership, role, and immutable resolved permission set. Use the explicit Organization scope, protect inaccessible Organizations from disclosure, and apply the membership and permission requirements to superusers.
 
 4. Add a transaction-only membership transition validator/helper that locks the Organization and rejects any role/status transition that would leave no active Owner membership linked to an active User. Invitations/offers do not exist in this packet and do not count. Zero-owner Organizations must remain representable for later trusted bootstrap. Establish and document the new lock order: actor User, AccountSecurityState, Organization rows in ascending ID order, membership rows, domain rows, audit insert. Do not change unrelated catalog/import behavior in this packet.
 
