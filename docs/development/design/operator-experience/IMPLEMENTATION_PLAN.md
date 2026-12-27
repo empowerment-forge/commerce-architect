@@ -4,7 +4,7 @@
 OP-03 installation configuration foundation, hosted migration and legacy
 cleanup are complete at the accepted production baseline `v0.3.8`
 (`b849ae7779aa67335b630b3706f77a81d1641336`). The permanent bootstrap packet
-is proposed. Implementation and deployment require separate authorization.
+is approved. Independent acceptance and deployment remain separate gates.
 The repository inventory in §2 and retained packet provenance describe the
 original planning baseline.
 
@@ -101,7 +101,7 @@ selected architecture:
 | [OP-06](requirements/OP-06.md) | Authorized native initial configuration and enable/disable/show/hide controls | None | OP-02, OP-04, OP-05 |
 | OP-07 | Backend storefront description, direct product enforcement, and conditional Products rendering | None | OP-04, OP-06, verified explicit configuration in each target environment |
 | OP-03 foundation | [Persistent installation association and hosted conversion](requirements/OP-03.md), complete | `organizations/0004_installationconfiguration` | Existing storefront rollout |
-| OP-03 bootstrap | [Permanent command and explicit first-Owner acceptance](requirements/OP-03-BOOTSTRAP.md), proposed | Next additive `organizations` migration | OP-03 foundation, OP-01, OP-02 and OP-05 |
+| OP-03 bootstrap | [Permanent command and explicit first-Owner acceptance](requirements/OP-03-BOOTSTRAP.md), approved | Next additive `organizations` migration | OP-03 foundation, OP-01, OP-02 and OP-05 |
 
 Migration numbers are descriptive for the inspected baseline. An implementing
 agent must use the next migration in the actual branch and must not rename or
@@ -322,12 +322,12 @@ record successful Organization changes.
 foundation and hosted conversion. The runtime reads the persisted primary
 Organization. The temporary legacy importer was retired before v0.3.8.
 
-[OP-03-BOOTSTRAP.md](requirements/OP-03-BOOTSTRAP.md) is the proposed successor
+[OP-03-BOOTSTRAP.md](requirements/OP-03-BOOTSTRAP.md) is the approved successor
 packet for interactive and unattended installation, secure technical account
 initialization and first-Owner invitation and acceptance. It uses the existing
 atomic association service and gives the new Owner the existing Management
-workspace with zero capabilities configured. The packet records the remaining
-policy approvals, implementation order and independent Railway acceptance.
+workspace with zero capabilities configured. The packet records the approved
+policies, implementation order and independent Railway acceptance.
 The prior Django Admin bootstrap proposal is superseded by this packet.
 
 ### OP-04 — Product Commerce state and explicit storefront initialization
@@ -545,7 +545,7 @@ deferred and is not simulated with a password prompt.
 
 First-Owner acceptance uses an active verified identity and token possession.
 The [bootstrap packet](requirements/OP-03-BOOTSTRAP.md#platform-owner-decisions)
-records the pending decision on an additional credential challenge. Capability
+requires explicit acceptance with no additional credential challenge. Capability
 state mutations retain their existing recent proof. Public reads require no
 membership and see only public state.
 
