@@ -51,6 +51,23 @@ A Happy Path implementer must have the same escape hatch: obtain the exact build
 
 Both paths should use the same underlying backup, migration, health verification and recovery principles. Emergency mitigations may be necessary when a fix is unavailable; document limitations and reassess them promptly.
 
+## Local development container maintenance
+
+Podman development images are maintained alongside repository dependencies and
+hosted artifacts. Dependency remediation is complete locally after refreshing
+affected base images, rebuilding without cached OS upgrade layers, running
+application tests and scanning the exact rebuilt images. Verify that the
+development runtime uses those validated images. Preserve database volumes
+and unrelated resources during maintenance.
+
+Rescan active development images at least weekly and when relevant
+vulnerability intelligence changes. Keep image, base, scanner and database
+identities with the validation timestamp. Refresh immediately if a rescan
+fails the shared fixable HIGH and CRITICAL gate. Local validation is separate
+from CI validation and hosted-image assessment, which must scan the original
+deployed digest. Assess and approve host OS or Podman package upgrades
+separately. See [Container Setup](../../DOCKER_SETUP.md#local-container-security-maintenance).
+
 ## Responsibility model
 
 | Responsibility | Platform maintainer | Implementer |

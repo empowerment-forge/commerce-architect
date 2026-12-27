@@ -1,0 +1,7 @@
+{
+  "name": "commerce-architect-local-npm-security",
+  "private": true,
+  "dependencies": {
+    "tar": "8.1.5"
+  }
+}
