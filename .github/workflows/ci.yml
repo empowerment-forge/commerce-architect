@@ -1,5 +1,5 @@
 name: CI
-run-name: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.expected_sha != '' && !inputs.publish_backend_feature_artifact && format('Prepare release {0}', inputs.expected_sha) || '' }}
+run-name: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.expected_sha != '' && inputs.feature_branch == '' && format('Prepare release {0}', inputs.expected_sha) || '' }}
 permissions:
   contents: read
 
@@ -12,13 +12,12 @@ on:
       - develop
   workflow_dispatch:
     inputs:
-      publish_backend_feature_artifact:
-        description: Publish the validated backend image for feature-environment acceptance
+      feature_branch:
+        description: Same-repository feature branch to validate and publish from a develop dispatch
         required: false
-        default: false
-        type: boolean
+        type: string
       expected_sha:
-        description: Full commit SHA. On develop, supplying it explicitly prepares a release.
+        description: Full commit SHA. On develop without feature_branch, this prepares a release.
         required: false
         type: string
 
@@ -30,20 +29,26 @@ jobs:
   classify:
     runs-on: ubuntu-latest
     outputs:
+      trivy-version: ${{ steps.scanner.outputs.version }}
       path: ${{ steps.changes.outputs.path }}
       docs: ${{ steps.changes.outputs.docs }}
       mode: ${{ steps.changes.outputs.mode }}
+      image-sha: ${{ steps.changes.outputs.image_sha }}
       docs-result: ${{ steps.links.outcome }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Read the shared Trivy version
+        id: scanner
+        run: echo "version=$(cat scripts/ci/trivy-version)" >> "$GITHUB_OUTPUT"
       - name: Classify the event
         id: changes
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
-          PUBLISH_FEATURE: ${{ inputs.publish_backend_feature_artifact }}
+          FEATURE_BRANCH: ${{ inputs.feature_branch }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/changes.py
       - name: Validate affected documentation
         id: links
@@ -64,6 +69,12 @@ jobs:
     permissions:
       contents: read
       packages: read
+    env:
+      IMAGE_SHA: ${{ needs.classify.outputs.image-sha }}
+      IMAGE_CONTEXT: ${{ needs.classify.outputs.mode == 'feature' && 'candidate' || '.' }}
+    outputs:
+      artifact-id: ${{ steps.archive.outputs.artifact-id }}
+      image-id: ${{ steps.export.outputs.image-id }}
 
     steps:
       - name: Checkout repository
@@ -71,8 +82,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Checkout the pinned candidate source
+        if: needs.classify.outputs.mode == 'feature'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.classify.outputs.image-sha }}
+          path: candidate
+          persist-credentials: false
+
       - name: Build frontend image once
-        run: docker build --tag "${FRONTEND_IMAGE}:${GITHUB_SHA}" frontend
+        run: docker build --pull --no-cache --tag "${FRONTEND_IMAGE}:${IMAGE_SHA}" "${IMAGE_CONTEXT}/frontend"
 
       - name: Set up ORAS for development artifact reuse
         if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
@@ -93,7 +112,7 @@ jobs:
       - name: Select previously published exact-SHA artifacts for validation
         if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
         run: |
-          bash scripts/ci/images.sh select "${FRONTEND_IMAGE}:${GITHUB_SHA}"
+          bash scripts/ci/images.sh select "${FRONTEND_IMAGE}:${IMAGE_SHA}"
 
       - name: Start controlled API target
         run: |
@@ -108,7 +127,7 @@ jobs:
 
       - name: Validate exact frontend image
         run: |
-          image="${FRONTEND_IMAGE}:${GITHUB_SHA}"
+          image="${FRONTEND_IMAGE}:${IMAGE_SHA}"
           docker run --rm \
             --network commerce-frontend-ci \
             --env PORT=8080 \
@@ -210,23 +229,27 @@ jobs:
       - name: Scan exact frontend image
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: ${{ env.FRONTEND_IMAGE }}:${{ github.sha }}
-          format: table
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: 1
+          image-ref: ${{ env.FRONTEND_IMAGE }}:${{ env.IMAGE_SHA }}
+          version: ${{ needs.classify.outputs.trivy-version }}
+          trivy-config: trivy.yaml
 
       - name: Export validated frontend image
-        if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
+        id: export
+        if: needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare' || needs.classify.outputs.mode == 'feature'
         run: |
-          docker save "${FRONTEND_IMAGE}:${GITHUB_SHA}" \
+          if [[ "$IMAGE_CONTEXT" == candidate ]]; then
+            image_id=$(docker image inspect --format '{{.Id}}' "${FRONTEND_IMAGE}:${IMAGE_SHA}")
+            echo "image-id=$image_id" >> "$GITHUB_OUTPUT"
+          fi
+          docker save "${FRONTEND_IMAGE}:${IMAGE_SHA}" \
             | gzip > frontend-image.tar.gz
 
       - name: Upload validated frontend image
-        if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
+        id: archive
+        if: needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare' || needs.classify.outputs.mode == 'feature'
         uses: actions/upload-artifact@v7
         with:
-          name: frontend-image-${{ github.sha }}
+          name: frontend-image-${{ env.IMAGE_SHA }}
           path: frontend-image.tar.gz
           if-no-files-found: error
           retention-days: 3
@@ -239,6 +262,12 @@ jobs:
     permissions:
       contents: read
       packages: read
+    env:
+      IMAGE_SHA: ${{ needs.classify.outputs.image-sha }}
+      IMAGE_CONTEXT: ${{ needs.classify.outputs.mode == 'feature' && 'candidate' || '.' }}
+    outputs:
+      artifact-id: ${{ steps.archive.outputs.artifact-id }}
+      image-id: ${{ steps.export.outputs.image-id }}
 
     steps:
       - name: Checkout repository
@@ -246,11 +275,19 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Checkout the pinned candidate source
+        if: needs.classify.outputs.mode == 'feature'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.classify.outputs.image-sha }}
+          path: candidate
+          persist-credentials: false
+
       - name: Build backend image once
-        run: docker build --tag "${BACKEND_IMAGE}:${GITHUB_SHA}" backend
+        run: docker build --pull --no-cache --tag "${BACKEND_IMAGE}:${IMAGE_SHA}" "${IMAGE_CONTEXT}/backend"
 
       - name: Build frontend image for proxy integration
-        run: docker build --tag "${FRONTEND_IMAGE}:${GITHUB_SHA}" frontend
+        run: docker build --pull --no-cache --tag "${FRONTEND_IMAGE}:${IMAGE_SHA}" "${IMAGE_CONTEXT}/frontend"
 
       - name: Set up ORAS for development artifact reuse
         if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
@@ -271,8 +308,8 @@ jobs:
       - name: Select previously published exact-SHA artifacts for validation
         if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
         run: |
-          bash scripts/ci/images.sh select "${BACKEND_IMAGE}:${GITHUB_SHA}"
-          bash scripts/ci/images.sh select "${FRONTEND_IMAGE}:${GITHUB_SHA}"
+          bash scripts/ci/images.sh select "${BACKEND_IMAGE}:${IMAGE_SHA}"
+          bash scripts/ci/images.sh select "${FRONTEND_IMAGE}:${IMAGE_SHA}"
 
       - name: Start CI PostgreSQL
         run: |
@@ -298,7 +335,7 @@ jobs:
         env:
           CI_SECRET_KEY: ci-only-strong-secret-key-with-more-than-fifty-characters-123456789
         run: |
-          image="${BACKEND_IMAGE}:${GITHUB_SHA}"
+          image="${BACKEND_IMAGE}:${IMAGE_SHA}"
           runtime_environment=(
             --network commerce-backend-ci
             --env COMMERCE_ENV=production
@@ -387,7 +424,7 @@ jobs:
             --env PORT=8080 \
             --env BACKEND_HOST=commerce-backend-app \
             --env BACKEND_PORT=8000 \
-            "${FRONTEND_IMAGE}:${GITHUB_SHA}"
+            "${FRONTEND_IMAGE}:${IMAGE_SHA}"
           for _ in {1..30}; do
             if curl --fail --silent --show-error \
               http://127.0.0.1:8080/ >/dev/null; then
@@ -413,23 +450,27 @@ jobs:
       - name: Scan exact backend image
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: ${{ env.BACKEND_IMAGE }}:${{ github.sha }}
-          format: table
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: 1
+          image-ref: ${{ env.BACKEND_IMAGE }}:${{ env.IMAGE_SHA }}
+          version: ${{ needs.classify.outputs.trivy-version }}
+          trivy-config: trivy.yaml
 
       - name: Export validated backend image
+        id: export
         if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare') || needs.classify.outputs.mode == 'feature'
         run: |
-          docker save "${BACKEND_IMAGE}:${GITHUB_SHA}" \
+          if [[ "$IMAGE_CONTEXT" == candidate ]]; then
+            image_id=$(docker image inspect --format '{{.Id}}' "${BACKEND_IMAGE}:${IMAGE_SHA}")
+            echo "image-id=$image_id" >> "$GITHUB_OUTPUT"
+          fi
+          docker save "${BACKEND_IMAGE}:${IMAGE_SHA}" \
             | gzip > backend-image.tar.gz
 
       - name: Upload validated backend image
+        id: archive
         if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare') || needs.classify.outputs.mode == 'feature'
         uses: actions/upload-artifact@v7
         with:
-          name: backend-image-${{ github.sha }}
+          name: backend-image-${{ env.IMAGE_SHA }}
           path: backend-image.tar.gz
           if-no-files-found: error
           retention-days: 3
@@ -501,47 +542,62 @@ jobs:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
         run: bash scripts/ci/deploy-development.sh
 
-  publish-feature-validation-backend:
-    if: github.event_name == 'workflow_dispatch' && needs.classify.outputs.mode == 'feature'
-    needs: [classify, test]
+  publish-feature-candidate:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/develop' &&
+      needs.classify.outputs.mode == 'feature'
+    needs: [classify, test, backend-image-validation, frontend-image-validation]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     concurrency:
-      group: commerce-architect-backend-feature-validation-${{ github.sha }}
+      group: commerce-architect-feature-candidate-${{ needs.classify.outputs.image-sha }}
       cancel-in-progress: false
     permissions:
       contents: read
       packages: write
-    outputs:
-      digest: ${{ steps.image.outputs.digest }}
-
+    env:
+      IMAGE_SHA: ${{ needs.classify.outputs.image-sha }}
+      BACKEND_ID: ${{ needs.backend-image-validation.outputs.image-id }}
+      FRONTEND_ID: ${{ needs.frontend-image-validation.outputs.image-id }}
+      BACKEND_ARTIFACT_ID: ${{ needs.backend-image-validation.outputs.artifact-id }}
+      FRONTEND_ARTIFACT_ID: ${{ needs.frontend-image-validation.outputs.artifact-id }}
     steps:
+      - name: Require both validation artifacts
+        run: |
+          [[ "$BACKEND_ARTIFACT_ID" =~ ^[0-9]+$ && "$FRONTEND_ARTIFACT_ID" =~ ^[0-9]+$ ]]
+
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: oras-project/setup-oras@v1
 
       - name: Download validated backend image
         uses: actions/download-artifact@v8
         with:
-          name: backend-image-${{ github.sha }}
+          artifact-ids: ${{ env.BACKEND_ARTIFACT_ID }}
+          path: ${{ runner.temp }}/feature-backend
 
-      - name: Load validated backend image
-        run: gunzip --stdout backend-image.tar.gz | docker load
+      - name: Download validated frontend image
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ env.FRONTEND_ARTIFACT_ID }}
+          path: ${{ runner.temp }}/feature-frontend
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+      - name: Load and check validated image identities
+        shell: bash
+        run: |
+          gunzip --stdout "$RUNNER_TEMP/feature-backend/backend-image.tar.gz" | docker load
+          gunzip --stdout "$RUNNER_TEMP/feature-frontend/frontend-image.tar.gz" | docker load
+          bash scripts/ci/publish-feature-candidate.sh verify-local
 
-      - name: Authenticate to GHCR
-        uses: docker/login-action@v3
+      - uses: oras-project/setup-oras@v1
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Publish immutable feature-validation tag
-        id: image
-        run: |
-          digest=$(bash scripts/ci/images.sh publish "${BACKEND_IMAGE}:${GITHUB_SHA}" \
-            "${BACKEND_IMAGE}:feature-validation-${GITHUB_SHA}")
-          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
-          echo "Published validated feature backend ${GITHUB_SHA} at ${digest}."
+      - name: Publish and verify the candidate pair
+        run: bash scripts/ci/publish-feature-candidate.sh publish

@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 import re
 import subprocess
 import sys
+from urllib.parse import quote
 
 SHA = re.compile(r"[0-9a-f]{40}")
 ASSETS = {".md", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif",
@@ -73,15 +74,30 @@ def ancestor(before, after):
     subprocess.run(["git", "merge-base", "--is-ancestor", before, after], check=True)
 
 
-def classify(event, payload, ref, source, expected, feature, repository=""):
+def verify_feature_head(repository, branch, expected):
+    if (branch in {"main", "develop"} or not SHA.fullmatch(expected)
+            or subprocess.run(["git", "check-ref-format", f"refs/heads/{branch}"]).returncode):
+        raise ValueError("Feature publication requires a feature branch and full commit SHA")
+    head = subprocess.check_output([
+        "gh", "api", f"repos/{repository}/git/ref/heads/{quote(branch, safe='')}",
+        "--jq", ".object.sha",
+    ], text=True).strip()
+    if head != expected:
+        raise ValueError("expected_sha must equal the feature branch head")
+
+
+def classify(event, payload, ref, source, expected, feature_branch, repository=""):
     if event == "workflow_dispatch":
-        if feature and ref in {"refs/heads/main", "refs/heads/develop"}:
-            raise ValueError("Feature publication requires a separate feature ref")
-        mode = "feature" if feature else "validate"
-        if feature or expected:
+        if feature_branch:
+            if ref != "refs/heads/develop":
+                raise ValueError("Feature publication must be dispatched from develop")
+            verify_feature_head(repository, feature_branch, expected)
+            return "full", False, "", "feature", "Pinned feature candidate validation"
+        mode = "validate"
+        if expected:
             if not SHA.fullmatch(expected) or expected != source:
                 raise ValueError("expected_sha must equal the exact dispatched commit SHA")
-        if ref == "refs/heads/develop" and expected and not feature:
+        if ref == "refs/heads/develop" and expected:
             freshness(source, True)
             mode = "prepare"
         return "full", False, "", mode, "Explicit manual validation"
@@ -170,12 +186,14 @@ def main():
                        ("GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_SHA"))
     path, docs, base, mode, reason = classify(
         event, payload, ref, sha, os.getenv("EXPECTED_SHA", ""),
-        os.getenv("PUBLISH_FEATURE") == "true", os.getenv("GITHUB_REPOSITORY", ""))
+        os.getenv("FEATURE_BRANCH", ""), os.getenv("GITHUB_REPOSITORY", ""))
     print(f"{path} validation | {base or 'no verified base'}..{sha} | {reason}")
     if path == "docs":
         print("Repository HEAD may advance without changing the deployed application.")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        for key, value in dict(path=path, docs=str(docs).lower(), base=base, mode=mode).items():
+        image_sha = expected if mode == "feature" else sha
+        for key, value in dict(path=path, docs=str(docs).lower(), base=base,
+                               mode=mode, image_sha=image_sha).items():
             print(f"{key}={value}", file=output)
 
 
