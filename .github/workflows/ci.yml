@@ -30,6 +30,7 @@ jobs:
   classify:
     runs-on: ubuntu-latest
     outputs:
+      trivy-version: ${{ steps.scanner.outputs.version }}
       path: ${{ steps.changes.outputs.path }}
       docs: ${{ steps.changes.outputs.docs }}
       mode: ${{ steps.changes.outputs.mode }}
@@ -39,6 +40,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Read the shared Trivy version
+        id: scanner
+        run: echo "version=$(cat scripts/ci/trivy-version)" >> "$GITHUB_OUTPUT"
       - name: Classify the event
         id: changes
         env:
@@ -72,7 +76,7 @@ jobs:
           persist-credentials: false
 
       - name: Build frontend image once
-        run: docker build --tag "${FRONTEND_IMAGE}:${GITHUB_SHA}" frontend
+        run: docker build --pull --no-cache --tag "${FRONTEND_IMAGE}:${GITHUB_SHA}" frontend
 
       - name: Set up ORAS for development artifact reuse
         if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
@@ -211,10 +215,8 @@ jobs:
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.FRONTEND_IMAGE }}:${{ github.sha }}
-          format: table
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: 1
+          version: ${{ needs.classify.outputs.trivy-version }}
+          trivy-config: trivy.yaml
 
       - name: Export validated frontend image
         if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
@@ -247,10 +249,10 @@ jobs:
           persist-credentials: false
 
       - name: Build backend image once
-        run: docker build --tag "${BACKEND_IMAGE}:${GITHUB_SHA}" backend
+        run: docker build --pull --no-cache --tag "${BACKEND_IMAGE}:${GITHUB_SHA}" backend
 
       - name: Build frontend image for proxy integration
-        run: docker build --tag "${FRONTEND_IMAGE}:${GITHUB_SHA}" frontend
+        run: docker build --pull --no-cache --tag "${FRONTEND_IMAGE}:${GITHUB_SHA}" frontend
 
       - name: Set up ORAS for development artifact reuse
         if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare')
@@ -414,10 +416,8 @@ jobs:
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.BACKEND_IMAGE }}:${{ github.sha }}
-          format: table
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: 1
+          version: ${{ needs.classify.outputs.trivy-version }}
+          trivy-config: trivy.yaml
 
       - name: Export validated backend image
         if: (needs.classify.outputs.mode == 'push' || needs.classify.outputs.mode == 'prepare') || needs.classify.outputs.mode == 'feature'

@@ -88,6 +88,55 @@ verified not to exhibit that behavior. The project nevertheless uses direct
 lifecycle/orchestration. The ignored `.env` file remains the supported location
 for local secret overrides; it was not the cause of the observed disclosure.
 
+### Local container security maintenance
+
+Install the exact Trivy release named in
+[`scripts/ci/trivy-version`](../scripts/ci/trivy-version). Download the binary
+and checksum manifest from the [official Trivy release](https://github.com/aquasecurity/trivy/releases),
+verify the archive checksum, and put the binary on PATH or pass `--trivy PATH`.
+The helper checks the version and uses the same
+[container scan policy](../trivy.yaml) as CI.
+
+From the repository root, run:
+
+```sh
+python3 scripts/container-security.py scan
+python3 scripts/container-security.py scan localhost/example:tag
+python3 scripts/container-security.py refresh
+python3 scripts/container-security.py refresh --activate
+python3 scripts/container-security.py status --max-age-hours 168 --require-active
+```
+
+`scan` defaults to the current Compose container image IDs. Explicit arguments
+accept local image tags or IDs. `refresh` pulls and resolves fresh Python,
+Node, NGINX and PostgreSQL images by digest, bypasses all application build
+layers, and validates the exact backend, Vite frontend, production frontend
+and PostgreSQL artifacts. Tests use a separate disposable database and
+network. Existing Podman resources and caches are kept for other workflows.
+A failed scan or test returns nonzero. The refresh currently rebuilds the
+local PostgreSQL image's upstream `gosu` with a patched Go toolchain and
+replaces npm's bundled `tar` with a checksum-locked fixed version in the
+local Node image. Review these two local Dockerfiles when upstream images
+ship the fixes.
+
+Use `refresh --activate` to update an existing running Podman Compose project
+after both gates pass. It checks the project, checkout, mounted paths and
+PostgreSQL major version, recreates only services whose image IDs changed, and
+verifies the resulting image IDs and mounts. For a new or stopped stack, use
+the validated Compose override as shown below. Keep a database backup as part
+of normal maintenance. Use the reported Compose override when recreating
+services from the validated images. Ordinary source edits through the bind
+mounts remain available and can change application behavior between builds.
+
+Evidence goes under the checkout's ignored `tmp/container-security` directory.
+Use `--state PATH` to choose another location or `--source PATH` to target a
+separate checkout. Status includes image and base digests when available,
+scanner and DB metadata, scan results, and validation timestamps. Treat the
+raw scan JSON as local security evidence. Run `scan` at least weekly and after
+a relevant advisory, then check `status --max-age-hours 168 --require-active`.
+Use the status check in a local scheduled check to detect stale evidence or
+untested active images. CI continues to validate independently.
+
 ## Windows / WSL2 / Docker Desktop
 
 Install Docker Desktop, enable WSL2 integration for the distribution containing
@@ -107,10 +156,12 @@ definitions.
 
 Run Compose commands from the repository root.
 
-With Podman Compose:
+With Podman Compose, run `python3 scripts/container-security.py refresh`.
+Read `compose_override` from the successful status and start the validated
+stack with that path.
 
 ```bash
-podman-compose up --build -d
+podman-compose -f docker-compose.yml -f PATH_TO_VALIDATED_OVERRIDE up -d --no-build --pull never
 ```
 
 With Docker Compose:
@@ -278,7 +329,7 @@ runtime selected during onboarding.
 
 | Operation | Podman Compose | Docker Compose |
 | --- | --- | --- |
-| Build and start the complete stack | `podman-compose up --build -d` | `docker compose up --build -d` |
+| Build and start the complete stack | [Start validated images](#first-build-and-start) | `docker compose up --build -d` |
 | Start existing containers | `podman-compose start` | `docker compose start` |
 | Stop containers without removing them | `podman-compose stop` | `docker compose stop` |
 | Stop and remove containers and the network | `podman-compose down` | `docker compose down` |
@@ -296,14 +347,10 @@ runtime selected during onboarding.
 | Open the Django shell | `podman exec -it commerce_web python manage.py shell` | `docker compose exec web python manage.py shell` |
 | Synchronize changed frontend dependencies | `podman-compose restart frontend` | `docker compose restart frontend` |
 
-After `backend/Dockerfile`, a Compose service, or another image-build change,
-rebuild and
-recreate the stack with `podman-compose down` followed by
-`podman-compose up --build -d`, or the equivalent Docker Compose commands. A
-normal source-code edit does not require a rebuild because the backend and
-frontend source directories are bind-mounted. A frontend lockfile change
-requires only a frontend restart; startup `npm ci` synchronizes the dependency
-volume.
+After an image-build or dependency change, run the security refresh before
+using new Podman images. Add `--activate` for an existing running stack. Normal
+source edits use the existing bind mounts. Frontend startup runs `npm ci` to
+synchronize the dependency volume.
 
 ## Updating Python dependencies
 
@@ -322,9 +369,9 @@ python3.12 -m venv .venv-lock
     backend/requirements.in
 ```
 
-Review changes to both requirements files, rebuild with
-`podman-compose up --build -d` (or `docker compose up --build -d`), then run the
-backend test, Django check, and migration-consistency commands above. To upgrade
+Review changes to both requirements files and run the container security
+refresh. Confirm it passed against the affected local images before closing the
+remediation. To upgrade
 all allowed dependencies intentionally, rerun the final command with
 `--upgrade`; to upgrade one package, use `--upgrade-package PACKAGE`.
 
@@ -472,7 +519,7 @@ With Podman Compose:
 
 ```bash
 podman-compose down -v
-podman-compose up --build -d
+podman-compose -f docker-compose.yml -f PATH_TO_VALIDATED_OVERRIDE up -d --no-build --pull never
 ```
 
 With Docker Compose:

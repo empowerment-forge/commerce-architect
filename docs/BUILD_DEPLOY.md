@@ -149,7 +149,11 @@ Full validation builds the frontend for its image job and again for backend
 proxy integration. It runs frontend tests, lint and compilation in the build,
 checks NGINX and routing, runs pytest and Django migration and health checks
 against disposable PostgreSQL, and scans the deployable pair with Trivy for
-fixable HIGH and CRITICAL vulnerabilities. Deployment uses the validated
+fixable HIGH and CRITICAL vulnerabilities. CI builds refresh the base images
+and bypass cached OS-upgrade layers. CI and the
+[local Podman refresh](DOCKER_SETUP.md#local-container-security-maintenance)
+use the same [Trivy policy](../trivy.yaml) and
+[scanner version](../scripts/ci/trivy-version). Deployment uses the validated
 images by digest.
 
 ### Documentation convention
