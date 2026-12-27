@@ -197,6 +197,40 @@ reuse its exact images and record after validation. Verify the release PR
 still points to the intended SHA, and complete relevant human acceptance
 before authorizing production.
 
+### Feature candidates for Railway sandbox acceptance
+
+Run the existing CI workflow from `develop` with a same-repository feature
+branch and its full commit SHA. The classifier checks that the SHA is the
+branch head. The workflow and security policy come from the dispatched
+`develop` commit. The image build contexts come from the pinned feature commit.
+
+```bash
+branch=feature/example
+git fetch origin "$branch"
+sha=$(git rev-parse FETCH_HEAD)
+gh workflow run ci.yml --ref develop -f feature_branch="$branch" -f expected_sha="$sha"
+```
+
+CI exports each tested and scanned image as an archive retained for three days.
+The publication job checks the loaded image IDs and uses package-write access to
+publish to the backend and frontend GHCR packages under
+`feature-candidate-<full-commit-sha>`. After both registry digests are verified,
+the publication job summary lists two `image@sha256:…` references. Use those
+references together when configuring the backend and frontend in an existing
+Railway sandbox.
+
+A failed validation prevents publication. A registry failure can leave one tag
+published. Wait for a successful publication summary containing both digests
+before installing the pair. Use **Re-run failed jobs** while the original
+archives are retained. Existing tags are reused only when they resolve to the
+validated image content. A conflict fails publication and preserves the
+existing tag. If the archives have expired and a fresh build differs from a
+published image, dispatch a new feature commit.
+
+Feature candidates are for pre-merge sandbox acceptance. Integrated release
+candidates come from `develop` and require the coordinated development
+deployment, smoke checks, and promotion record described below.
+
 ### Development coordination and recovery
 
 Application pushes and preparation share one non-cancelling development
@@ -232,15 +266,6 @@ the release branch's ancestry. Do not squash or rebase a release pull request.
 Feature pull requests targeting `develop` may use the repository's established
 merge conventions. The immutable artifact pin and production approval controls
 remain required for every release.
-
-An explicitly selected feature-branch manual dispatch may publish a backend
-image only after the same exact-image validation and security scan succeeds.
-The workflow requires the caller to pin the full feature commit SHA and emits an
-immutable digest under a feature-validation tag. It receives registry
-publication permission but no hosting credential and performs no deployment.
-An authorized operator may deploy that exact digest to hosted development for a
-feature-specific live acceptance test. This path cannot target production and
-does not replace the canonical `develop` promotion record.
 
 After both development deployments and public smoke checks succeed, CI writes a
 small promotion record as an OCI artifact in GHCR. Its tag is the full develop
