@@ -4,6 +4,7 @@ import pytest
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken
 
+from organizations.installation import associate_primary_organization
 from organizations.models import Organization, OrganizationMembership
 from organizations.permissions import permissions_for_role
 from tests.test_organization_membership import membership, verified_user
@@ -17,7 +18,7 @@ DENIAL = {
 }
 
 
-def test_access_context_only_returns_authorized_organizations_in_order(settings):
+def test_access_context_only_returns_authorized_organizations_in_order():
     owner = verified_user("operator-owner")
     first = Organization.objects.create(name="Zeta")
     second = Organization.objects.create(name="Alpha")
@@ -37,8 +38,9 @@ def test_access_context_only_returns_authorized_organizations_in_order(settings)
     assert login.status_code == 200
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.json()['access']}")
 
-    for storefront_id in (None, private.pk):
-        settings.STOREFRONT_ORGANIZATION_ID = storefront_id
+    for storefront in (None, private):
+        if storefront is not None:
+            associate_primary_organization(storefront)
         result = client.get(ENDPOINT)
         assert result.status_code == 200
         assert {"no-store", "private"} <= set(result["Cache-Control"].split(", "))

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
-from django.conf import settings
 from django.db import DatabaseError, connection, transaction
 
 from catalog.models import Product, ProductImage
+from organizations.installation import InstallationUninitialized, get_primary_organization
 from organizations.models import Organization
 
 
@@ -23,7 +23,7 @@ class CatalogBusyError(RuntimeError):
 
 
 class CatalogNotConfigured(CatalogScopeError):
-    """No valid explicit storefront Organization is configured."""
+    """The storefront has no active primary Organization."""
 
 
 def _organization_id(value):
@@ -51,11 +51,8 @@ def get_active_organization(organization_id):
 def resolve_storefront_organization():
     """Resolve the configured target, including an inactive Organization."""
     try:
-        configured_id = _organization_id(
-            getattr(settings, "STOREFRONT_ORGANIZATION_ID", None)
-        )
-        return Organization.objects.get(pk=configured_id)
-    except (CatalogScopeError, Organization.DoesNotExist) as exc:
+        return get_primary_organization()
+    except InstallationUninitialized as exc:
         raise CatalogNotConfigured() from exc
 
 

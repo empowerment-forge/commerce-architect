@@ -13,7 +13,10 @@ from rest_framework_simplejwt.tokens import AccessToken
 from catalog import capabilities
 from catalog.models import Product, ProductCommerceConfiguration
 from catalog.services import CatalogBusyError
-from organizations.models import Organization, OrganizationAuditEvent, OrganizationMembership
+from organizations.installation import associate_primary_organization
+from organizations.models import (
+    InstallationConfiguration, Organization, OrganizationAuditEvent, OrganizationMembership,
+)
 from organizations.permissions import ORGANIZATION_CAPABILITIES_VIEW, ORGANIZATION_CAPABILITIES_MANAGE
 from organizations.reauthentication import RECENT_AUTHENTICATION_PURPOSE
 
@@ -62,10 +65,16 @@ def assert_error(response, status, code, detail=None):
 
 
 @pytest.fixture
-def owner_context(settings):
+def unassociated_owner_context():
     organization, request = operator("api-owner")
-    settings.STOREFRONT_ORGANIZATION_ID = organization.pk
     return organization, request, authenticated_client(request.user)
+
+
+@pytest.fixture
+def owner_context(unassociated_owner_context):
+    organization, _, _ = unassociated_owner_context
+    associate_primary_organization(organization)
+    return unassociated_owner_context
 
 
 @pytest.mark.parametrize("state,labels", [
@@ -106,10 +115,11 @@ def test_read_exact_schema_and_action_order(owner_context, state, labels):
 
 
 @pytest.mark.parametrize("target", ["unset", "other"])
-def test_show_blocker_and_product_existence_are_independent(owner_context, settings, target):
-    organization, request, client = owner_context
+def test_show_blocker_and_product_existence_are_independent(unassociated_owner_context, target):
+    organization, request, client = unassociated_owner_context
     other = Organization.objects.create(name="Other store")
-    settings.STOREFRONT_ORGANIZATION_ID = other.pk if target == "other" else None
+    if target == "other":
+        associate_primary_organization(other)
     seed_state(organization, ENABLED)
     Product.objects.create(
         organization=other, name="Other Product", product_type="physical",
@@ -151,13 +161,13 @@ def test_product_query_and_presentation_depend_on_independent_grants(owner_conte
     (ENABLED, "disable", DISABLED), (SHOWN, "disable", DISABLED),
 ])
 @pytest.mark.parametrize("role", ["owner", "administrator"])
-def test_transition_response_and_audit(owner_context, settings, role, before, action, after):
-    organization, request, client = owner_context
+def test_transition_response_and_audit(unassociated_owner_context, role, before, action, after):
+    organization, request, client = unassociated_owner_context
+    if action == "show":
+        associate_primary_organization(organization)
     if role == "administrator":
         _, request = operator("api-admin", organization=organization, role=role)
         client = authenticated_client(request.user)
-    if action != "show":
-        settings.STOREFRONT_ORGANIZATION_ID = None
     seed_state(organization, before)
     proof_response = client.post("/api/auth/reauthenticate/", {
         "organization_id": organization.pk, "purpose": RECENT_AUTHENTICATION_PURPOSE,
@@ -302,7 +312,7 @@ def test_proof_must_match_current_authority(owner_context, monkeypatch, case):
     assert not OrganizationAuditEvent.objects.exists()
 
 
-def test_replay_uses_current_permission_and_proof_but_returns_the_recorded_state(owner_context, settings):
+def test_replay_uses_current_permission_and_proof_but_returns_the_recorded_state(owner_context):
     organization, owner, owner_client = owner_context
     _, admin = operator("replaying-administrator", organization=organization, role="administrator")
     client = authenticated_client(admin.user)
@@ -312,7 +322,7 @@ def test_replay_uses_current_permission_and_proof_but_returns_the_recorded_state
     operation = uuid4()
     shown = post(client, organization, "show", operation=operation, proof=proof)
     assert shown.status_code == 200
-    settings.STOREFRONT_ORGANIZATION_ID = None
+    InstallationConfiguration.objects.all().delete()
     assert post(client, organization, "hide", proof=proof).status_code == 200
     saved = ProductCommerceConfiguration.objects.values().get()
     assert post(client, organization, "show", operation=operation, proof=proof).json() == shown.json()

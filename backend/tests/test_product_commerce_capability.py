@@ -20,7 +20,10 @@ from catalog.capabilities import (
 from catalog.models import CatalogOperationReceipt, ProductCommerceConfiguration
 from catalog.services import CatalogBusyError
 from organizations.authorization import OperatorAuthorizationDenied
-from organizations.models import Organization, OrganizationAuditEvent, OrganizationMembership
+from organizations.installation import associate_primary_organization
+from organizations.models import (
+    InstallationConfiguration, Organization, OrganizationAuditEvent, OrganizationMembership,
+)
 from organizations.permissions import (
     ORGANIZATION_CAPABILITIES_MANAGE,
     ORGANIZATION_CAPABILITIES_VIEW,
@@ -132,9 +135,9 @@ def test_configuration_constraints_apply_to_database_writes(owner):
         (SHOWN, "disable", DISABLED),
     ],
 )
-def test_valid_transitions_store_state_and_one_audit(owner, settings, before, action, after):
+def test_valid_transitions_store_state_and_one_audit(owner, before, action, after):
     organization, request = owner
-    settings.STOREFRONT_ORGANIZATION_ID = organization.pk
+    associate_primary_organization(organization)
     seed_state(organization, before)
     inputs = transition_input(organization, request, action)
 
@@ -189,10 +192,10 @@ def test_invalid_predecessor_never_writes(owner, before, action):
     ("administrator", "disable", DISABLED),
 ])
 def test_first_write_on_non_storefront_uses_actual_reauthentication_endpoint(
-    owner, settings, role, first_action, expected,
+    owner, role, first_action, expected,
 ):
     storefront, _ = owner
-    settings.STOREFRONT_ORGANIZATION_ID = storefront.pk
+    associate_primary_organization(storefront)
     organization, request = operator("other-owner")
     if role == "administrator":
         organization, request = operator("other-admin", organization=organization, role=role)
@@ -350,9 +353,9 @@ def test_recent_auth_is_required_even_for_first_write(owner, monkeypatch, case):
     assert not OrganizationAuditEvent.objects.exists()
 
 
-def test_exact_replay_preserves_historical_result_and_does_not_write(owner, settings):
+def test_exact_replay_preserves_historical_result_and_does_not_write(owner):
     organization, request = owner
-    settings.STOREFRONT_ORGANIZATION_ID = organization.pk
+    associate_primary_organization(organization)
     first = transition_input(organization, request, "enable")
     assert transition_product_commerce(**first) == ENABLED
     assert transition_product_commerce(**transition_input(organization, request, "show")) == SHOWN
@@ -363,15 +366,15 @@ def test_exact_replay_preserves_historical_result_and_does_not_write(owner, sett
     assert OrganizationAuditEvent.objects.count() == 2
 
 
-@pytest.mark.parametrize("route", ["unset", "invalid", "inactive", "different"])
-def test_show_requires_the_resolver_to_select_this_organization(owner, settings, route):
+@pytest.mark.parametrize("route", ["unset", "inactive", "different"])
+def test_show_requires_the_resolver_to_select_this_organization(owner, route):
     organization, request = owner
     other = Organization.objects.create(
         name="Other storefront",
         status="inactive" if route == "inactive" else "active",
     )
-    routes = {"unset": None, "invalid": "invalid", "inactive": other.pk, "different": other.pk}
-    settings.STOREFRONT_ORGANIZATION_ID = routes[route]
+    if route != "unset":
+        associate_primary_organization(other)
     seed_state(organization, ENABLED)
     show = transition_input(organization, request, "show")
     saved = ProductCommerceConfiguration.objects.values().get()
@@ -382,9 +385,15 @@ def test_show_requires_the_resolver_to_select_this_organization(owner, settings,
     assert ProductCommerceConfiguration.objects.values().get() == saved
     assert not OrganizationAuditEvent.objects.exists()
 
-    settings.STOREFRONT_ORGANIZATION_ID = organization.pk
+
+def test_hide_and_show_replay_after_storefront_becomes_unavailable(owner):
+    organization, request = owner
+    associate_primary_organization(organization)
+    seed_state(organization, ENABLED)
+    show = transition_input(organization, request, "show")
     assert transition_product_commerce(**show) == SHOWN
-    settings.STOREFRONT_ORGANIZATION_ID = routes[route]
+
+    InstallationConfiguration.objects.all().delete()
     assert transition_product_commerce(**transition_input(organization, request, "hide")) == ENABLED
     saved = ProductCommerceConfiguration.objects.values().get()
     assert transition_product_commerce(**show) == SHOWN
@@ -481,9 +490,9 @@ def run_in_parallel(*commands):
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("first_write", [True, False])
-def test_concurrent_disable_serializes_with_enable_or_show(owner, settings, first_write):
+def test_concurrent_disable_serializes_with_enable_or_show(owner, first_write):
     organization, request = owner
-    settings.STOREFRONT_ORGANIZATION_ID = organization.pk
+    associate_primary_organization(organization)
     if not first_write:
         seed_state(organization, ENABLED)
     competing_action = "enable" if first_write else "show"

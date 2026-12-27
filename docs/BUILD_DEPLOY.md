@@ -57,6 +57,12 @@ Every release must run `python manage.py migrate --noinput` before activating
 the new backend. Migration failure must prevent activation. `GET /health/`
 returns 503 when PostgreSQL is unavailable and should gate backend readiness.
 
+For the one-time OP-03 conversion of existing hosted installations, complete the
+secure backup and recovery checks and configure the blocking Railway pre-deploy
+command before merging to `develop` or promoting to production. Follow the
+[OP-03 Railway rollout](development/design/operator-experience/requirements/OP-03.md#railway-rollout).
+Fresh databases apply the schema and start uninitialized.
+
 ### Database
 
 PostgreSQL 16 is required. Hosted data must use persistent storage and private
@@ -300,12 +306,17 @@ From an authorized client, verify:
 | --- | --- |
 | `GET /` | 200 frontend |
 | `GET /a-client-route` | 200 SPA fallback |
-| `GET /api/products/` | 200 |
+| `GET /api/storefront/description/` and `GET /api/products/` | Verify the approved public state through the frontend proxy. An active primary returns 200/200 when shown and 200/404 when hidden. An inactive primary returns 200/503. An uninitialized installation returns 503/503. |
 | `GET /api/auth/me/` without credentials | 401 |
 | `GET /api/` | 404; no API index exists |
 | `GET /admin/` | redirect to login |
 | representative `/static/admin/...` asset | 200 |
 | backend `GET /health/` | 200 with database status `ok` |
+
+For existing hosted storefronts, verify the primary association and expected public state
+privately during acceptance. The automated hosted storefront smoke checks the
+eligible and hidden response pairs for an active primary. Both public endpoints
+send `Cache-Control: private, no-store`.
 
 When catalog media is enabled, also verify authenticated origin readback and
 public GET/HEAD of a harmless valid image, exact bytes and MIME, immutable

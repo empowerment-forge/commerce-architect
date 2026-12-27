@@ -13,6 +13,7 @@ from catalog.portability.importer import apply_catalog_import
 from catalog.portability.planner import plan_catalog_import
 from catalog.portability.reset import apply_storefront_reset, preview_storefront_reset
 from media_storage.local import LocalMediaStorageAdapter
+from organizations.installation import associate_primary_organization
 from organizations.models import Organization
 
 
@@ -91,10 +92,8 @@ def test_soft_reset_then_replace_restore_preserves_identity_and_image_presentati
         storage_adapter=adapter,
     )
 
-    with override_settings(
-        STOREFRONT_ORGANIZATION_ID=organization.pk,
-        MEDIA_PUBLIC_BASE_URL="https://media.example",
-    ):
+    associate_primary_organization(organization)
+    with override_settings(MEDIA_PUBLIC_BASE_URL="https://media.example"):
         assert client.get("/api/products/").json() == []
 
     apply_package(package, organization, adapter=adapter, mode="replace-storefront")
@@ -106,10 +105,7 @@ def test_soft_reset_then_replace_restore_preserves_identity_and_image_presentati
     assert product.stock_quantity == 11
     assert image.is_primary is True
     assert image.alt_text == "Round trip image"
-    with override_settings(
-        STOREFRONT_ORGANIZATION_ID=organization.pk,
-        MEDIA_PUBLIC_BASE_URL="https://media.example",
-    ):
+    with override_settings(MEDIA_PUBLIC_BASE_URL="https://media.example"):
         response = client.get("/api/products/")
     assert response.status_code == 200
     assert response.json()[0]["images"][0]["alt_text"] == "Round trip image"

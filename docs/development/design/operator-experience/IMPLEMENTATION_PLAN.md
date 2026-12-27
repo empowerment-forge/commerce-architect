@@ -589,8 +589,9 @@ last-owner/capability tests run on PostgreSQL, not SQLite.
 
 1. Deploy OP-04 for schema and domain services, then OP-06 for native
    capability management. Both leave public Product behavior unchanged.
-2. Confirm the active Organization identified by `STOREFRONT_ORGANIZATION_ID`
-   and obtain the platform owner's intended state in that environment. An
+2. Confirm the active Organization associated with the installation and obtain
+   the platform owner's intended state in that environment. For OP-03 conversion
+   of existing deployments, follow the [verified legacy association procedure](requirements/OP-03.md#railway-rollout). An
    authorized operator opens that Organization's Capabilities area in
    `/manage` and completes the usual recent-authentication check.
 3. Use **Keep disabled** to record disabled/hidden or **Enable** to record

@@ -9,7 +9,8 @@ from rest_framework_simplejwt.tokens import AccessToken
 from catalog import capabilities
 from catalog.models import CatalogOperationReceipt, Product, ProductCommerceConfiguration, ProductImage
 from media_storage.local import LocalMediaStorageAdapter
-from organizations.models import Organization, OrganizationAuditEvent
+from organizations.installation import associate_primary_organization
+from organizations.models import InstallationConfiguration, Organization, OrganizationAuditEvent
 from organizations.reauthentication import RECENT_AUTHENTICATION_PURPOSE
 
 from tests.test_operator_capabilities_api import capabilities_url, post
@@ -62,9 +63,7 @@ def make_product(organization, name, **overrides):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("scope,state,installed,description,products", [
-    ("missing_setting", SHOWN, True, (503, CATALOG_UNAVAILABLE), (503, CATALOG_UNAVAILABLE)),
-    ("invalid_setting", SHOWN, True, (503, CATALOG_UNAVAILABLE), (503, CATALOG_UNAVAILABLE)),
-    ("missing_target", SHOWN, True, (503, CATALOG_UNAVAILABLE), (503, CATALOG_UNAVAILABLE)),
+    ("uninitialized", SHOWN, True, (503, CATALOG_UNAVAILABLE), (503, CATALOG_UNAVAILABLE)),
     ("inactive", ABSENT, True, (200, EMPTY), (503, CATALOG_UNAVAILABLE)),
     ("inactive", SHOWN, True, (200, EMPTY), (503, CATALOG_UNAVAILABLE)),
     ("active", SHOWN, False, (200, EMPTY), (404, SECTION_UNAVAILABLE)),
@@ -73,14 +72,15 @@ def make_product(organization, name, **overrides):
     ("active", ENABLED, True, (200, EMPTY), (404, SECTION_UNAVAILABLE)),
     ("active", SHOWN, True, (200, VISIBLE), (200, [])),
 ])
-def test_public_policy_table(client, settings, caplog, monkeypatch, scope, state, installed, description, products):
+def test_public_policy_table(client, caplog, monkeypatch, scope, state, installed, description, products):
     shop = Organization.objects.create(
         name="Storefront",
         status=Organization.STATUS_INACTIVE if scope == "inactive" else Organization.STATUS_ACTIVE,
     )
-    settings.STOREFRONT_ORGANIZATION_ID = {
-        "missing_setting": None, "invalid_setting": "invalid", "missing_target": shop.pk + 1,
-    }.get(scope, shop.pk)
+    if scope != "uninitialized":
+        associate_primary_organization(shop)
+    else:
+        monkeypatch.setenv("STOREFRONT_ORGANIZATION_ID", str(shop.pk))
     monkeypatch.setattr(capabilities, "PRODUCT_COMMERCE", replace(capabilities.PRODUCT_COMMERCE, installed=installed))
     seed_state(shop, state)
     prior_config = list(ProductCommerceConfiguration.objects.values())
@@ -105,8 +105,8 @@ def test_public_policy_table(client, settings, caplog, monkeypatch, scope, state
     assert list(ProductCommerceConfiguration.objects.values()) == prior_config
     assert list(OrganizationAuditEvent.objects.values()) == prior_audit
     diagnostics = [record.getMessage() for record in caplog.records if record.name == "storefront.eligibility"]
-    if scope in {"missing_setting", "invalid_setting", "missing_target"}:
-        assert len(diagnostics) == 2 and all("STOREFRONT_ORGANIZATION_ID" in item for item in diagnostics)
+    if scope == "uninitialized":
+        assert diagnostics == ["Installation configuration is uninitialized."] * 2
     else:
         assert diagnostics == []
         if products[0] == 404:
@@ -115,15 +115,19 @@ def test_public_policy_table(client, settings, caplog, monkeypatch, scope, state
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("path", [DESCRIPTION, PRODUCTS])
-def test_lookup_failure_uses_normal_logged_server_error(client, settings, monkeypatch, caplog, path):
+@pytest.mark.parametrize("lookup", ["installation", "capability"])
+def test_lookup_failure_uses_normal_logged_server_error(client, monkeypatch, caplog, path, lookup):
     shop = Organization.objects.create(name="Storefront")
-    settings.STOREFRONT_ORGANIZATION_ID = shop.pk
+    associate_primary_organization(shop)
     client.raise_request_exception = False
 
-    def fail_lookup(**kwargs):
+    def fail_lookup(*args, **kwargs):
         raise OperationalError("simulated configuration lookup failure")
 
-    monkeypatch.setattr(ProductCommerceConfiguration.objects, "filter", fail_lookup)
+    if lookup == "installation":
+        monkeypatch.setattr(InstallationConfiguration.objects, "select_related", fail_lookup)
+    else:
+        monkeypatch.setattr(ProductCommerceConfiguration.objects, "filter", fail_lookup)
     response = client.get(path)
     assert response.status_code == 500
     assert_no_store(response)
@@ -156,12 +160,18 @@ def test_protocol_errors_and_options_do_not_read_eligibility(client, monkeypatch
 
 
 @pytest.mark.django_db
-def test_public_scope_identity_and_exact_product_shape(client, settings):
+@pytest.mark.parametrize("legacy_value", ["absent", "foreign", "malformed"])
+def test_public_scope_identity_and_exact_product_shape(client, settings, monkeypatch, legacy_value):
     shop = Organization.objects.create(name="Storefront")
     foreign, operator_request = operator("public-scope-owner")
     owner = authenticated_client(operator_request.user)
     outsider = verified_user("public-scope-customer")
-    settings.STOREFRONT_ORGANIZATION_ID = shop.pk
+    associate_primary_organization(shop)
+    if legacy_value == "absent":
+        monkeypatch.delenv("STOREFRONT_ORGANIZATION_ID", raising=False)
+    else:
+        value = str(foreign.pk) if legacy_value == "foreign" else "malformed input"
+        monkeypatch.setenv("STOREFRONT_ORGANIZATION_ID", value)
     settings.MEDIA_PUBLIC_BASE_URL = "https://media.example"
     seed_state(shop, SHOWN)
     seed_state(foreign, SHOWN)
@@ -224,7 +234,7 @@ def test_public_scope_identity_and_exact_product_shape(client, settings):
 @pytest.mark.django_db(transaction=True)
 def test_public_reads_follow_committed_management_transitions_and_retain_catalog(client, settings, tmp_path):
     shop, request = operator("public-transition-owner")
-    settings.STOREFRONT_ORGANIZATION_ID = shop.pk
+    associate_primary_organization(shop)
     settings.MEDIA_PUBLIC_BASE_URL = "https://media.example"
     operator_client = authenticated_client(request.user)
     product = make_product(shop, "Public")

@@ -19,6 +19,7 @@ from accounts.services import (
 from django.core.cache import cache
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from catalog.models import ProductCommerceConfiguration, Product
+from organizations.installation import associate_primary_organization
 from organizations.models import Organization
 
 
@@ -726,8 +727,8 @@ def test_products_endpoint_is_public_without_jwt(client):
         stock_quantity=0,
     )
 
-    with override_settings(STOREFRONT_ORGANIZATION_ID=organization.pk):
-        response = client.get("/api/products/")
+    associate_primary_organization(organization)
+    response = client.get("/api/products/")
 
     assert response.status_code == 200
 
