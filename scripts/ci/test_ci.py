@@ -4,12 +4,13 @@ from itertools import takewhile
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
 from unittest.mock import patch
 
-from changes import classify, documentation_delta, freshness, git
+from changes import classify, documentation_delta, freshness, git, main
 from docs_links import check
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -127,6 +128,39 @@ class Trees(GitFixture):
                 classify("workflow_dispatch", {}, "refs/heads/feat/example", fresh, SHA, "feat/example")
         with self.assertRaises(ValueError):
             classify("schedule", {}, ref, fresh, "", False)
+
+    def test_manual_dispatch_emits_candidate_image_sha(self):
+        self.write("event.json", "{}")
+        for branch, expected, mode, image_sha in (
+            ("feat/example", SHA, "feature", SHA),
+            ("", self.base, "prepare", self.base),
+            ("", "", "validate", self.base),
+        ):
+            with self.subTest(mode=mode):
+                self.write("output", "")
+                env = {
+                    "GITHUB_EVENT_PATH": "event.json",
+                    "GITHUB_EVENT_NAME": "workflow_dispatch",
+                    "GITHUB_REF": "refs/heads/develop",
+                    "GITHUB_SHA": self.base,
+                    "GITHUB_REPOSITORY": "owner/repo",
+                    "GITHUB_OUTPUT": "output",
+                    "FEATURE_BRANCH": branch,
+                    "EXPECTED_SHA": expected,
+                }
+                with (patch.dict(os.environ, env), patch.object(sys, "argv", ["changes.py"]),
+                      patch("changes.verify_feature_head") as verify,
+                      patch("changes.freshness") as check_freshness):
+                    main()
+                if branch:
+                    verify.assert_called_once_with("owner/repo", branch, expected)
+                if mode == "prepare":
+                    check_freshness.assert_called_once_with(self.base, True)
+                outputs = dict(line.split("=", 1) for line in Path("output").read_text().splitlines())
+                self.assertEqual(outputs, {
+                    "path": "full", "docs": "false", "base": "", "mode": mode,
+                    "image_sha": image_sha,
+                })
 
     def test_feature_publication_requires_exact_feature_head(self):
         from changes import verify_feature_head
