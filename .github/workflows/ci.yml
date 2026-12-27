@@ -360,10 +360,12 @@ jobs:
             "${image}" python manage.py shell --verbosity 0 --command \
             "from organizations.models import Organization; from organizations.installation import associate_primary_organization; associate_primary_organization(Organization.objects.create(name='CI Storefront'))"
 
+          # The serving process must ignore even a malformed legacy value.
           docker run --detach \
             --name commerce-backend-app \
             --publish 8000:8000 \
             --env PORT=8000 \
+            --env STOREFRONT_ORGANIZATION_ID=malformed-ignored \
             "${runtime_environment[@]}" \
             --env DJANGO_SECURE_SSL_REDIRECT=true \
             "${image}"
