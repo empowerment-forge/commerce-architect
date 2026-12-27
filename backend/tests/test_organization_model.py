@@ -2,9 +2,10 @@ import pytest
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.test import RequestFactory, override_settings
+from django.test import RequestFactory
 
 from organizations.admin import OrganizationAdmin
+from organizations.installation import InstallationUninitialized, get_primary_organization
 from organizations.models import Organization
 
 
@@ -91,13 +92,7 @@ def test_organization_admin_is_restricted_to_active_superusers(
 
 
 @pytest.mark.django_db
-@override_settings(
-    STOREFRONT_ORGANIZATION_ID=None,
-    CATALOG_PORTABILITY_ENABLED=False,
-)
 def test_missing_storefront_configuration_does_not_select_an_organization():
     Organization.objects.create(name="Unselected Organization")
-    from django.conf import settings
-
-    assert settings.STOREFRONT_ORGANIZATION_ID is None
-    assert settings.CATALOG_PORTABILITY_ENABLED is False
+    with pytest.raises(InstallationUninitialized):
+        get_primary_organization()

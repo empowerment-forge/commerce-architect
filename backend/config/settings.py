@@ -51,20 +51,6 @@ def env_int(name, default):
         raise ImproperlyConfigured(f"{name} must be an integer.") from exc
 
 
-def env_optional_positive_int(name):
-    value = os.environ.get(name)
-    if value is None or not value.strip():
-        return None
-    try:
-        parsed = int(value)
-    except ValueError as exc:
-        raise ImproperlyConfigured(
-            f"{name} must be a positive integer when set."
-        ) from exc
-    if parsed <= 0:
-        raise ImproperlyConfigured(f"{name} must be a positive integer when set.")
-    return parsed
-
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -174,10 +160,6 @@ AUTH_FRONTEND_BASE_URL = os.environ.get(
     "http://localhost:5173" if not IS_PRODUCTION else "",
 ).strip().rstrip("/")
 
-# Storefront scope is explicit by design. No default Organization is selected.
-STOREFRONT_ORGANIZATION_ID = env_optional_positive_int(
-    "STOREFRONT_ORGANIZATION_ID"
-)
 CATALOG_PORTABILITY_ENABLED = env_bool("CATALOG_PORTABILITY_ENABLED", False)
 CATALOG_ALLOW_DESTRUCTIVE_RESET = env_bool(
     "CATALOG_ALLOW_DESTRUCTIVE_RESET",

@@ -329,24 +329,43 @@ jobs:
           docker run --rm "${runtime_environment[@]}" \
             "${image}" python manage.py check
           docker run --rm "${runtime_environment[@]}" \
+            "${image}" python manage.py makemigrations --check --dry-run
+          docker run --rm "${runtime_environment[@]}" \
             --env DJANGO_SECURE_SSL_REDIRECT=true \
             "${image}" python manage.py check --deploy
+
+          # Exercise conversion separately from the persistent storefront fixture.
+          docker exec commerce-backend-postgres createdb --username commerce_ci commerce_conversion_ci
+          conversion_environment=("${runtime_environment[@]}" --env DATABASE_NAME=commerce_conversion_ci)
+          docker run --rm "${conversion_environment[@]}" \
+            "${image}" python manage.py migrate organizations 0003 --noinput
+          legacy_id=$(docker run --rm "${conversion_environment[@]}" \
+            "${image}" python manage.py shell --verbosity 0 --command \
+            "from organizations.models import Organization; print(Organization.objects.create(name='Legacy CI Storefront', status=Organization.STATUS_INACTIVE).pk)")
+          [[ "${legacy_id}" =~ ^[1-9][0-9]*$ ]]
+          docker run --rm "${conversion_environment[@]}" \
+            --env STOREFRONT_ORGANIZATION_ID="${legacy_id}" \
+            "${image}" sh -c 'python manage.py migrate --noinput && python manage.py import_legacy_installation_configuration'
+          docker run --rm "${conversion_environment[@]}" \
+            --env STOREFRONT_ORGANIZATION_ID="${legacy_id}" \
+            "${image}" python manage.py import_legacy_installation_configuration
+
           docker run --rm "${runtime_environment[@]}" \
             "${image}" python manage.py migrate --noinput
           docker run --rm "${runtime_environment[@]}" \
             "${image}" python manage.py shell --command \
             "from django.contrib.auth import get_user_model; get_user_model().objects.create_superuser('admin-csrf-smoke', 'admin-csrf@example.invalid', 'ci-only-admin-password')"
 
-          storefront_id=$(docker run --rm "${runtime_environment[@]}" \
+          docker run --rm "${runtime_environment[@]}" \
             "${image}" python manage.py shell --verbosity 0 --command \
-            "from organizations.models import Organization; print(Organization.objects.create(name='CI Storefront').pk)")
-          [[ "${storefront_id}" =~ ^[1-9][0-9]*$ ]]
+            "from organizations.models import Organization; from organizations.installation import associate_primary_organization; associate_primary_organization(Organization.objects.create(name='CI Storefront'))"
 
+          # The serving process must ignore even a malformed legacy value.
           docker run --detach \
             --name commerce-backend-app \
             --publish 8000:8000 \
             --env PORT=8000 \
-            --env STOREFRONT_ORGANIZATION_ID="${storefront_id}" \
+            --env STOREFRONT_ORGANIZATION_ID=malformed-ignored \
             "${runtime_environment[@]}" \
             --env DJANGO_SECURE_SSL_REDIRECT=true \
             "${image}"
@@ -398,9 +417,8 @@ jobs:
           python3 scripts/ci/storefront_smoke.py http://127.0.0.1:8080 \
             --proxy-host commerce.example --expected hidden
           docker run --rm "${runtime_environment[@]}" \
-            --env STOREFRONT_ORGANIZATION_ID="${storefront_id}" \
             "${image}" python manage.py shell --verbosity 0 --command \
-            "from django.conf import settings; from catalog.models import ProductCommerceConfiguration; ProductCommerceConfiguration.objects.create(organization_id=settings.STOREFRONT_ORGANIZATION_ID, is_enabled=True, is_publicly_shown=True)"
+            "from organizations.installation import get_primary_organization; from catalog.models import ProductCommerceConfiguration; ProductCommerceConfiguration.objects.create(organization=get_primary_organization(), is_enabled=True, is_publicly_shown=True)"
           python3 scripts/ci/storefront_smoke.py http://127.0.0.1:8080 \
             --proxy-host commerce.example --expected eligible
           ADMIN_SMOKE_USERNAME=admin-csrf-smoke \

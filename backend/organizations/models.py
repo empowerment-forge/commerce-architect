@@ -46,6 +46,25 @@ class Organization(models.Model):
         return self.name
 
 
+class InstallationConfiguration(models.Model):
+    SINGLETON_ID = 1
+
+    id = models.SmallIntegerField(primary_key=True, default=SINGLETON_ID, editable=False)
+    primary_organization = models.OneToOneField(
+        Organization,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(id=1),
+                name="installation_configuration_singleton_id",
+            ),
+        ]
+
+
 class OrganizationMembership(models.Model):
     ROLE_OWNER = "owner"
     ROLE_ADMINISTRATOR = "administrator"

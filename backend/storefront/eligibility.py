@@ -28,9 +28,7 @@ def evaluate_storefront() -> StorefrontEligibility:
     try:
         organization = resolve_storefront_organization()
     except CatalogNotConfigured:
-        logger.warning(
-            "STOREFRONT_ORGANIZATION_ID does not identify an existing Organization."
-        )
+        logger.warning("Installation configuration is uninitialized.")
         return StorefrontEligibility(StorefrontState.UNAVAILABLE)
 
     if organization.status != Organization.STATUS_ACTIVE:
