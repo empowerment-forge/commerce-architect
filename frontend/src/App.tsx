@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
 
 import {
   changePassword,
@@ -13,12 +13,15 @@ import {
   updatePersonalInformation,
 } from "./api/auth";
 import type { AuthUser } from "./api/auth";
+import { getOperatorAccessContext } from "./api/operator";
 import { ApiError, createAuthenticatedRequester, SessionExpiredError, SESSION_EXPIRED_MESSAGE } from "./api/client";
 import type { AuthenticatedRequester } from "./api/client";
 import { KnownEmailResend } from "./components/KnownEmailResend";
+import { PasswordInput } from "./components/PasswordInput";
 import { PasswordRecoveryRequestForm } from "./components/PasswordRecoveryRequestForm";
 import { ResendVerificationForm } from "./components/ResendVerificationForm";
-import { ProductListPage } from "./pages/ProductListPage";
+import { OperatorWorkspace } from "./pages/OperatorWorkspace";
+import { PublicStorefront } from "./pages/PublicStorefront";
 import { PasswordResetPage } from "./pages/PasswordResetPage";
 import { VerificationPage } from "./pages/VerificationPage";
 
@@ -26,7 +29,7 @@ function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof SessionExpiredError) return SESSION_EXPIRED_MESSAGE;
   if (!(error instanceof ApiError)) return fallback;
   if (error.body.code === "email_not_verified") {
-    return "Verify your current email address before logging in.";
+    return "Verify your current email address before signing in.";
   }
   if (error.body.detail) return error.body.detail;
   const fieldError = Object.values(error.body).find(Array.isArray);
@@ -36,7 +39,8 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 type AuthPanelProps = {
-  onClose: () => void;
+  onClose?: () => void;
+  operator?: boolean;
   onLogin: (access: string) => Promise<void>;
 };
 
@@ -76,7 +80,7 @@ function FieldErrors({ field, errors }: { field: RegistrationField; errors?: str
   );
 }
 
-function AuthPanel({ onClose, onLogin }: AuthPanelProps) {
+function AuthPanel({ onClose, onLogin, operator = false }: AuthPanelProps) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -133,7 +137,7 @@ function AuthPanel({ onClose, onLogin }: AuthPanelProps) {
         ) {
           setRecoveryOpen(true);
         }
-        setError(errorMessage(requestError, `${mode === "login" ? "Login" : "Registration"} failed. Please try again.`));
+        setError(errorMessage(requestError, `${mode === "login" ? "Sign in" : "Registration"} failed. Please try again.`));
       }
     } finally {
       setBusy(false);
@@ -146,28 +150,28 @@ function AuthPanel({ onClose, onLogin }: AuthPanelProps) {
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div className="flex justify-end">
+      {onClose && <div className="flex justify-end">
         <button className="text-sm font-medium text-slate-600 underline" onClick={onClose} type="button">Close</button>
-      </div>
-      <div className="flex gap-2" aria-label="Authentication mode">
+      </div>}
+      {!operator && <div className="flex gap-2" aria-label="Authentication mode">
         {(["login", "register"] as const).map((item) => (
           <button
-            aria-label={`Show ${item} form`}
+            aria-label={item === "login" ? "Show sign in form" : "Show register form"}
             aria-pressed={mode === item}
             className={`rounded-md px-4 py-2 text-sm font-medium ${mode === item ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`}
             key={item}
             onClick={() => { setMode(item); setError(null); setMessage(null); setFieldErrors({}); setRegistrationEmail(null); setRecoveryOpen(false); }}
             type="button"
           >
-            {item === "login" ? "Login" : "Register"}
+            {item === "login" ? "Sign in" : "Register"}
           </button>
         ))}
-      </div>
-      <h2 className="mt-5 text-xl font-semibold">{mode === "login" ? "Welcome back" : "Create account"}</h2>
+      </div>}
+      <h2 className="mt-5 text-xl font-semibold">{operator ? "Operator sign-in" : mode === "login" ? "Welcome back" : "Create account"}</h2>
       <form className="mt-4 space-y-4" onSubmit={submit}>
         <div>
           <label className="block text-sm font-medium" htmlFor="auth-username">{mode === "login" ? "Username or Email" : "Username"}</label>
-          <input aria-describedby={fieldErrors.username ? "username-errors" : undefined} aria-invalid={Boolean(fieldErrors.username)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" id="auth-username" name="username" required />
+          <input aria-describedby={fieldErrors.username ? "username-errors" : undefined} aria-invalid={Boolean(fieldErrors.username)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" id="auth-username" name="username" required autoComplete="username" />
           {mode === "register" && <FieldErrors errors={fieldErrors.username} field="username" />}
         </div>
         {mode === "register" && (
@@ -195,12 +199,12 @@ function AuthPanel({ onClose, onLogin }: AuthPanelProps) {
           </>
         )}
         <div>
-          <label className="block text-sm font-medium" htmlFor="auth-password">Password</label>
-          <input aria-describedby={fieldErrors.password ? "password-errors" : undefined} aria-invalid={Boolean(fieldErrors.password)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" id="auth-password" name="password" required type="password" />
+          <label className="mb-1 block text-sm font-medium" htmlFor="auth-password">Password</label>
+          <PasswordInput aria-describedby={fieldErrors.password ? "password-errors" : undefined} aria-invalid={Boolean(fieldErrors.password)} id="auth-password" name="password" required autoComplete={mode === "login" ? "current-password" : "new-password"} visibilityLabel="Hold to show password" />
           {mode === "register" && <FieldErrors errors={fieldErrors.password} field="password" />}
         </div>
         <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={busy} type="submit">
-          {busy ? "Working…" : mode === "login" ? "Login" : "Register"}
+          {busy ? "Working…" : mode === "login" ? "Sign in" : "Register"}
         </button>
       </form>
       {message && <p className="mt-4 text-sm text-emerald-700" role="status">{message}</p>}
@@ -252,11 +256,12 @@ type AccountPanelProps = {
   user: AuthUser;
   onUserChange: (user: AuthUser) => void;
   onPasswordChanged: (message: string) => void;
-  onLogout: () => void;
+  onLogout?: () => void;
+  showManagementLink?: boolean;
   onClose: () => void;
 };
 
-function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout, onClose }: AccountPanelProps) {
+function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout, showManagementLink, onClose }: AccountPanelProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileMessage, setProfileMessage] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -421,15 +426,18 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
         </form>
         <form className="mt-6 space-y-4 border-t border-slate-200 pt-6" onSubmit={submitPassword}>
           <h3 className="text-lg font-semibold">Password</h3>
-          <label className="block min-w-0 text-sm font-medium">Current password
-            <input autoComplete="current-password" className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" name="current_password" required type="password" />
-          </label>
-          <label className="block min-w-0 text-sm font-medium">New password
-            <input autoComplete="new-password" className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" name="new_password" required type="password" />
-          </label>
-          <label className="block min-w-0 text-sm font-medium">Confirm new password
-            <input autoComplete="new-password" className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" name="new_password_confirmation" required type="password" />
-          </label>
+          <div>
+            <label className="mb-1 block text-sm font-medium" htmlFor="account-current-password">Current password</label>
+            <PasswordInput autoComplete="current-password" id="account-current-password" name="current_password" required visibilityLabel="Hold to show current password" />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium" htmlFor="account-new-password">New password</label>
+            <PasswordInput autoComplete="new-password" id="account-new-password" name="new_password" required visibilityLabel="Hold to show new password" />
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium" htmlFor="account-confirm-password">Confirm new password</label>
+            <PasswordInput autoComplete="new-password" id="account-confirm-password" name="new_password_confirmation" required visibilityLabel="Hold to show new password confirmation" />
+          </div>
           <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={passwordBusy} type="submit">{passwordBusy ? "Changing…" : "Change password"}</button>
           {passwordError && <p className="text-sm text-red-700" role="alert">{passwordError}</p>}
         </form>
@@ -460,7 +468,12 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
         </div>
         <div aria-label="Account actions" className="flex flex-wrap gap-3" role="group">
           <button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium" onClick={() => { clearFeedback(); setSettingsOpen(true); }} type="button">Update account</button>
-          <button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium" onClick={onLogout} type="button">Logout</button>
+          {showManagementLink && (
+            <ManageBusinessLink key={`${user.id}:${user.email}:${user.email_verified}`} request={request} />
+          )}
+          {onLogout && (
+            <button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium" onClick={onLogout} type="button">Sign out</button>
+          )}
           <button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium" onClick={() => { clearFeedback(); onClose(); }} type="button">Close</button>
         </div>
       </div>
@@ -468,33 +481,103 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
   );
 }
 
+function ManageBusinessLink({ request }: { request: AuthenticatedRequester }) {
+  const [eligible, setEligible] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getOperatorAccessContext(request, controller.signal)
+      .then(({ organizations }) => {
+        if (!controller.signal.aborted) setEligible(Array.isArray(organizations) && organizations.length > 0);
+      })
+      .catch(() => {
+        // The account panel remains usable when management eligibility is unavailable.
+      });
+    return () => controller.abort();
+  }, [request]);
+
+  return eligible ? (
+    <a className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium" href="/manage">
+      Manage business
+    </a>
+  ) : null;
+}
+
 function App() {
+  const [publicEntry, setPublicEntry] = useState(0);
+  useLayoutEffect(() => {
+    const enter = () => setPublicEntry((entry) => entry + 1);
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) enter();
+    };
+    window.addEventListener("popstate", enter);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      window.removeEventListener("popstate", enter);
+      window.removeEventListener("pageshow", restore);
+    };
+  }, []);
+
+  const management = ["/manage", "/manage/"].includes(window.location.pathname);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [restoring, setRestoring] = useState(true);
   const [visiblePanel, setVisiblePanel] = useState<"auth" | "account" | null>(
     window.location.pathname === "/login" ? "auth" : null,
   );
+  const authTrigger = useRef<HTMLButtonElement>(null);
   const [sessionMessage, setSessionMessage] = useState<string | null>(null);
   const [sessionMessageSuccess, setSessionMessageSuccess] = useState(false);
   const accessTokenRef = useRef<string | null>(null);
+  const sessionController = useRef<AbortController | null>(null);
   const refreshStarted = useRef(false);
+  const refreshRequest = useRef<ReturnType<typeof refreshAccessToken> | null>(null);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [managementDenied, setManagementDenied] = useState(false);
 
-  function storeAccessToken(access: string | null) {
+  const returnToPublicSite = useCallback(() => {
+    if (!accessTokenRef.current) return;
+    window.history.replaceState(null, "", "/");
+    setVisiblePanel(null);
+    setManagementDenied(true);
+  }, []);
+
+  const storeAccessToken = useCallback((access: string | null) => {
     accessTokenRef.current = access;
     setAccessToken(access);
-  }
+  }, []);
+
+  const clearSession = useCallback(() => {
+    sessionController.current?.abort();
+    sessionController.current = null;
+    storeAccessToken(null);
+    setUser(null);
+  }, [storeAccessToken]);
 
   // The getter closes over the ref but reads it only when a request executes.
   // eslint-disable-next-line react-hooks/refs
   const [authenticatedRequest] = useState<AuthenticatedRequester>(() =>
     createAuthenticatedRequester({
       getAccessToken: () => accessTokenRef.current,
-      refreshAccessToken,
-      onAccessToken: (access) => storeAccessToken(access),
+      preserveSessionOnRefreshError: management,
+      getSessionSignal: () => {
+        sessionController.current ??= new AbortController();
+        return sessionController.current.signal;
+      },
+      refreshAccessToken: () => {
+        const pending = refreshAccessToken().finally(() => {
+          refreshRequest.current = null;
+        });
+        refreshRequest.current = pending;
+        return pending;
+      },
+      onAccessToken: (access) => {
+        if (accessTokenRef.current) storeAccessToken(access);
+      },
       onSessionExpired: () => {
-        storeAccessToken(null);
-        setUser(null);
+        clearSession();
         setVisiblePanel("auth");
         setSessionMessage(SESSION_EXPIRED_MESSAGE);
         setSessionMessageSuccess(false);
@@ -511,12 +594,15 @@ function App() {
         const currentUser = await getCurrentUser(authenticatedRequest);
         setUser(currentUser);
       })
-      .catch(() => {
-        storeAccessToken(null);
-        setUser(null);
+      .catch((error: unknown) => {
+        clearSession();
+        if (management && !(error instanceof SessionExpiredError)
+          && !(error instanceof ApiError && error.status === 401)) {
+          setRestoreFailed(true);
+        }
       })
       .finally(() => setRestoring(false));
-  }, [authenticatedRequest]);
+  }, [authenticatedRequest, clearSession, management, restoreAttempt, storeAccessToken]);
 
   if (window.location.pathname === "/verify-email") return <VerificationPage />;
   if (window.location.pathname === "/reset-password") {
@@ -534,18 +620,141 @@ function App() {
   }
 
   async function logout() {
+    setSigningOut(true);
+    clearSession();
+    // Let a rotating refresh finish before deleting and blacklisting its cookie.
+    await refreshRequest.current?.catch(() => undefined);
     try {
       await logoutAccount();
     } catch {
       // Local authentication state must clear even if server cleanup is unavailable.
     } finally {
-      storeAccessToken(null);
-      setUser(null);
+      clearSession();
       setVisiblePanel(null);
       setSessionMessage(null);
       setSessionMessageSuccess(false);
+      setSigningOut(false);
     }
   }
+
+  async function completeLogin(access: string) {
+    storeAccessToken(access);
+    try {
+      setUser(await getCurrentUser(authenticatedRequest));
+    } catch (error) {
+      if (management) clearSession();
+      throw error;
+    }
+    setSessionMessage(null);
+    setSessionMessageSuccess(false);
+    setVisiblePanel(null);
+  }
+
+  function finishPasswordChange(message: string) {
+    clearSession();
+    setVisiblePanel("auth");
+    setSessionMessage(message);
+    setSessionMessageSuccess(true);
+  }
+
+  function toggleAccountPanel() {
+    setVisiblePanel((panel) => panel === "account" ? null : "account");
+  }
+
+  function closeAuthPanel() {
+    setVisiblePanel(null);
+    setSessionMessage(null);
+    authTrigger.current?.focus();
+  }
+
+  function renderManagementPage(content: ReactNode, authorized = false) {
+    return (
+      <>
+        <header className="border-b border-slate-200 bg-white">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-6">
+            <h1 className="text-2xl font-bold">Commerce Architect Management</h1>
+            <div className="flex flex-wrap items-center gap-4">
+              <a className="text-sm font-semibold text-blue-700 underline" href="/">View site</a>
+              {authorized && user && accessToken && (
+                <>
+                  <span className="break-all text-sm">Signed in as {user.username}</span>
+                  <button
+                    aria-expanded={visiblePanel === "account"}
+                    className="text-sm font-semibold text-blue-700 underline"
+                    onClick={toggleAccountPanel}
+                    type="button"
+                  >
+                    Account
+                  </button>
+                  <button className="text-sm font-semibold text-blue-700 underline" onClick={logout} type="button">
+                    Sign out
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </header>
+        <main className="mx-auto max-w-6xl space-y-5 px-4 py-8 sm:px-6">
+          {sessionMessage && <p role={sessionMessageSuccess ? "status" : "alert"}>{sessionMessage}</p>}
+          {authorized && user && visiblePanel === "account" && (
+            <AccountPanel
+              request={authenticatedRequest}
+              onClose={() => setVisiblePanel(null)}
+              onPasswordChanged={finishPasswordChange}
+              onUserChange={setUser}
+              user={user}
+            />
+          )}
+          {content}
+        </main>
+      </>
+    );
+  }
+
+  if (management) {
+    if (restoring || signingOut) {
+      return renderManagementPage(<p role="status">{restoring ? "Restoring your session…" : "Signing out…"}</p>);
+    }
+    if (restoreFailed) {
+      return renderManagementPage(
+        <div className="space-y-3">
+          <p role="alert">Your session could not be restored. Try again.</p>
+          <button
+            className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
+            onClick={() => {
+              refreshStarted.current = false;
+              setRestoreFailed(false);
+              setRestoring(true);
+              setRestoreAttempt((attempt) => attempt + 1);
+            }}
+            type="button"
+          >
+            Try again
+          </button>
+        </div>,
+      );
+    }
+    if (user && accessToken) {
+      return (
+        <OperatorWorkspace
+          key={`${user.id}:${user.email}:${user.email_verified}`}
+          request={authenticatedRequest}
+          onAccessDenied={returnToPublicSite}
+          onSignInAgain={() => {
+            clearSession();
+            setVisiblePanel("auth");
+            setSessionMessage("Sign in again before reauthenticating.");
+            setSessionMessageSuccess(false);
+          }}
+          renderPage={renderManagementPage}
+        />
+      );
+    }
+    return renderManagementPage(<AuthPanel onLogin={completeLogin} operator />);
+  }
+
+  const publicPanelVisible = !restoring && !signingOut && visiblePanel !== null;
+  const authPanelOpen = publicPanelVisible && visiblePanel === "auth" && !user && !accessToken;
 
   return (
     <>
@@ -555,57 +764,74 @@ function App() {
             <h1 className="text-2xl font-bold">Commerce Architect</h1>
             <p className="mt-1 text-sm text-slate-600">Authentication and catalog development surface</p>
           </div>
-          {!restoring && (
+          {!restoring && !signingOut && (
             user && accessToken ? (
-              <button className="text-sm font-semibold text-blue-700 underline" onClick={() => setVisiblePanel("account")} type="button">{user.username}</button>
+              <button
+                aria-expanded={visiblePanel === "account"}
+                className="text-sm font-semibold text-blue-700 underline"
+                onClick={toggleAccountPanel}
+                type="button"
+              >
+                {user.username}
+              </button>
             ) : (
-              <button className="text-sm font-semibold text-blue-700 underline" onClick={() => setVisiblePanel("auth")} type="button">Login | Register</button>
+              <button
+                aria-controls="public-auth-panel"
+                aria-expanded={authPanelOpen}
+                className="text-sm font-semibold text-blue-700 underline"
+                onClick={() => {
+                  if (authPanelOpen) closeAuthPanel();
+                  else {
+                    setVisiblePanel("auth");
+                    authTrigger.current?.focus();
+                  }
+                }}
+                ref={authTrigger}
+                type="button"
+              >
+                Sign in | Register
+              </button>
             )
           )}
         </div>
       </header>
-      {!restoring && visiblePanel !== null && (
-        <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6">
-          {sessionMessage && (
-            <p
-              className={`mb-4 text-sm ${sessionMessageSuccess ? "text-emerald-700" : "text-red-700"}`}
-              role={sessionMessageSuccess ? "status" : "alert"}
-            >
-              {sessionMessage}
-            </p>
-          )}
-          {visiblePanel === "account" && user && accessToken && (
-            <AccountPanel
-              request={authenticatedRequest}
-              onClose={() => setVisiblePanel(null)}
-              onLogout={logout}
-              onPasswordChanged={(message) => {
-                storeAccessToken(null);
-                setUser(null);
-                setVisiblePanel("auth");
-                setSessionMessage(message);
-                setSessionMessageSuccess(true);
-              }}
-              onUserChange={setUser}
-              user={user}
-            />
-          )}
-          {visiblePanel === "auth" && !user && !accessToken && (
-            <AuthPanel
-              onClose={() => { setVisiblePanel(null); setSessionMessage(null); }}
-              onLogin={async (access) => {
-                storeAccessToken(access);
-                const currentUser = await getCurrentUser(authenticatedRequest);
-                setUser(currentUser);
-                setSessionMessage(null);
-                setSessionMessageSuccess(false);
-                setVisiblePanel(null);
-              }}
-            />
-          )}
-        </main>
+      {managementDenied && (
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 pt-5 sm:px-6">
+          <p className="text-sm text-slate-700" role="alert">You do not have access to the management workspace.</p>
+          <button
+            className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
+            onClick={() => setManagementDenied(false)}
+            type="button"
+          >
+            Dismiss
+          </button>
+        </div>
       )}
-      <ProductListPage />
+      <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6" hidden={!publicPanelVisible}>
+        {publicPanelVisible && sessionMessage && (
+          <p
+            className={`mb-4 text-sm ${sessionMessageSuccess ? "text-emerald-700" : "text-red-700"}`}
+            role={sessionMessageSuccess ? "status" : "alert"}
+          >
+            {sessionMessage}
+          </p>
+        )}
+        {publicPanelVisible && visiblePanel === "account" && user && accessToken && (
+          <AccountPanel
+            request={authenticatedRequest}
+            onClose={() => setVisiblePanel(null)}
+            onLogout={logout}
+            onPasswordChanged={finishPasswordChange}
+            onUserChange={setUser}
+            showManagementLink
+            user={user}
+          />
+        )}
+        <div hidden={!authPanelOpen} id="public-auth-panel">
+          {authPanelOpen && <AuthPanel onClose={closeAuthPanel} onLogin={completeLogin} />}
+        </div>
+      </main>
+      <PublicStorefront key={publicEntry} />
     </>
   );
 }

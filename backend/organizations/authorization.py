@@ -7,7 +7,7 @@ from accounts.services import is_verified
 from django.contrib.auth import get_user_model
 
 from .models import Organization, OrganizationMembership
-from .permissions import permissions_for_role
+from .permissions import ORGANIZATION_VIEW, permissions_for_role
 
 
 class OperatorAuthorizationDenied(PermissionError):
@@ -57,12 +57,7 @@ def _token_generation(request, user):
         _deny()
 
 
-def resolve_operator_authorization(request, organization_id, permission):
-    """Resolve one exact permission for the explicitly selected Organization.
-
-    ``request.auth`` must be the validated access token. This policy does not
-    trust JWT expiry alone and never uses the configured storefront scope.
-    """
+def _eligible_user(request):
     user = getattr(request, "user", None)
     if user is None or not getattr(user, "is_authenticated", False):
         _deny()
@@ -72,7 +67,10 @@ def resolve_operator_authorization(request, organization_id, permission):
     if not user.is_active or not is_verified(user):
         _deny()
     _token_generation(request, user)
+    return user
 
+
+def _resolve_membership(user, organization_id, permission):
     organization_id = _explicit_organization_id(organization_id)
     try:
         organization = Organization.objects.get(
@@ -111,3 +109,29 @@ def resolve_operator_authorization(request, organization_id, permission):
         role=membership.role,
         permissions=permissions,
     )
+
+
+def resolve_operator_authorization(request, organization_id, permission):
+    """Resolve one exact permission for an explicitly selected Organization.
+
+    The request must carry a validated access token. The public storefront
+    configuration does not participate in this policy.
+    """
+    return _resolve_membership(_eligible_user(request), organization_id, permission)
+
+
+def list_operator_contexts(request):
+    """Return the current User's accessible Organizations in ID order."""
+    user = _eligible_user(request)
+    candidates = OrganizationMembership.objects.filter(
+        user_id=user.pk,
+        status=OrganizationMembership.STATUS_ACTIVE,
+    ).order_by("organization_id").values_list("organization_id", flat=True)
+
+    contexts = []
+    for organization_id in candidates:
+        try:
+            contexts.append(_resolve_membership(user, organization_id, ORGANIZATION_VIEW))
+        except OperatorAuthorizationDenied:
+            continue
+    return contexts

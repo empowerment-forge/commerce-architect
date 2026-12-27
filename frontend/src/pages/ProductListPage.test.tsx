@@ -12,7 +12,7 @@ describe("ProductListPage", () => {
       () => new Promise(() => {}) as Promise<Response>,
     );
 
-    render(<ProductListPage />);
+    render(<ProductListPage onUnavailable={vi.fn()} />);
 
     expect(screen.getByText("Loading products...")).toBeInTheDocument();
   });
@@ -20,6 +20,7 @@ describe("ProductListPage", () => {
   it("renders products after successful fetch", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
+      status: 200,
       json: async () => [
         {
           id: 1,
@@ -34,7 +35,7 @@ describe("ProductListPage", () => {
       ],
     } as Response);
 
-    render(<ProductListPage />);
+    render(<ProductListPage onUnavailable={vi.fn()} />);
 
     expect(await screen.findByText("Mock Product")).toBeInTheDocument();
     expect(screen.getByText("$10.00")).toBeInTheDocument();
@@ -46,10 +47,11 @@ describe("ProductListPage", () => {
   it("shows empty state when API returns no products", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
+      status: 200,
       json: async () => [],
     } as Response);
 
-    render(<ProductListPage />);
+    render(<ProductListPage onUnavailable={vi.fn()} />);
 
     expect(await screen.findByText("No products available.")).toBeInTheDocument();
   });
@@ -60,7 +62,7 @@ describe("ProductListPage", () => {
       status: 500,
     } as Response);
 
-    render(<ProductListPage />);
+    render(<ProductListPage onUnavailable={vi.fn()} />);
 
     expect(
       await screen.findByText(

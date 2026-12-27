@@ -105,9 +105,7 @@ verify_public_routes() {
   test "$(curl --silent --show-error --output /dev/null \
     --write-out '%{http_code}' \
     "${DEVELOPMENT_URL}/client-side-route")" = "200"
-  test "$(curl --silent --show-error --output /dev/null \
-    --write-out '%{http_code}' \
-    "${DEVELOPMENT_URL}/api/products/")" = "200"
+  python3 scripts/ci/storefront_smoke.py "${DEVELOPMENT_URL}"
   test "$(curl --silent --show-error --output /dev/null \
     --write-out '%{http_code}' \
     "${DEVELOPMENT_URL}/api/auth/me/")" = "401"

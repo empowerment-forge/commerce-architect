@@ -1,38 +1,33 @@
 # First Operator Experience implementation plan
 
-**Status:** Working draft, 2026-09-11. Implementation planning only. This
-document does not authorize code, migrations, deployment, promotion, or a merge
-of the operator architecture drafts.
+**Status:** Working implementation plan, originally drafted 2026-09-11. OP-04,
+OP-05, OP-06 and OP-07 have dedicated implementation contracts. The
+repository inventory in §2 and retained packet provenance describe the original
+planning baseline. Implementation and deployment require separate authorization.
 
 ## 1. Executive recommendation
 
-Implement the first operator proof as seven ordered packets:
+OP-01 (Organization membership and authorization policy) and OP-02 (audit and
+recent-authentication primitives) provide the existing foundations. OP-05
+(operator authentication, access context and management interface) and OP-04
+(Product Commerce state and domain services) are implemented. Execute the
+remaining packets in this order:
 
-1. **OP-01 — Organization membership and authorization policy**
-2. **OP-02 — Audit and recent-authentication primitives**
-3. **OP-03 — Accepted first-Owner bootstrap**
-4. **OP-04 — Product Commerce state and explicit storefront initialization**
-5. **OP-05 — Operator access context and minimal shell**
-6. **OP-06 — Product Commerce capability controls**
-7. **OP-07 — Public storefront description and conditional Products section**
+1. **OP-06 — Product Commerce capability controls**
+2. **OP-07 — Public storefront description and conditional Products section**
+3. **OP-03 — Accepted first-Owner bootstrap**, followed by clean-installation sandbox validation.
 
 Seven packets are justified because the existing storefront needs an expand,
-explicit-initialize, enforce rollout. Combining schema introduction, data
+explicitly configure, enforce rollout. Combining schema introduction, data
 selection, public enforcement, and frontend rendering would make a single merge
 capable of silently changing the live storefront. Separating the reusable
 membership, authentication, audit, and bootstrap foundations also keeps each PR
 small enough to review and to run independently.
 
-OP-01 is the correct starting point. Every later protected operation needs the
-same answer to identity eligibility, explicit Organization scope, active
-membership, fixed role grants, and current security generation. Beginning with
-a capability toggle or a shell would create client-only authority or temporary
-global checks that would immediately need replacement.
-
-Coding can begin with OP-01 after this plan is reviewed and implementation is
-separately authorized. The existing-storefront state decision does not block
-OP-01 through OP-03. It becomes a hard gate during OP-04 rollout and before
-OP-07 can merge into an auto-deploying `develop` branch.
+OP-06 exposes native capability management independently of automated first-Owner
+bootstrap. The development storefront must have its chosen state recorded
+through OP-06 before OP-07 can merge into an auto-deploying `develop` branch.
+Verify the chosen state in each target environment before promoting OP-07 there.
 
 ## 2. Current repository reality
 
@@ -91,8 +86,8 @@ selected architecture:
    rewritten by capability migrations or transitions.
 8. Keep the current single configured public storefront. Multi-domain routing,
    a generic storefront-section table, and Storefront Content remain deferred.
-9. Preserve the current public header and login/register direction. Operator
-   routes are a separate Organization-scoped branch inside the existing SPA.
+9. Preserve the current public header and login/register direction. The
+   Organization-scoped management workspace runs at `/manage` inside the existing SPA.
 10. Every packet gets its own branch and PR into `develop`, passes the relevant
     repository checks, and leaves the application runnable if later packets are
     delayed.
@@ -103,11 +98,11 @@ selected architecture:
 | --- | --- | --- | --- |
 | OP-01 | Membership schema, fixed permissions, operator eligibility, last-owner invariant helper | `organizations` next migration (`0002` on the inspected baseline) | Current `develop` |
 | OP-02 | Immutable audit events and five-minute, session-bound password reauthentication | `organizations` next migration (`0003` if sequential) | OP-01 |
-| OP-03 | Superuser-issued first-Owner offer and explicit verified-user acceptance | `organizations` next migration (`0004` if sequential) | OP-01, OP-02 |
-| OP-04 | Product Commerce enabled/shown persistence, transition service, and explicit existing-storefront initializer | `catalog` next migration (`0006` on the inspected baseline) | OP-01, OP-02; reconcile current catalog head |
-| OP-05 | Access-context API and Organization/Capabilities operator shell | None | OP-01, OP-03, OP-04 |
-| OP-06 | Authorized recent-auth capability API and usable enable/disable/show/hide UI | None | OP-02, OP-04, OP-05 |
-| OP-07 | Backend storefront description, direct product enforcement, and conditional Products rendering | None | OP-04, OP-06, completed environment initialization gate |
+| OP-05 | [Operator sign-in, access context and read-only workspace at `/manage`](requirements/OP-05.md) | None | OP-01, OP-02 |
+| OP-04 | [Product Commerce state, transition service and explicit storefront initialization](requirements/OP-04.md) | `catalog` next migration (`0006` on the inspected baseline) | OP-01, OP-02; reconcile current catalog head |
+| [OP-06](requirements/OP-06.md) | Authorized native initial configuration and enable/disable/show/hide controls | None | OP-02, OP-04, OP-05 |
+| OP-07 | Backend storefront description, direct product enforcement, and conditional Products rendering | None | OP-04, OP-06, verified explicit configuration in each target environment |
+| OP-03 | Superuser-issued first-Owner offer and explicit verified-user acceptance | `organizations` next migration (`0004` if sequential) | OP-01, OP-02; integrate with the OP-05 workspace |
 
 Migration numbers are descriptive for the inspected baseline. An implementing
 agent must use the next migration in the actual branch and must not rename or
@@ -385,8 +380,8 @@ and writes `organization.first_owner_offer.accepted` in one transaction.
 Add `/accept-organization-ownership` to the SPA. Read the token from the link,
 remove it from the visible URL immediately, retain it in memory for the current
 page only, use the existing login/verification direction when necessary, and
-require an explicit Accept action. A successful response may navigate to the
-new Organization route even though the full shell arrives in OP-05.
+require an explicit Accept action. After successful acceptance, the frontend may open `/manage`,
+where OP-05 retrieves current access context and establishes the workspace.
 
 **Expected migration.** Schema only; no Organizations, offers, Users, or
 memberships are fabricated.
@@ -421,297 +416,68 @@ the superuser to become a merchant member.
 **Likely PR title.** `feat: add accepted first owner bootstrap`
 
 **After merge.** A legitimate first Owner can exist through a supported flow;
-there is still no operator shell or enabled business capability.
+the User can then enter the existing management workspace. Acceptance does not
+enable a business capability.
 
 ### OP-04 — Product Commerce state and explicit storefront initialization
 
-**Objective.** Persist independent Product Commerce activation and public
-presentation, implement the state machine and audited transitions, and deliver
-the explicit human initialization path needed before public enforcement.
+[OP-04.md](requirements/OP-04.md) is the authoritative implementation contract.
+It defines the schema-only configuration migration, authorized and audited
+first and subsequent transitions with operation UUID replay through one
+operator-authorized domain service.
+OP-01 and OP-02 supply the authorization and audit foundations. OP-03 remains
+deferred. OP-05 and the public storefront retain their current behavior. Record
+the selected existing-storefront state before applying the OP-07 rollout gate.
 
-**Why this boundary is safe.** This is the expand phase. The migration and
-services do not yet alter `GET /api/products/` or the React storefront. The
-existing public catalog therefore stays as it is while each deployed database
-receives an explicit state selected by a human.
+### OP-05 — Operator authentication, access context and management interface
 
-**Dependencies.** OP-01 and OP-02. Rebase on the current catalog migration and
-T12 service state before implementation.
-
-**Model and file contract.** Likely files:
-
-- `backend/catalog/models.py`
-- `backend/catalog/migrations/0006_productcommerceconfiguration.py`
-- new `backend/catalog/capabilities.py`
-- `backend/catalog/services.py`
-- `backend/catalog/admin.py`
-- new `backend/catalog/forms.py`
-- existing Organization Admin change-form template from OP-03
-- `backend/tests/test_product_commerce_capability.py`
-- `backend/tests/test_product_commerce_initialization.py`
-
-Add `ProductCommerceConfiguration` with normal Django primary key; protected
-one-to-one Organization relation named `product_commerce_configuration`;
-booleans `is_enabled` and `is_publicly_shown`, both default false; and
-`created_at`/`updated_at`. Add a database check equivalent to
-`is_publicly_shown = false OR is_enabled = true`. Absence is interpreted as
-disabled/hidden for new Organizations and operator queries. Do not create rows
-in the migration.
-
-Add a small code-defined capability descriptor with stable key
-`product_commerce`, human name, installed availability, supported transitions,
-and permission names. Do not create a generic capability table, JSON settings,
-plugin discovery system, or storefront section table.
-
-Implement explicit transitions:
-
-- `enable`: disabled/hidden to enabled/hidden;
-- `show`: enabled/hidden to enabled/shown; reject while disabled;
-- `hide`: enabled/shown to enabled/hidden;
-- `disable`: either enabled state to disabled/hidden atomically.
-
-No transition changes Product, ProductImage, stock, portable IDs, or receipts.
-The service locks and rechecks actor generation, Organization, membership,
-permissions, recent-auth proof, deployment availability, transition validity,
-and readiness, then writes configuration and audit together. Enable/disable
-requires `organization.capabilities.manage`; show/hide also requires
-`product_commerce.presentation.manage`. Initially both grants belong only to
-Owner and Administrator. Repeated requests use a caller-supplied operation UUID;
-an exact successful replay returns the recorded result, while reuse for a
-different action/target is rejected.
-
-Provide a superuser-only Django Admin initialization form for the one
-`STOREFRONT_ORGANIZATION_ID`. It appears only when that Organization lacks a
-configuration row. The form requires current superuser password, a reason, a
-typed Organization-ID confirmation, and one explicit state:
-
-- `enabled-shown`
-- `enabled-hidden`
-- `disabled-hidden`
-
-It refuses an invalid/missing configured Organization, a different Organization,
-an existing row, and `disabled-shown`. It creates the row and audit event in one
-transaction. This is a one-time installation transition, not the ordinary
-business-control UI. Do not offer a raw editable model form.
-
-**Expected migration.** Schema-only. A migration test must prove that existing
-Organizations and catalog rows are untouched and no capability row is seeded.
-
-**Backend/API changes.** Domain registry/service and technical initialization
-Admin form. No operator capability URL yet. Public product behavior is unchanged.
-
-**Frontend changes.** None.
-
-**Tests required.** Absent-state semantics, all valid transitions, enable stays
-hidden, disable clears shown, show rejected while disabled, Organization A/B
-isolation, Owner/Admin success, Manager/Staff denial, unverified/stale/revoked
-actor denial, proof scope/expiry, inactive Organization, unknown capability,
-operation replay/mismatch, audit rollback, and concurrent show/disable. Test
-initializer password and superuser boundary, explicit-state requirement,
-configured-ID match, no overwrite, audit, and migration preservation.
-
-**Acceptance criteria.** New Organizations read disabled/hidden without a row.
-Existing storefront behavior remains unchanged after this PR. The selected
-configured storefront can be initialized exactly once with a real audited
-superuser actor and explicit state.
-
-**Non-goals.** Public enforcement, operator API/UI, Product CRUD gating,
-storefront composition models, deployment feature flags, generic capabilities,
-and automatic backfill.
-
-**Stop conditions.** Stop if the actual environment's configured Organization
-or intended initial state cannot be identified; leave the row absent and record
-the gate. Stop if rollout cannot deploy this schema independently before public
-enforcement. Never infer `enabled-shown` from the existence of Products.
-
-**Likely PR title.** `feat: add product commerce capability state`
-
-**After merge.** Environments can receive the schema and a human can record the
-existing storefront's intended state without changing public behavior.
-
-### OP-05 — Operator access context and minimal shell
-
-**Objective.** Give the React application a backend-owned list of accessible
-Organizations and render the first real Organization-scoped operator route with
-Organization and Capabilities areas.
-
-**Why this boundary is safe.** It is read-only. It proves routing, current
-authorization, and Organization isolation before mutation controls appear.
-
-**Dependencies.** OP-01, OP-03, and OP-04.
-
-**Likely files.** `backend/organizations/serializers.py`,
-`backend/organizations/views.py`, `backend/organizations/urls.py`,
-`backend/config/urls.py`, `backend/tests/test_operator_access_context_api.py`,
-`frontend/src/App.tsx`, new `frontend/src/api/operator.ts`, new
-`frontend/src/types/operator.ts`, new `frontend/src/pages/OperatorEntryPage.tsx`,
-new `frontend/src/pages/OperatorOrganizationPage.tsx`, shared header extraction
-if useful, and corresponding tests.
-
-Add `GET /api/operator/access-context/`. Return only active Organizations for
-which the current eligible User has an active membership and the Organization
-has an active owner. For each return numeric ID, name, status, role, explicit
-sorted permissions, currently implemented areas, and Product Commerce
-descriptor/state/action availability. Capability data is visible only with
-`organization.capabilities.view`; Product counts and other retained catalog data
-are absent. `/api/auth/me/` remains identity-focused.
-
-The first implemented `areas` are `organization` and `capabilities`; the latter
-appears only with its view permission. Do not return dead Team navigation or a
-fake Products management page. The stable information architecture still
-reserves Products and Team; Products becomes a real operator area with its later
-read/edit workflow, and Team with its invitation packet.
-
-Use route families `/operator/` and
-`/operator/organizations/:organizationId/` with a Capabilities child route.
-Because no router library exists, use a small explicit route parser and the
-existing NGINX SPA fallback; do not add a routing dependency solely for this
-slice. `/operator/` opens the sole accessible Organization or shows an explicit
-chooser for several. An inaccessible route shows a generic unavailable result
-without naming another Organization.
-
-An intentional operator route survives normal login/session restoration. An
-intentional storefront login remains on the storefront. A superuser is not sent
-to Admin or into an Organization automatically. Operator context is carried in
-the route and request, never a mutable global server session. The operator shell
-names the Organization and keeps personal account controls separate.
-
-**Expected migration.** None.
-
-**Backend/API changes.** Read-only access-context endpoint.
-
-**Frontend changes.** Route split, Organization chooser/shell, permission-based
-navigation, and preserved auth/account header behavior. Operator routes must no
-longer mount the public `ProductListPage`.
-
-**Tests required.** Backend: A/B isolation, only active memberships and active
-Organizations, no superuser bypass, unverified/stale denial, sorted stable
-permissions, permission-filtered capability details, and no unrelated member or
-catalog leakage. Frontend: unauthenticated intended operator login, session
-restoration, sole-context routing, multi-context chooser, inaccessible ID,
-Organization name, permission-filtered Organization/Capabilities navigation,
-absence of Team/Products placeholders, context switch cache reset, and current
-public header/auth tests remaining green.
-
-**Acceptance criteria.** An accepted Owner can reach the correct Organization
-shell and see Product Commerce disabled/hidden. A customer-like authenticated
-User with no membership remains in the account/storefront experience. Changing
-the route ID cannot reveal another Organization.
-
-**Non-goals.** Capability mutations, Team, Product operator reads/CRUD,
-ProductImage, persistent last-context preference, analytics dashboard, and a
-second frontend service.
-
-**Stop conditions.** Stop if the API requires embedding all accessible data in
-`/api/auth/me/`, if frontend-only role checks are proposed, or if switching
-Organization can reuse a response from the previous Organization.
-
-**Likely PR title.** `feat: add organization operator context and shell`
-
-**After merge.** Owners have a useful read-only operator destination and the UI
-has a safe seam for capability actions.
+[OP-05.md](requirements/OP-05.md) is the authoritative implementation contract.
+It defines operator sign-in at `/manage`, the read-only access-context endpoint,
+Organization selection and the Organization and Capabilities areas through
+internal application navigation at `/manage`. The packet
+uses OP-01 and OP-02 and has no dependency on OP-03 bootstrap or OP-04 capability
+configuration. It introduces no migrations.
 
 ### OP-06 — Product Commerce capability controls
 
-**Objective.** Expose read and transition APIs plus the Capabilities UI for
-enable, disable, show, and hide, using OP-02 recent authentication and OP-04
-domain services.
+[OP-06.md](requirements/OP-06.md) is the authoritative implementation contract.
+It specifies the operator APIs, permission-driven controls, recent
+authentication, testing and independent acceptance. Reuse OP-01, OP-02, OP-04
+and OP-05. An eligible operator can record the first explicit state and
+subsequent transitions through the same audited domain service in Management.
+Public behavior remains under existing rules until OP-07.
 
-**Why this boundary is safe.** Public storefront behavior still does not consume
-the new state. Owners can exercise and audit the state machine before it controls
-the live public section.
+Commerce Architect Management is the authoritative surface for ordinary
+business operations. Existing Django Admin functionality and security remain
+in place for privileged technical administration and recovery. Trusted
+installation-level portability retains its separate authority.
 
-**Dependencies.** OP-02, OP-04, and OP-05. The target environment should already
-have run OP-04 initialization when it has an existing configured storefront.
-
-**Likely files.** `backend/catalog/serializers.py`, `backend/catalog/views.py`,
-`backend/catalog/urls.py`, `backend/catalog/admin.py`,
-`backend/tests/test_operator_capability_api.py`,
-`frontend/src/api/client.ts`, new `frontend/src/api/capabilities.ts`,
-`frontend/src/types/operator.ts`, new
-`frontend/src/pages/OperatorCapabilitiesPage.tsx`, a recent-auth dialog
-component, and corresponding tests.
-
-Add:
-
-- `GET /api/operator/organizations/<organization_id>/capabilities/`
-- `POST /api/operator/organizations/<organization_id>/capabilities/product_commerce/transitions/`
-
-The transition request contains `transition` and UUID `operation_id`; send the
-opaque recent-auth proof in a dedicated `X-Recent-Authentication` header. The
-response includes current state, available actions, stable blocker codes,
-human-safe consequences, whether Products exist only when the actor also has
-`product_commerce.products.view`, and whether this Organization is the configured
-public storefront. Show is blocked with `storefront_not_configured` when the
-Organization has no current public route; do not claim a public effect that
-cannot occur.
-
-The UI presents state-shaped controls rather than two independent toggles.
-Enable explains that public Products remain hidden. Show explains that eligible
-active Products become public. Hide explains that the whole public section will
-be removed. Disable requires explicit confirmation and explains that catalog
-data is retained while ordinary Product Commerce mutations stop. Prompt for the
-current password when no valid in-memory proof exists; retry only after the
-backend returns a new proof. Refresh context after a mutation.
-
-As part of making the state operational, update supported Django Product and
-ProductImage mutation paths to refuse writes while Product Commerce is disabled.
-Reads may remain available. Keep ProductImage creation/upload blocked as it is
-today. This closes the existing technical Admin bypass without creating the
-future operator Product workflow. Platform installation-only portability
-authority remains separate; do not expose T12 through this API.
-
-**Expected migration.** None.
-
-**Backend/API changes.** Capability query/transition endpoints and Admin write
-gate; domain authorization remains in the service, not the serializer/view.
-
-**Frontend changes.** Capabilities page, consequence/confirmation states,
-reauthentication dialog, in-memory proof, and backend-driven action visibility.
-
-**Tests required.** Backend tests for read and each transition; A/B route and
-body tampering; Owner/Admin success; Manager/Staff denial including forged
-payloads; missing/expired/wrong-session proof; stale generation; state conflict;
-show while disabled; disable-clears-presentation; audit/replay; backend blocker
-authority; and Admin write denial while disabled. Frontend tests cover each
-state, available/blocked actions, password reauthentication, enable/disable/
-show/hide requests, explicit disable confirmation, server conflict refresh,
-Manager/Staff control absence, safe explanations, and proof held only in memory.
-
-**Acceptance criteria.** The accepted Owner can produce the exact sequence
-disabled/hidden -> enabled/hidden -> enabled/shown -> enabled/hidden ->
-disabled/hidden. Every successful change has one audit event. Manager/Staff and
-cross-Organization attempts fail on the backend. Public output has not changed
-yet.
-
-**Non-goals.** Product CRUD UI, ProductImage upload, Team, general feature flags,
-public section ordering, Customer, orders, inventory, and portability browser
-operations.
-
-**Stop conditions.** Stop if a view can update configuration without the domain
-service, if UI visibility is the only authorization barrier, if a transition
-requires a generic `PATCH` accepting arbitrary state pairs, or if the existing
-storefront row is still absent in an environment intended for OP-07.
+**Expected migration.** None. Refer a demonstrated dependency to human review.
 
 **Likely PR title.** `feat: add product commerce capability controls`
 
-**After merge.** Authorized Owners/Admins can manage real Product Commerce state
-and presentation, with public enforcement ready for a separate contraction PR.
-
 ### OP-07 — Public storefront description and conditional Products section
+
+[OP-07.md](requirements/OP-07.md) defines the authoritative implementation contract
+for public eligibility, API responses, browser refresh and rollout evidence.
+The [implementation record](requirements/OP-07.md#implementation-record) tracks
+the implementation PR's validation. Independent OP-07 acceptance is **NOT RUN**.
+Merge remains on hold pending the documented development rollout gates.
 
 **Objective.** Make the backend describe public storefront sections, enforce
 Product Commerce exposure on direct product requests, and render/fetch Products
 only when its section is eligible.
 
-**Why this boundary is safe.** It is the contract/enforcement phase after state
-has been explicitly initialized. Backend and frontend change together, while a
-missing legacy decision fails visibly rather than choosing hidden or shown.
+**Why this boundary is safe.** Backend enforcement and frontend composition
+change together. Existing storefronts require an explicit decision recorded in
+Management before rollout. A valid active storefront with no configuration
+serves the disabled/hidden public default.
 
-**Dependencies.** OP-04 and OP-06. Before merge to an auto-deploying branch,
-every target database with `STOREFRONT_ORGANIZATION_ID` must already run the
-OP-04 explicit initializer and record its selected state. Development must pass
-first; production requires a prior OP-04-only release and initialization before
-the OP-07 production release.
+**Dependencies.** OP-04 and OP-06 must be deployed first in each target
+environment. Before merge to an auto-deploying branch, verify the configured
+storefront has the intended explicit row recorded through OP-06 Management.
+Development must pass first. Promote a release containing OP-04 and OP-06 to
+production and verify its recorded configuration before promoting OP-07.
 
 **Likely files.** New `backend/storefront/` module or a narrowly named
 storefront composition service within the modular monolith, `backend/config/urls.py`,
@@ -731,25 +497,22 @@ Add `GET /api/storefront/description/` with a small public representation:
 }
 ```
 
-The list is empty unless the configured Organization exists and is active,
-Product Commerce is installed, and its explicit row is enabled/shown. Return no
-operator permissions, disabled capability facts, readiness details, or retained
-data counts. One fixed Product Commerce position is sufficient; add no persisted
-ordering model.
+An active configured Organization exposes Product Commerce only when it is
+installed and its explicit row is enabled/shown. An absent row defaults to
+disabled/hidden and produces HTTP 200 with `{"sections":[]}`. Public reads
+create no configuration or audit records and emit no operational error solely
+for absence. Public descriptors carry no operator permissions, disabled
+capability facts, readiness details or retained data counts. Section placement
+is fixed in code.
 
-If a configured existing storefront has no explicit configuration row, return
-503 with stable code `storefront_capability_state_uninitialized` and emit an
-operational error that points to the OP-04 initialization procedure. Do not map
-absence to shown or hidden at this boundary. An invalid/missing configured
-Organization retains fail-closed unavailable behavior. An explicitly inactive
-Organization returns an empty section list so the shared frontend shell can
-remain present.
-
-Update `GET /api/products/` to apply the same backend public eligibility. An
-explicit disabled/hidden state returns a generic unavailable/not-found response
-without product serialization; uninitialized legacy state returns the 503 gate.
-Enabled/shown retains the existing active physical Product serializer and
-loading/error/empty/card behavior.
+Update `GET /api/products/` to apply the same backend public eligibility.
+An absent configuration or a hidden capability returns HTTP 404
+`storefront_section_unavailable` without Product serialization. Enabled/shown
+retains the existing active physical Product serializer and
+loading/error/empty/card behavior. Missing or invalid storefront Organization
+scope retains the existing unavailable behavior. An inactive Organization
+returns an empty description and keeps the existing Product 503. Genuine read
+failures follow normal server error handling.
 
 The public React route first requests the description. It mounts
 `ProductListPage` only for a returned Product Commerce descriptor. Disabled or
@@ -765,35 +528,39 @@ copy.
 **Frontend changes.** Storefront composition boundary and conditional Products
 section.
 
-**Tests required.** Backend: configured Organization A cannot leak B; missing or
-invalid configured ID; uninitialized explicit 503; inactive Organization;
-disabled/hidden and enabled/hidden return no section and no product
-representation; enabled/shown returns the descriptor and current eligible
-products; inactive/service Products remain excluded. Frontend: description
-request, no Product request while disabled/hidden, complete section omission,
-header/auth preservation with zero sections, enabled/shown loading/error/empty/
-card behavior, and no operator metadata displayed. Add deployed UAT that walks
-the complete state sequence and observes network requests.
+**Tests required.** Cover configured Organization isolation, missing or invalid
+configured IDs and inactive Organizations. Verify that absent configuration,
+disabled/hidden and enabled/hidden return an empty description and direct
+Product 404. Enabled/shown returns the descriptor and current eligible products,
+excluding inactive and service Products. In the browser, verify the
+description-first request, complete Products omission while unconfigured or
+hidden, the existing header and account controls, and current shown Product
+states. Verify the valid hidden response pair in deployment smoke checks.
+Exercise the full state sequence and observe network requests in deployed UAT.
 
-**Acceptance criteria.** Hiding immediately removes the whole Products section
-and prevents its data request. Direct `/api/products/` access cannot bypass the
-backend gate. Showing restores current product behavior. Disabling preserves all
-catalog rows and returns to hidden. The complete ten-step proof slice succeeds.
+**Acceptance criteria.** After Hide commits, the next public entry or refresh
+omits the whole Products section and its data request. Direct
+`/api/products/` access enforces the same eligibility decision. Showing
+restores current Product behavior. Disabling preserves all catalog rows and
+returns to hidden. A fresh storefront with no capability configuration serves
+a clean shell. The complete ten-step proof slice succeeds.
 
 **Non-goals.** Generic StorefrontSection persistence, custom domains,
 Organization discovery, welcome copy, CMS/page builder, ordering UI, product
 detail redesign, and a second public capability.
 
 **Stop conditions.** Do not merge to `develop` while any auto-deployed existing
-storefront database lacks an explicit OP-04 row. Do not promote to production
-until production received the OP-04 schema-only release, a human selected and
-initialized its state, and a read-only verification confirms it. Stop if the
+storefront database lacks the intended explicit row. Before production
+promotion, verify that OP-04 and OP-06 are deployed there and that an
+authorized operator has recorded the agreed state through Management. Stop if the
 frontend condition is not backed by the direct product API gate.
 
 **Likely PR title.** `feat: enforce product commerce storefront presentation`
 
-**After merge.** The complete first operator proof is implemented. Product
-preparation/ProductImage and Team remain separately bounded next slices.
+**After merge.** The public storefront proof can be validated with a prepared
+development Owner. Automated first-Owner bootstrap and clean-installation
+sandbox validation follow. Product preparation/ProductImage and Team remain
+separately bounded slices.
 
 ## 6. Schema and migration strategy
 
@@ -818,38 +585,37 @@ Each schema packet must include migration-executor coverage for a populated
 pre-migration database and `makemigrations --check`. Locking and concurrent
 last-owner/capability tests run on PostgreSQL, not SQLite.
 
-## 7. Existing-storefront backfill strategy
+## 7. Existing-storefront configuration and rollout
 
-Use an expand/initialize/enforce rollout:
+1. Deploy OP-04 for schema and domain services, then OP-06 for native
+   capability management. Both leave public Product behavior unchanged.
+2. Confirm the active Organization associated with the installation and obtain
+   the platform owner's intended state in that environment. For OP-03 conversion
+   of existing deployments, follow the [verified legacy association procedure](requirements/OP-03.md#railway-rollout). An
+   authorized operator opens that Organization's Capabilities area in
+   `/manage` and completes the usual recent-authentication check.
+3. Use **Keep disabled** to record disabled/hidden or **Enable** to record
+   enabled/hidden when no row exists. For enabled/shown, enable first and then
+   show. If a row already exists, use the same controls to reach the intended
+   state. Verify the final explicit row, flags and corresponding audit
+   events for the configured Organization. A row created by Enable alone
+   does not satisfy an intended enabled/shown choice.
+4. Verify development before merging OP-07 to an auto-deploying branch. Deploy
+   a release containing OP-04 and OP-06 to production and verify its state
+   before promoting OP-07 there. Apply the same gate to each other target
+   environment before enabling enforcement.
 
-1. Merge and deploy OP-04 without changing the public endpoint or frontend.
-2. A human with active superuser credentials inspects the actual configured
-   storefront and chooses exactly one state: `enabled-shown`, `enabled-hidden`,
-   or `disabled-hidden`.
-3. That human uses the OP-04 Admin initializer, supplies current password,
-   reason, and exact Organization-ID confirmation, then verifies the persisted
-   state and audit event read-only.
-4. Repeat for development and production. Production may require a dedicated
-   OP-04-only promotion before OP-07 is eligible for production.
-5. Only after the target environment is initialized may OP-07 merge/deploy and
-   make that row authoritative for public output.
+Once OP-07 enforces the public policy, enabled/shown preserves the current
+display of eligible Products. An absent row and either hidden state omit the
+Products section and return the same direct Product 404. In operator reads,
+an absent row continues to report disabled/hidden with the configured marker
+unset.
 
-The plan deliberately does not choose the current storefront's state. Choosing
-`enabled-shown` preserves today's product display; choosing either hidden state
-intentionally changes it. Product existence, `Product.is_active`, Organization
-status, environment name, and the old endpoint behavior are evidence to inspect,
-not permission to fabricate the answer.
-
-If OP-07 encounters a configured Organization without a row, it returns a
-specific 503 and stops public data representation. This is an explicit rollout
-failure, not a silent hide or expose default. New Organizations are different:
-absence is their normal disabled/hidden semantic until an authorized Owner
-enables Product Commerce.
-
-The required human input is therefore: **for each existing deployed configured
-storefront Organization, select its initial Product Commerce state and authorize
-the OP-04 initializer.** That decision must be recorded before OP-07 merge for
-development and before OP-07 promotion for production.
+An unconfirmed target or intended state blocks rollout to an existing
+storefront. Verify owner intent, the explicit row and its associated audit
+evidence independently of successful deployment smoke checks. Product
+existence, `Product.is_active`, Organization status and the old endpoint
+behavior provide context for the decision.
 
 ## 8. Authentication and authorization sequencing
 
@@ -883,21 +649,22 @@ Keep API ownership aligned with domains:
   providers; it does not update Product Commerce or inspect operator grants.
 
 Views parse and serialize. Domain services lock, authorize, validate, mutate,
-and audit. Route IDs select requested scope but never establish authority. Public
+and audit. Organization IDs supplied to APIs select requested scope but never establish authority. Public
 description and direct Product endpoints call the same Product Commerce public
 eligibility function so their answers cannot diverge.
 
 ## 10. Frontend sequencing
 
-OP-03 introduces only the acceptance route needed to establish an Owner. OP-05
-then splits public and operator routes and adds a read-only shell. OP-06 adds the
-first operator mutation UI. OP-07 finally turns the public body into a composed
-set of backend-described sections.
+OP-05 introduces dedicated management sign-in and a read-only workspace.
+OP-04 establishes capability state before OP-06 adds the first operator
+mutation UI, including the first explicit configuration. OP-07 composes the
+public body from backend-described sections.
+OP-03 then adds the first-Owner acceptance route for the clean-installation proof.
 
 Keep the access token and recent-auth proof in memory. The existing HttpOnly
 refresh cookie remains unchanged. Preserve public login intent: opening Login
 from the storefront does not redirect an operator away from shopping, while an
-explicit `/operator/...` intent resumes after authentication. Do not place all
+explicit `/manage` route intent resumes after authentication. Do not place all
 auth, routing, operator shell, and storefront composition logic permanently in
 one growing `App.tsx`; extract page/API/type boundaries as each packet requires.
 
@@ -920,7 +687,7 @@ backend evidence includes:
 - recent proof expiry, Organization/session binding, and no elevation;
 - every capability transition, invalid disabled/shown state, atomic disable
   clearing presentation, concurrent transitions, replay, and audit coupling;
-- explicit initializer refusal/default preservation;
+- authorized first enable and disable, explicit-row detection, and migration default preservation;
 - public description plus direct product enforcement for absent, disabled,
   hidden, shown, inactive, and wrong-Organization cases.
 
@@ -929,7 +696,7 @@ Required final frontend evidence includes:
 - acceptance, intended operator route, Organization chooser/context, and
   permission-filtered navigation;
 - all capability state/control interactions and recent-auth recovery;
-- no Product request and no Product section while disabled/hidden;
+- no Product request and no Product section while unconfigured or hidden;
 - shared header/auth behavior with zero sections;
 - current Product loading, error, empty, and card behavior when shown.
 
@@ -943,8 +710,8 @@ verification before claiming the slice accepted.
 ## 12. Human decision gates
 
 Only one unresolved human decision blocks this proof slice: the initial state of
-each existing configured storefront. It is required between OP-04 deployment and
-OP-07 merge/promotion as described above.
+each existing configured storefront. It must be recorded by an authorized
+operator after OP-06 deployment and verified before OP-07 merge/promotion.
 
 The following remain deferred and do not block OP-01 through OP-07:
 
@@ -965,7 +732,7 @@ delegated actions, and no future-domain permissions.
 ## 13. Risks and stop conditions
 
 The main risks are unauthorized cross-Organization access, stale JWT authority,
-ownerless Organizations, non-atomic audit, an Admin or direct endpoint bypass,
+ownerless Organizations, non-atomic audit, bypass of native operator authorization,
 and accidental storefront publication state. The packet stop conditions above
 are release controls, not optional cleanup.
 
@@ -982,14 +749,15 @@ Additional sequence-wide stops:
 - Do not accept a capability UI whose direct API can be bypassed or whose direct
   public Product endpoint ignores presentation.
 - Do not merge OP-07 into an environment-triggering branch before explicit
-  existing-storefront initialization.
+  existing-storefront configuration through Management.
 - Reconcile migration numbers and catalog locks again if T12 or another catalog
   packet lands before OP-04.
 
 ## 14. Definition of complete proof slice
 
-The slice is complete only when one reviewed environment demonstrates all of
-the following with backend tests, frontend tests, and the stated UAT:
+After OP-03, clean-installation sandbox validation covers the complete proof
+below with backend tests, frontend tests and UAT. Earlier packets use a
+prepared development membership and have their own acceptance gates.
 
 1. An active superuser creates an active Organization and a first-Owner offer;
    no capability or membership is inferred.
@@ -997,10 +765,16 @@ the following with backend tests, frontend tests, and the stated UAT:
    active Owner membership and transactional audit.
 3. Normal login and live operator checks resolve only that User's Organization,
    role, and exact permissions.
-4. The User reaches `/operator/organizations/<id>/` and sees Organization and
-   Capabilities without receiving Django Admin/platform authority.
-5. Product Commerce is disabled/hidden for the new Organization.
-6. Recent authenticated enable produces enabled/hidden and does not publish.
+4. The User opens `/manage`, establishes the new Organization as the context,
+   and sees Organization and Capabilities without receiving Django Admin/platform authority.
+5. The valid active storefront Organization has zero configured or enabled
+   capabilities. Management reports **Not configured**. The browser serves the
+   clean shell without a Product request. The description returns HTTP 200 with
+   `{"sections":[]}` and a direct Product request returns HTTP 404
+   `storefront_section_unavailable`. Public reads leave configuration and audit
+   records untouched.
+6. Recent authenticated Enable records the first explicit enabled/hidden state
+   without publishing.
 7. Recent authenticated show produces enabled/shown and audits the change.
 8. The public description includes Product Commerce and the current eligible
    Products behavior renders.

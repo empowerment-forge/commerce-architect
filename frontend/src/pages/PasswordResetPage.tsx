@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 
 import { confirmPasswordReset } from "../api/auth";
 import { ApiError } from "../api/client";
+import { PasswordInput } from "../components/PasswordInput";
 
 type Props = { onReset: () => void };
 type FieldErrors = { new_password?: string[]; confirm_password?: string[] };
@@ -13,7 +14,7 @@ export function PasswordResetPage({ onReset }: Props) {
     return { uid: params.get("uid"), token: params.get("token") };
   });
   const [busy, setBusy] = useState(false);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
@@ -24,7 +25,7 @@ export function PasswordResetPage({ onReset }: Props) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    setSuccess(null);
+    setSuccess(false);
     setFieldErrors({});
     const form = event.currentTarget;
     const data = new FormData(form);
@@ -40,7 +41,7 @@ export function PasswordResetPage({ onReset }: Props) {
     }
     setBusy(true);
     try {
-      const result = await confirmPasswordReset(
+      await confirmPasswordReset(
         credentials.uid,
         credentials.token,
         newPassword,
@@ -48,7 +49,7 @@ export function PasswordResetPage({ onReset }: Props) {
       );
       form.reset();
       onReset();
-      setSuccess(result.detail);
+      setSuccess(true);
     } catch (requestError) {
       if (requestError instanceof ApiError) {
         const nextErrors: FieldErrors = {};
@@ -75,16 +76,16 @@ export function PasswordResetPage({ onReset }: Props) {
         <h1 className="text-2xl font-bold">Reset password</h1>
         {success ? (
           <>
-            <p className="mt-4 text-emerald-700" role="status">{success}</p>
-            <a className="mt-6 inline-block font-medium text-blue-700 underline" href="/login">Return to login</a>
+            <p className="mt-4 text-emerald-700" role="status">Password changed. Please sign in.</p>
+            <a className="mt-6 inline-block font-medium text-blue-700 underline" href="/login">Return to sign in</a>
           </>
         ) : (
           <form className="mt-5 space-y-4" onSubmit={submit}>
             <label className="block text-sm font-medium" htmlFor="new-password">New password</label>
-            <input aria-describedby={fieldErrors.new_password ? "new-password-errors" : undefined} className="w-full rounded-md border border-slate-300 px-3 py-2" id="new-password" name="new_password" required type="password" />
+            <PasswordInput aria-describedby={fieldErrors.new_password ? "new-password-errors" : undefined} autoComplete="new-password" id="new-password" name="new_password" required visibilityLabel="Hold to show new password" />
             {fieldErrors.new_password && <ul id="new-password-errors" role="alert">{fieldErrors.new_password.map((item) => <li key={item}>{item}</li>)}</ul>}
             <label className="block text-sm font-medium" htmlFor="confirm-password">Confirm password</label>
-            <input aria-describedby={fieldErrors.confirm_password ? "confirm-password-errors" : undefined} className="w-full rounded-md border border-slate-300 px-3 py-2" id="confirm-password" name="confirm_password" required type="password" />
+            <PasswordInput aria-describedby={fieldErrors.confirm_password ? "confirm-password-errors" : undefined} autoComplete="new-password" id="confirm-password" name="confirm_password" required visibilityLabel="Hold to show password confirmation" />
             {fieldErrors.confirm_password && <ul id="confirm-password-errors" role="alert">{fieldErrors.confirm_password.map((item) => <li key={item}>{item}</li>)}</ul>}
             <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={busy} type="submit">{busy ? "Changing…" : "Change password"}</button>
           </form>

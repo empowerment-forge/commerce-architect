@@ -4,18 +4,17 @@ import time
 import pytest
 from django.contrib import admin
 from django.core.exceptions import ValidationError
-from django.test import override_settings
 
 from catalog.admin import ProductAdmin
-from catalog.models import Product, ProductImage
+from catalog.models import ProductCommerceConfiguration, Product, ProductImage
 from catalog.services import (
     CatalogBusyError,
-    CatalogNotConfigured,
     CatalogScopeError,
     catalog_write_lock,
     scoped_product_images,
     scoped_products,
 )
+from organizations.installation import associate_primary_organization
 from organizations.models import Organization
 
 
@@ -35,14 +34,17 @@ def make_product(organization, name, *, product_type="physical", active=True):
 @pytest.mark.django_db
 def test_product_api_is_explicitly_scoped_to_active_physical_products(client):
     first = Organization.objects.create(name="First")
+    ProductCommerceConfiguration.objects.create(
+        organization=first, is_enabled=True, is_publicly_shown=True,
+    )
     second = Organization.objects.create(name="Second")
     make_product(first, "FIRST")
     make_product(first, "FIRST-INACTIVE", active=False)
     make_product(first, "FIRST-SERVICE", product_type="service")
     make_product(second, "SECOND")
 
-    with override_settings(STOREFRONT_ORGANIZATION_ID=first.pk):
-        response = client.get("/api/products/")
+    associate_primary_organization(first)
+    response = client.get("/api/products/")
     assert response.status_code == 200
     assert [item["name"] for item in response.json()] == ["FIRST"]
 
@@ -51,12 +53,7 @@ def test_product_api_is_explicitly_scoped_to_active_physical_products(client):
 def test_product_api_fails_closed_without_valid_storefront_configuration(client):
     organization = Organization.objects.create(name="Unselected")
     make_product(organization, "Hidden")
-    with override_settings(STOREFRONT_ORGANIZATION_ID=None):
-        response = client.get("/api/products/")
-    assert response.status_code == 503
-    with override_settings(STOREFRONT_ORGANIZATION_ID=999999):
-        response = client.get("/api/products/")
-    assert response.status_code == 503
+    assert client.get("/api/products/").status_code == 503
 
 
 @pytest.mark.django_db
@@ -84,12 +81,16 @@ def test_admin_queryset_is_scoped_and_product_hard_delete_is_disabled(rf):
     second_product = make_product(second, "SECOND")
     product_admin = ProductAdmin(Product, admin.site)
     request = rf.get("/admin/catalog/product/")
-    with override_settings(STOREFRONT_ORGANIZATION_ID=first.pk):
-        assert list(product_admin.get_queryset(request)) == [first_product]
-        assert product_admin.has_delete_permission(request) is False
-        second_product.organization = second
-        with pytest.raises(ValidationError):
-            product_admin.save_model(request, second_product, None, True)
+    assert not product_admin.get_queryset(request).exists()
+    associate_primary_organization(first)
+    assert list(product_admin.get_queryset(request)) == [first_product]
+    assert product_admin.has_delete_permission(request) is False
+    second_product.organization = second
+    with pytest.raises(ValidationError):
+        product_admin.save_model(request, second_product, None, True)
+    first.status = Organization.STATUS_INACTIVE
+    first.save()
+    assert not product_admin.get_queryset(request).exists()
 
 
 @pytest.mark.django_db(transaction=True)

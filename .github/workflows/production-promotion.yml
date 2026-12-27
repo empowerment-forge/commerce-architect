@@ -439,8 +439,13 @@ jobs:
           test "${status}" = "200"
           grep --fixed-strings '<div id="root"></div>' /tmp/spa.html
 
-          test "$(curl --silent --show-error --output /dev/null \
-            --write-out '%{http_code}' "${PRODUCTION_URL}/api/products/")" = "200"
+          # The checkout is the pinned artifact source. Earlier releases use the Product-only check.
+          if [ -f backend/storefront/eligibility.py ]; then
+            python3 scripts/ci/storefront_smoke.py "${PRODUCTION_URL}"
+          else
+            test "$(curl --silent --show-error --output /dev/null \
+              --write-out '%{http_code}' "${PRODUCTION_URL}/api/products/")" = "200"
+          fi
           test "$(curl --silent --show-error --output /dev/null \
             --write-out '%{http_code}' "${PRODUCTION_URL}/api/auth/me/")" = "401"
           test "$(curl --silent --show-error --output /dev/null \

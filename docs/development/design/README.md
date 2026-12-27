@@ -5,11 +5,13 @@ This directory is the repository home for stable design records and approved imp
 ## Operator Experience
 
 - [Architecture and implementation status](operator-experience/OPERATOR_EXPERIENCE_ARCHITECTURE.md)
-- [Recovered original implementation plan (2026-09-11)](operator-experience/IMPLEMENTATION_PLAN.md)
+- [Working implementation plan](operator-experience/IMPLEMENTATION_PLAN.md)
 - [OP-01 — Organization membership and authorization policy](operator-experience/requirements/OP-01.md)
 - [OP-02 — Audit and recent-authentication primitives](operator-experience/requirements/OP-02.md)
+- [OP-04 — Product Commerce state and explicit storefront initialization](operator-experience/requirements/OP-04.md)
+- [OP-05 — Operator authentication, access context and management interface](operator-experience/requirements/OP-05.md)
 
-The original plan is preserved exactly as authored, including its historical draft status and local paths. A packet's historical contract is distinct from implementation and acceptance evidence. Future work is not authorized merely by being listed in the plan.
+The architecture record identifies the original plan in Git. The working plan links to authoritative packet contracts and records the current sequence. Future work is not authorized merely by being listed in the plan.
 
 ## Catalog Portability
 

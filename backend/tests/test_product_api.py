@@ -1,13 +1,17 @@
 import pytest
 from django.test import override_settings
 
-from catalog.models import Product
+from catalog.models import ProductCommerceConfiguration, Product
+from organizations.installation import associate_primary_organization
 from organizations.models import Organization
 
 
 @pytest.mark.django_db
 def test_product_list_api_returns_active_product_without_auth(client):
     organization = Organization.objects.create(name="API Organization")
+    ProductCommerceConfiguration.objects.create(
+        organization=organization, is_enabled=True, is_publicly_shown=True,
+    )
     Product.objects.create(
         name="API Product",
         description="API product description",
@@ -19,10 +23,8 @@ def test_product_list_api_returns_active_product_without_auth(client):
         stock_quantity=0,
     )
 
-    with override_settings(
-        STOREFRONT_ORGANIZATION_ID=organization.pk,
-        MEDIA_PUBLIC_BASE_URL="https://media.example",
-    ):
+    associate_primary_organization(organization)
+    with override_settings(MEDIA_PUBLIC_BASE_URL="https://media.example"):
         response = client.get("/api/products/")
 
     assert response.status_code == 200

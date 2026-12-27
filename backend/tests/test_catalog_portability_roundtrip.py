@@ -2,16 +2,18 @@ import io
 import uuid
 
 import pytest
+from django.core.management import call_command
 from django.test import override_settings
 from PIL import Image
 
-from catalog.models import Product, ProductImage
+from catalog.models import ProductCommerceConfiguration, Product, ProductImage
 from catalog.portability.codec import decode_package
 from catalog.portability.exporter import build_export_package
 from catalog.portability.importer import apply_catalog_import
 from catalog.portability.planner import plan_catalog_import
 from catalog.portability.reset import apply_storefront_reset, preview_storefront_reset
 from media_storage.local import LocalMediaStorageAdapter
+from organizations.installation import associate_primary_organization
 from organizations.models import Organization
 
 
@@ -58,7 +60,12 @@ def apply_package(package, organization, *, adapter, mode="merge", inventory_pol
 
 @pytest.mark.django_db(transaction=True)
 def test_soft_reset_then_replace_restore_preserves_identity_and_image_presentation(client, tmp_path):
+    # Historical migration tests can leave the database before the capability table.
+    call_command("migrate", verbosity=0, interactive=False)
     organization = Organization.objects.create(name="Round Trip")
+    ProductCommerceConfiguration.objects.create(
+        organization=organization, is_enabled=True, is_publicly_shown=True,
+    )
     product = make_product(
         organization,
         "00000000-0000-4000-8000-000000000101",
@@ -85,10 +92,8 @@ def test_soft_reset_then_replace_restore_preserves_identity_and_image_presentati
         storage_adapter=adapter,
     )
 
-    with override_settings(
-        STOREFRONT_ORGANIZATION_ID=organization.pk,
-        MEDIA_PUBLIC_BASE_URL="https://media.example",
-    ):
+    associate_primary_organization(organization)
+    with override_settings(MEDIA_PUBLIC_BASE_URL="https://media.example"):
         assert client.get("/api/products/").json() == []
 
     apply_package(package, organization, adapter=adapter, mode="replace-storefront")
@@ -100,10 +105,7 @@ def test_soft_reset_then_replace_restore_preserves_identity_and_image_presentati
     assert product.stock_quantity == 11
     assert image.is_primary is True
     assert image.alt_text == "Round trip image"
-    with override_settings(
-        STOREFRONT_ORGANIZATION_ID=organization.pk,
-        MEDIA_PUBLIC_BASE_URL="https://media.example",
-    ):
+    with override_settings(MEDIA_PUBLIC_BASE_URL="https://media.example"):
         response = client.get("/api/products/")
     assert response.status_code == 200
     assert response.json()[0]["images"][0]["alt_text"] == "Round trip image"

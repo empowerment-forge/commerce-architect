@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
-from django.conf import settings
 from django.db import DatabaseError, connection, transaction
 
 from catalog.models import Product, ProductImage
+from organizations.installation import InstallationUninitialized, get_primary_organization
 from organizations.models import Organization
 
 
@@ -23,7 +23,7 @@ class CatalogBusyError(RuntimeError):
 
 
 class CatalogNotConfigured(CatalogScopeError):
-    """No valid explicit storefront Organization is configured."""
+    """The storefront has no active primary Organization."""
 
 
 def _organization_id(value):
@@ -48,14 +48,19 @@ def get_active_organization(organization_id):
         ) from exc
 
 
-def get_storefront_organization():
-    configured_id = getattr(settings, "STOREFRONT_ORGANIZATION_ID", None)
-    if configured_id is None:
-        raise CatalogNotConfigured()
+def resolve_storefront_organization():
+    """Resolve the configured target, including an inactive Organization."""
     try:
-        return get_active_organization(configured_id)
-    except CatalogScopeError as exc:
+        return get_primary_organization()
+    except InstallationUninitialized as exc:
         raise CatalogNotConfigured() from exc
+
+
+def get_storefront_organization():
+    organization = resolve_storefront_organization()
+    if organization.status != Organization.STATUS_ACTIVE:
+        raise CatalogNotConfigured()
+    return organization
 
 
 def scoped_products(organization_id, *, active_only=False, physical_only=False):
@@ -76,23 +81,13 @@ def scoped_product_images(organization_id):
 
 
 @contextmanager
-def catalog_write_lock(organization_id):
-    """Lock one Organization for the complete catalog mutation transaction."""
-
-    organization_id = _organization_id(organization_id)
+def catalog_write_transaction(organization_id):
+    """Bound lock waits from the start of a catalog mutation transaction."""
     try:
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT_SECONDS}s'")
-            try:
-                organization = Organization.objects.select_for_update().get(
-                    pk=organization_id
-                )
-            except Organization.DoesNotExist as exc:
-                raise CatalogScopeError(
-                    f"Organization does not exist: {organization_id}"
-                ) from exc
-            yield organization
+            yield
     except DatabaseError as exc:
         if getattr(exc, "__cause__", None) is not None and getattr(
             exc.__cause__, "pgcode", None
@@ -101,3 +96,15 @@ def catalog_write_lock(organization_id):
                 f"catalog Organization {organization_id} is busy"
             ) from exc
         raise
+
+
+@contextmanager
+def catalog_write_lock(organization_id):
+    """Lock one Organization for the complete catalog mutation transaction."""
+    organization_id = _organization_id(organization_id)
+    with catalog_write_transaction(organization_id):
+        try:
+            organization = Organization.objects.select_for_update().get(pk=organization_id)
+        except Organization.DoesNotExist as exc:
+            raise CatalogScopeError(f"Organization does not exist: {organization_id}") from exc
+        yield organization

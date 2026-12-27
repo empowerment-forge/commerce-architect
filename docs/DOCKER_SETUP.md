@@ -363,6 +363,12 @@ docker compose exec web python manage.py makemigrations
 `makemigrations` creates migration instructions from model changes; `migrate`
 applies checked-in migration instructions to PostgreSQL.
 
+A fresh database remains uninitialized after migration. Django and the
+technical health endpoint work in this state. The public storefront description
+and Products API return 503 until the installation has a primary Organization.
+Existing hosted installations follow the
+[OP-03 conversion](development/design/operator-experience/requirements/OP-03.md#one-time-hosted-conversion).
+
 ------------------------------------------------------------------------
 
 # Create an Admin User

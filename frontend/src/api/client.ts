@@ -9,23 +9,30 @@ export type ApiErrorBody = {
 export class ApiError extends Error {
   status: number;
   body: ApiErrorBody;
+  retryAfter: string | null;
 
-  constructor(status: number, body: ApiErrorBody) {
+  constructor(status: number, body: ApiErrorBody, retryAfter: string | null = null) {
     super(body.detail ?? `Request failed with status ${status}`);
     this.name = "ApiError";
     this.status = status;
     this.body = body;
+    this.retryAfter = retryAfter;
   }
 }
 
 type RequestOptions = {
+  acceptJson?: boolean;
+  cache?: RequestCache;
+  expectedStatus?: number;
+  recentAuthentication?: string;
   method?: "GET" | "POST" | "PATCH";
   body?: unknown;
   token?: string | null;
   credentials?: RequestCredentials;
+  signal?: AbortSignal;
 };
 
-export const SESSION_EXPIRED_MESSAGE = "Your session has expired. Please log in again.";
+export const SESSION_EXPIRED_MESSAGE = "Your session has expired. Please sign in again.";
 
 export class SessionExpiredError extends Error {
   constructor() {
@@ -34,23 +41,29 @@ export class SessionExpiredError extends Error {
   }
 }
 
-export type AuthenticatedRequester = <T>(
-  path: string,
-  options?: Omit<RequestOptions, "token" | "credentials">,
-) => Promise<T>;
+type AuthenticatedRequestOptions = Omit<RequestOptions, "token" | "credentials"> & {
+  preserveSessionOnRefreshError?: boolean;
+};
+
+export type AuthenticatedRequester = <T>(path: string, options?: AuthenticatedRequestOptions) => Promise<T>;
 
 type AuthenticatedRequesterOptions = {
   getAccessToken: () => string | null;
   refreshAccessToken: () => Promise<{ access: string }>;
   onAccessToken: (access: string) => void;
   onSessionExpired: () => void;
+  getSessionSignal?: () => AbortSignal;
+  preserveSessionOnRefreshError?: boolean;
 };
 
 export async function apiRequest<T>(
   path: string,
-  { method = "GET", body, token = null, credentials }: RequestOptions = {},
+  { method = "GET", body, token = null, credentials, signal, acceptJson,
+    recentAuthentication, cache, expectedStatus }: RequestOptions = {},
 ): Promise<T> {
   const headers: HeadersInit = {};
+  if (acceptJson) headers.Accept = "application/json";
+  if (recentAuthentication) headers["X-Recent-Authentication"] = recentAuthentication;
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
@@ -63,6 +76,8 @@ export async function apiRequest<T>(
     headers: Object.keys(headers).length ? headers : undefined,
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials,
+    ...(signal && { signal }),
+    ...(cache && { cache }),
   });
 
   let responseBody: unknown;
@@ -71,12 +86,13 @@ export async function apiRequest<T>(
   } catch {
     responseBody = null;
   }
-  if (!response.ok) {
+  if (!response.ok || (expectedStatus !== undefined && response.status !== expectedStatus)) {
     const errorBody =
       responseBody && typeof responseBody === "object"
         ? (responseBody as ApiErrorBody)
         : {};
-    throw new ApiError(response.status, errorBody);
+    const retryAfter = response.status === 429 ? response.headers?.get("Retry-After") : null;
+    throw new ApiError(response.status, errorBody, retryAfter);
   }
   return responseBody as T;
 }
@@ -90,13 +106,16 @@ export function createAuthenticatedRequester({
   refreshAccessToken,
   onAccessToken,
   onSessionExpired,
+  getSessionSignal,
+  preserveSessionOnRefreshError = false,
 }: AuthenticatedRequesterOptions): AuthenticatedRequester {
   let refreshInFlight: Promise<string> | null = null;
 
-  async function refreshOnce(): Promise<string> {
+  async function refreshOnce(sessionSignal?: AbortSignal): Promise<string> {
     if (!refreshInFlight) {
       refreshInFlight = refreshAccessToken()
         .then(({ access }) => {
+          sessionSignal?.throwIfAborted();
           onAccessToken(access);
           return access;
         })
@@ -109,8 +128,13 @@ export function createAuthenticatedRequester({
 
   return async function authenticatedRequest<T>(
     path: string,
-    options: Omit<RequestOptions, "token" | "credentials"> = {},
+    options: AuthenticatedRequestOptions = {},
   ): Promise<T> {
+    const sessionSignal = getSessionSignal?.();
+    const signal = sessionSignal && options?.signal
+      ? AbortSignal.any([sessionSignal, options.signal])
+      : sessionSignal ?? options?.signal;
+    signal?.throwIfAborted();
     const access = getAccessToken();
     if (!access) {
       onSessionExpired();
@@ -118,24 +142,36 @@ export function createAuthenticatedRequester({
     }
 
     try {
-      return await apiRequest<T>(path, { ...options, token: access });
+      const result = await apiRequest<T>(path, { ...options, signal, token: access });
+      signal?.throwIfAborted();
+      return result;
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401) throw error;
     }
 
+    signal?.throwIfAborted();
     let replacementAccess = getAccessToken();
     try {
       if (!replacementAccess || replacementAccess === access) {
-        replacementAccess = await refreshOnce();
+        replacementAccess = await refreshOnce(sessionSignal);
       }
-    } catch {
+    } catch (error) {
+      signal?.throwIfAborted();
+      if ((options.preserveSessionOnRefreshError ?? preserveSessionOnRefreshError)
+        && !(error instanceof ApiError && error.status === 401)) {
+        throw error;
+      }
       onSessionExpired();
       throw new SessionExpiredError();
     }
 
+    signal?.throwIfAborted();
     try {
-      return await apiRequest<T>(path, { ...options, token: replacementAccess });
+      const result = await apiRequest<T>(path, { ...options, signal, token: replacementAccess });
+      signal?.throwIfAborted();
+      return result;
     } catch (error) {
+      signal?.throwIfAborted();
       if (error instanceof ApiError && error.status === 401) {
         onSessionExpired();
         throw new SessionExpiredError();
