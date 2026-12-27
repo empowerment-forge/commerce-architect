@@ -7,3 +7,13 @@ export function getOperatorAccessContext(request: AuthenticatedRequester, signal
     preserveSessionOnRefreshError: true,
   });
 }
+
+export function acceptFirstOwnerInvitation(
+  request: AuthenticatedRequester,
+  invitation: { invitation: string; token: string },
+) {
+  return request<void>("/api/operator/first-owner-invitations/accept/", {
+    method: "POST",
+    body: { ...invitation, confirmed: true },
+  });
+}

@@ -124,13 +124,109 @@ A new environment must provide:
 9. An approved bootstrap-data policy. Migrations do not seed products or create
    privileged users.
 
-Create the first superuser interactively in the backend service after a healthy
-deployment. Never store its password in variables, fixtures, CI, shell history,
-or documentation.
-
 Provisioning is reproducible only when another authorized operator can build the
 images, supply approved configuration, deploy the three runtime tiers, and pass
 the acceptance checks without undocumented provider knowledge.
+
+## Bootstrap a new installation
+
+Use the backend `bootstrap_installation` command after migrating a fresh
+PostgreSQL database. Run it once from the installed source checkout or from a
+one-off container using the exact backend image and the installation's runtime
+settings. Keep public registration and other writers inaccessible until the
+initial transaction commits. Confirm the database target, frontend base URL and
+private email delivery before initialization. Django Admin, persistent media
+storage, Stripe and business capabilities are optional for this workflow.
+
+From the source backend directory, run `python manage.py bootstrap_installation`.
+For Compose, run `docker compose exec web python manage.py bootstrap_installation`
+against the intended installation. A standalone container can run the same
+command with its normal database network and settings. In interactive mode,
+supply the Organization name, technical username and intended first Owner email.
+Enter the dedicated technical password twice at the hidden prompts. The
+installation supervisor holds that password.
+
+For unattended source execution, stream a single password line from the
+approved secret source to stdin. The following example assumes
+`read_bootstrap_secret` is the installation supervisor's approved private
+secret reader.
+
+```sh
+read_bootstrap_secret | python manage.py bootstrap_installation --no-input \
+  --organization-name 'Example Shop' --technical-username 'technical-admin' \
+  --owner-email 'owner@example.com'
+```
+
+For Compose, replace `python manage.py` with
+`docker compose exec -T web python manage.py` in that pipeline. Use stdin without
+a TTY for other container runners too. Keep the password out of arguments,
+service variables, files that are not protected as secrets and shell tracing.
+A matching retry reads no password and does not send another invitation.
+
+The command reports JSON status. Check it separately with
+`python manage.py bootstrap_installation --status`. A submitted message still
+requires the intended person to receive it, register or sign in, verify their
+current email, and explicitly accept the invitation. Reopen the original email
+after verification if the acceptance page lost its in-memory link. After
+accepting, open `/manage` and verify the Organization is available and Product
+Commerce is **Not configured**.
+
+| Exit status | Meaning |
+| --- | --- |
+| `0` | Completed command or read-only status. A pending invitation with submitted mail still awaits Owner acceptance. |
+| `1` | Operational failure. Check the database, migrations or mail configuration and read status before retrying. |
+| `2` | Invalid or missing input. Correct the arguments or password source. |
+| `3` | Conflict, existing installation, or invitation cooldown. Use status to confirm the current state. |
+| `4` | The committed invitation requires attention. Check delivery, expiry and issuing authority. |
+
+The invitation expires after seven days. If mail delivery is failed or unknown,
+check the intended inbox and correct the mail setup. A still-valid link may
+have arrived. If reissue is needed, copy the current `invitation_version` from
+status and run `bootstrap_installation --reissue --invitation-version VERSION`
+through the same backend command. Wait at least 60 seconds from the last
+issuance. Reissue invalidates the prior link and sends to the same address.
+Before acceptance, a supervisor can instead use
+`bootstrap_installation --correct-recipient --invitation-version VERSION --owner-email NEW_ADDRESS`.
+Correction invalidates the previous link and records an audit event. An
+inactive or demoted issuing technical account cannot issue a replacement or
+authorize acceptance. Bootstrap offers no installation reset or ownership
+replacement operation.
+
+The default local console mailer displays links and is rejected by this
+command. Use a private delivery backend or an isolated SMTP test inbox for
+disposable installations. Disable capture of the invitation POST body in
+proxy and application monitoring. Keep invitation links and mail bodies out
+of logs and acceptance evidence.
+
+See the [OP-03 bootstrap packet](development/design/operator-experience/requirements/OP-03-BOOTSTRAP.md)
+for the acceptance checklist and recovery boundaries.
+
+### Verify interrupted bootstrap in a sandbox
+
+Use an explicitly identified disposable PostgreSQL database and a private
+test relay that can pause SMTP submission. Start from a fresh migrated database
+for each interruption and run bootstrap as a one-off process.
+
+1. To interrupt before commit, hold a sandbox-only PostgreSQL `SHARE` table
+   lock on `auth_user` in a separate transaction. Start bootstrap and confirm the
+   intended connection is waiting to write. Cancel that blocked statement in
+   the sandbox, let the command exit, and release the lock. Verify an
+   uninitialized status and an empty inbox before retrying.
+2. To interrupt after commit and before submission, pause the relay before it
+   accepts the message. Confirm bootstrap status shows pending with unknown
+   delivery, then stop the one-off process. Verify retry leaves the installation
+   intact and use explicit reissue after the cooldown.
+3. To interrupt after submission and before its delivery record, pause the
+   relay before its final SMTP acknowledgement. After confirming that the
+   installation committed, hold a sandbox-only `SHARE` table lock on
+   `organizations_firstownerinvitation`. Release the SMTP acknowledgement,
+   confirm the delivery update is blocked, cancel that statement, and release
+   the lock. Verify the link reached the inbox and delivery status is
+   unknown. Accept that link, or reissue and confirm the old link is rejected.
+
+Record redacted status and row counts for each case. Keep credentials and SMTP
+message bodies out of the evidence. Follow the packet's reset and rebuild steps
+only for the identified sandbox resources.
 
 ## CI and artifact validation
 

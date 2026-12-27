@@ -20,6 +20,7 @@ import { KnownEmailResend } from "./components/KnownEmailResend";
 import { PasswordInput } from "./components/PasswordInput";
 import { PasswordRecoveryRequestForm } from "./components/PasswordRecoveryRequestForm";
 import { ResendVerificationForm } from "./components/ResendVerificationForm";
+import { FirstOwnerAcceptancePage } from "./pages/FirstOwnerAcceptancePage";
 import { OperatorWorkspace } from "./pages/OperatorWorkspace";
 import { PublicStorefront } from "./pages/PublicStorefront";
 import { PasswordResetPage } from "./pages/PasswordResetPage";
@@ -519,6 +520,7 @@ function App() {
   }, []);
 
   const management = ["/manage", "/manage/"].includes(window.location.pathname);
+  const ownershipAcceptance = window.location.pathname === "/accept-organization-ownership";
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [restoring, setRestoring] = useState(true);
@@ -561,7 +563,7 @@ function App() {
   const [authenticatedRequest] = useState<AuthenticatedRequester>(() =>
     createAuthenticatedRequester({
       getAccessToken: () => accessTokenRef.current,
-      preserveSessionOnRefreshError: management,
+      preserveSessionOnRefreshError: management || ownershipAcceptance,
       getSessionSignal: () => {
         sessionController.current ??= new AbortController();
         return sessionController.current.signal;
@@ -642,7 +644,7 @@ function App() {
     try {
       setUser(await getCurrentUser(authenticatedRequest));
     } catch (error) {
-      if (management) clearSession();
+      if (management || ownershipAcceptance) clearSession();
       throw error;
     }
     setSessionMessage(null);
@@ -708,6 +710,27 @@ function App() {
           {content}
         </main>
       </>
+    );
+  }
+
+  if (ownershipAcceptance) {
+    return (
+      <FirstOwnerAcceptancePage
+        authPanel={
+          <>
+            {sessionMessage && <p role="alert">{sessionMessage}</p>}
+            <AuthPanel onLogin={completeLogin} />
+          </>
+        }
+        onAccepted={() => {
+          window.history.replaceState(null, "", "/manage");
+          setPublicEntry((entry) => entry + 1);
+        }}
+        onSignOut={logout}
+        request={authenticatedRequest}
+        restoring={restoring || signingOut}
+        user={user}
+      />
     );
   }
 

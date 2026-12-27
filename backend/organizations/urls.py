@@ -1,10 +1,11 @@
 from django.urls import path, re_path
 
 from .capability_views import CapabilityListView, ProductCommerceTransitionView
-from .views import OperatorAccessContextView
+from .views import FirstOwnerAcceptanceView, OperatorAccessContextView
 
 
 urlpatterns = [
+    path("first-owner-invitations/accept/", FirstOwnerAcceptanceView.as_view(), name="first-owner-acceptance"),
     path("access-context/", OperatorAccessContextView.as_view(), name="operator-access-context"),
     re_path(
         r"^organizations/(?P<organization_id>[1-9][0-9]*)/capabilities/$",

@@ -203,3 +203,65 @@ class OrganizationAuditEvent(models.Model):
 
     def __str__(self):
         return f"{self.organization_id}:{self.action}:{self.operation_id}"
+
+
+class InstallationBootstrap(models.Model):
+    """Provenance for an installation initialized by the permanent command."""
+
+    installation = models.OneToOneField(
+        InstallationConfiguration, primary_key=True, on_delete=models.PROTECT
+    )
+    technical_user = models.ForeignKey(
+        "auth.User", on_delete=models.PROTECT, related_name="+"
+    )
+    original_organization_name = models.CharField(max_length=255)
+    original_technical_username = models.CharField(max_length=150)
+    original_recipient = models.EmailField()
+    recipient = models.EmailField()
+
+
+class FirstOwnerInvitation(models.Model):
+    class Delivery(models.TextChoices):
+        UNKNOWN = "unknown"
+        FAILED = "failed"
+        SUBMITTED = "submitted"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    bootstrap = models.ForeignKey(
+        InstallationBootstrap, on_delete=models.PROTECT, related_name="invitations"
+    )
+    token_digest = models.CharField(max_length=64, blank=True)
+    issued_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True)
+    superseded_at = models.DateTimeField(null=True)
+    delivery = models.CharField(
+        max_length=9, choices=Delivery.choices, default=Delivery.UNKNOWN
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["bootstrap"],
+                condition=models.Q(consumed_at__isnull=True, superseded_at__isnull=True),
+                name="bootstrap_one_pending_owner_invitation",
+            ),
+            models.UniqueConstraint(
+                fields=["bootstrap"],
+                condition=models.Q(consumed_at__isnull=False),
+                name="bootstrap_one_accepted_owner_invitation",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(consumed_at__isnull=True, superseded_at__isnull=True)
+                    & ~models.Q(token_digest="")
+                ) | (
+                    models.Q(token_digest="")
+                    & (
+                        models.Q(consumed_at__isnull=False, superseded_at__isnull=True)
+                        | models.Q(consumed_at__isnull=True, superseded_at__isnull=False)
+                    )
+                ),
+                name="bootstrap_owner_invitation_valid_state",
+            ),
+        ]
