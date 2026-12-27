@@ -57,11 +57,11 @@ Every release must run `python manage.py migrate --noinput` before activating
 the new backend. Migration failure must prevent activation. `GET /health/`
 returns 503 when PostgreSQL is unavailable and should gate backend readiness.
 
-For the one-time OP-03 conversion of existing hosted installations, complete the
-secure backup and recovery checks and configure the blocking Railway pre-deploy
-command before merging to `develop` or promoting to production. Follow the
-[OP-03 Railway rollout](development/design/operator-experience/requirements/OP-03.md#railway-rollout).
-Fresh databases apply the schema and start uninitialized.
+Set the Railway backend pre-deploy command to `python manage.py migrate --noinput`
+in both development and production. Existing installations use the primary
+Organization stored in `InstallationConfiguration`. Fresh databases apply the
+schema and start uninitialized. The completed one-time conversion is recorded
+in the [OP-03 design](development/design/operator-experience/requirements/OP-03.md#railway-rollout).
 
 ### Database
 
@@ -297,6 +297,15 @@ For any provider:
 Never assume rolling back an application image reverses a database migration.
 Before rollback, confirm schema compatibility and identify the last known-good
 digests. Prefer a forward fix when compatibility is unknown.
+
+The accepted OP-03 artifact pair from commit `7b4875fd57b70c880fc7e6d7e5c6280ad8140c77`
+is the rollback baseline for the cleanup in development and production. Use the
+backend and frontend digests in the [OP-03 production release record](https://github.com/empowerment-forge/commerce-architect/pull/174).
+Redeploy those digests with current environment settings, the migration-only
+pre-deploy command and the existing database. Railway's historical deployment
+snapshots can restore the temporary conversion settings. For this rollback,
+deploy the pinned images under the current settings and verify the persisted
+primary association, health and expected public storefront state.
 
 ## Deployment acceptance
 

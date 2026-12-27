@@ -10,7 +10,7 @@ For procedures see [local setup](../../DOCKER_SETUP.md), [frontend setup](../../
 - Traditional configuration files are a valid future option for non-secret technical settings. Environment variables and secret stores remain appropriate for secrets, credentials and externally injected infrastructure settings.
 - Store persistent installation identity and business configuration in PostgreSQL. Installation tooling should generate, derive or obtain configuration automatically where practical, while preserving intentional overrides.
 - Preserve the existing semantics and validation of `AUTH_FRONTEND_BASE_URL` and `MEDIA_PUBLIC_BASE_URL` as configurable base URLs, and of `DJANGO_ALLOWED_HOSTS` and `DJANGO_CSRF_TRUSTED_ORIGINS` as configurable collections. Preserve comma-separated collection parsing and existing deployment checks. Defaults must not turn any of these inputs into hard constants or reduce a collection to a single value.
-- Defer configuration file support and unrelated environment variable changes. `STOREFRONT_ORGANIZATION_ID` is the sole application environment variable retirement authorized in this packet.
+- Defer configuration file support and unrelated environment variable changes.
 
 ## Reading the inventory
 
@@ -60,9 +60,12 @@ Source of truth for parsing and startup checks is [Django settings](../../../bac
 
 ### Catalog and installation
 
+Installation identity comes from the primary Organization association in
+`InstallationConfiguration`. See [Build and Deploy](../../BUILD_DEPLOY.md#backend)
+for the current migration procedure.
+
 | Exact name | Requirement, origin and safe default | Purpose, consumer and validation | Sensitivity and lifecycle |
 | --- | --- | --- | --- |
-| `STOREFRONT_ORGANIZATION_ID` | Required only by the temporary `import_legacy_installation_configuration` command for an existing deployment. | The importer requires a positive integer identifying the existing primary Organization, including an inactive one. Normal runtime reads the persisted association. | Internal metadata. Retain the hosted value during conversion and until acceptance and rollback verification. [OP-03 conversion](operator-experience/requirements/OP-03.md#one-time-hosted-conversion) |
 | `CATALOG_PORTABILITY_ENABLED` | Optional, defaulted false. Implementer deliberately enables for authorized operations. | Catalog portability management command guard. Validate boolean and command access. | Non-secret control. Scope to environments and operations that require it. |
 | `CATALOG_ALLOW_DESTRUCTIVE_RESET` | Optional, defaulted false. Implementer enables only for an authorized development purge. | Catalog purge policy. Boolean plus development-mode, explicit operation confirmation and catalog safety checks. See [Catalog Portability](../../CATALOG_PORTABILITY.md). | Non-secret sensitive control. Disable after the operation and keep off in production. |
 
@@ -154,4 +157,7 @@ The inventory records opportunities for later tooling without changing today's c
 
 `OPERATOR_RECENT_AUTHENTICATION_SECONDS` and derived settings such as `IS_PRODUCTION` are Python settings with no environment input at this baseline. Workflow contexts such as `github.actor`, and inputs passed to health scripts as arguments are also outside the application variable contract.
 
-For the hosted conversion, independently verify each environment's variables and references and secure a recoverable backup before changing its backend deployment. The inventory is based on tracked files. Keep live values and recovery material in restricted storage and out of acceptance evidence. Follow the backup, pre-deploy, rollback and retirement sequence in [OP-03](operator-experience/requirements/OP-03.md#railway-rollout).
+Independently verify each environment's variables and references before changing
+its backend deployment. Keep live values and recovery material in restricted
+storage and out of acceptance evidence. See [Build and Deploy](../../BUILD_DEPLOY.md#deployment-sequence)
+for deployment and rollback procedures.
