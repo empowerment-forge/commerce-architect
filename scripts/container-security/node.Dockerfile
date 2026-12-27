@@ -7,6 +7,6 @@ RUN npm ci --prefix /opt/commerce-npm-security --ignore-scripts --no-audit --no-
     && bundled="$(npm root -g)/npm/node_modules/tar" \
     && test -f "$bundled/package.json" \
     && rm -rf "$bundled" \
-    && ln -s /opt/commerce-npm-security/node_modules/tar "$bundled" \
+    && mv /opt/commerce-npm-security/node_modules/tar "$bundled" \
     && node /opt/commerce-npm-security/patch-pacote.cjs "$(npm root -g)" \
     && npm --version

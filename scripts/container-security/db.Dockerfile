@@ -7,4 +7,7 @@ RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOBIN=/out \
 
 FROM docker.io/library/postgres:16
 COPY --from=gosu-build /out/gosu /usr/local/bin/gosu
-RUN gosu --version && gosu postgres id -u
+# Compose uses local PostgreSQL without TLS. Remove the unused image-generated
+# fallback certificate and key rather than suppressing the secret finding.
+RUN rm -f /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem \
+    && gosu --version && gosu postgres id -u

@@ -99,7 +99,10 @@ def scan(args, directory, key, artifact):
                            for item in target.get("Vulnerabilities", [])]
         artifact["findings"] = {level: sum(item["Severity"] == level for item in vulnerabilities)
                                 for level in ("CRITICAL", "HIGH")}
-        print(f"{key}: {artifact['findings']} (scan exit {result.returncode})", flush=True)
+        artifact["secret_findings"] = sum(len(target.get("Secrets", []))
+                                          for target in results["Results"] or [])
+        print(f"{key}: {artifact['findings']}, secrets: {artifact['secret_findings']} "
+              f"(scan exit {result.returncode})", flush=True)
         return result.returncode == 0
 
 
@@ -192,6 +195,8 @@ def compose_snapshot(source):
         project = labels.get("com.docker.compose.project")
         if not project or Path(labels.get("com.docker.compose.project.working_dir", "/")) != source:
             raise ValueError(f"{name} does not belong to the requested Compose checkout.")
+        if not state["State"]["Running"]:
+            raise ValueError(f"{name} is not running.")
         mounts = sorted((m["Type"], m["Source"], m["Destination"]) for m in state["Mounts"])
         snapshot[service] = (project, state["Image"], mounts)
     if len({entry[0] for entry in snapshot.values()}) != 1:
@@ -217,6 +222,12 @@ def activate(source, override, artifacts, before):
                         "postgres", "--version").split()[2].split(".")[0]
     if old_major != new_major:
         raise ValueError("PostgreSQL major version changed. A separate upgrade is required.")
+    if before["db"][1] != artifacts["db"]["id"]:
+        tls = capture("podman", "exec", CONTAINERS["db"], "sh", "-ec",
+                      'psql -XAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" '
+                      '-c "SHOW ssl; SHOW ssl_key_file; SHOW ssl_cert_file;"')
+        if tls.splitlines()[0] == "on" and "ssl-cert-snakeoil" in tls:
+            raise ValueError("Local PostgreSQL uses the fallback TLS key. Configure its replacement before activation.")
     compose = ("podman-compose", "-p", before["web"][0], "-f", str(source / "docker-compose.yml"),
                "-f", str(override), "up", "-d", "--no-build", "--pull", "never",
                "--no-deps", "--force-recreate")

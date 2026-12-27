@@ -115,9 +115,11 @@ and PostgreSQL artifacts. Tests use a separate disposable database and
 network. Existing Podman resources and caches are kept for other workflows.
 A failed scan or test returns nonzero. The refresh currently rebuilds the
 local PostgreSQL image's upstream `gosu` with a patched Go toolchain and
-replaces npm's bundled `tar` with a checksum-locked fixed version in the
-local Node image. Review these two local Dockerfiles when upstream images
-ship the fixes.
+removes the unused fallback TLS key. It also replaces npm's bundled `tar`
+with a checksum-locked fixed version and adapts npm's extraction call for
+that version. Review these local Dockerfiles when upstream images ship the
+fixes. A PostgreSQL configuration that uses the fallback TLS key must
+provide a replacement before activation.
 
 Use `refresh --activate` to update an existing running Podman Compose project
 after both gates pass. It checks the project, checkout, mounted paths and
@@ -170,10 +172,11 @@ With Docker Compose:
 docker compose up --build -d
 ```
 
-`up` creates and starts the services. `--build` builds the Django and frontend
-development images, and `-d` leaves all three services running in the
-background. The command also pulls PostgreSQL 16 when needed, creates the
-internal network, and creates or reuses the named volumes.
+Compose creates the internal network and creates or reuses the named volumes.
+The Podman command starts the exact images from the successful refresh. The
+Docker command builds the development images and pulls PostgreSQL 16 when
+needed. For a security-sensitive Docker build, refresh the bases, bypass the
+build cache, and validate the exact resulting images with the shared policy.
 
 Open the applications at:
 
