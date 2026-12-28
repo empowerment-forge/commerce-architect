@@ -1,25 +1,40 @@
-import { apiRequest } from "./client";
+import { ApiError, apiRequest } from "./client";
 import { PRODUCT_LIST_PATH } from "./products";
 
 const sectionPath = /^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/?$/;
 
-type StorefrontDescription = {
-  showProducts: boolean;
-};
+type InstallationDescription =
+  | { setupPending: true }
+  | { setupPending: false; showProducts: boolean };
 
-export async function getStorefrontDescription(signal: AbortSignal): Promise<StorefrontDescription> {
-  const description = await apiRequest<unknown>("/api/storefront/description/", {
-    acceptJson: true,
-    cache: "no-store",
-    credentials: "omit",
-    expectedStatus: 200,
-    signal,
-  });
+export async function getInstallationDescription(signal: AbortSignal): Promise<InstallationDescription> {
+  let description: unknown;
+  try {
+    description = await apiRequest<unknown>("/api/installation/description/", {
+      acceptJson: true,
+      cache: "no-store",
+      credentials: "omit",
+      expectedStatus: 200,
+      signal,
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 503 && error.body.code === "installation_uninitialized") {
+      return { setupPending: true };
+    }
+    throw error;
+  }
 
   if (!description || typeof description !== "object" || !("sections" in description)
     || !Array.isArray(description.sections)) {
-    throw new Error("Invalid storefront description");
+    throw new Error("Invalid installation description");
   }
+  if ("setup_pending" in description) {
+    if (description.setup_pending !== true || description.sections.length !== 0) {
+      throw new Error("Invalid pending installation description");
+    }
+    return { setupPending: true };
+  }
+
   let showProducts = false;
   for (const section of description.sections) {
     if (!section || typeof section !== "object" || Array.isArray(section)
@@ -34,5 +49,5 @@ export async function getStorefrontDescription(signal: AbortSignal): Promise<Sto
       showProducts = true;
     }
   }
-  return { showProducts };
+  return { setupPending: false, showProducts };
 }

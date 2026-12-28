@@ -9,6 +9,11 @@ application cause. PR #178 includes the revised behavior below. Independent
 acceptance is pending for the revised candidate. The [installation configuration
 foundation](OP-03.md), hosted conversion and legacy cleanup are complete.
 
+Independent acceptance of candidate `f7e8aee` confirmed sandbox reset,
+deployment, HTTP 200 health and the uninitialized 503 contract. The follow-up
+promotes `/api/installation/description/` and adds an intentional public
+setup page before the first Owner accepts.
+
 ## Required outcome
 
 An authorized installation supervisor can initialize a migrated installation
@@ -233,7 +238,8 @@ bounded inputs and generic invalid-invitation responses.
 
 Management loads the existing OP-05 access context and shows Product Commerce
 **Not configured**. OP-06 retains its permissions and recent-authentication
-requirements. Public presentation stays empty with zero capabilities. See
+requirements. After ownership acceptance, the public page resumes its normal
+shell with no Products section when zero capabilities are configured. See
 [OP-05](OP-05.md), [OP-06](OP-06.md) and [OP-07](OP-07.md).
 
 ## Failure and retry contract
@@ -255,7 +261,7 @@ requirements. Public presentation stays empty with zero capabilities. See
 | 1. Inspect state before input | `backend/organizations/management/commands/bootstrap_installation.py`, `organizations/bootstrap.py` and `test_installation_bootstrap.py`. Assert no input, password read, mail setup or mutation for initialized interactive pending, accepted, expired, failed or unknown-delivery states. Assert current versus original contact/name reporting, existing installation and inconsistent state, JSON/version/exit compatibility, conflicting unattended inputs, stale recovery versions and initialization races. |
 | 2. Add preview and transactional redemption | `organizations/{bootstrap,views,urls,audit}.py`, `accounts/{services,serializers,views,throttling}.py` and throttling settings. Cover valid preview and fixed recipient, anonymous scanner/GET/preview safety, missing confirmation, malformed and invalid credentials, expiry, supersession, replay, wrong identity, revoked session, issuer ineligibility and changed email. Inject write and audit failures and assert full rollback and no authenticated response. Race redemption with itself, recovery, and identity creation or email change. Test the existing scoped and per-account limits and replay after a lost success response. |
 | 3. Wire the onboarding page and session | `frontend/src/pages/FirstOwnerAcceptancePage.tsx`, `App.tsx`, `api/operator.ts` and auth API/session integration. Verify fragment cleanup, no automatic submission, fixed email, password validation, existing-account continuation and direct Management navigation. Verify normal login, refresh, logout and session revocation behavior. Keep public registration fields, separate verification mail, sign-in enforcement, resend and recovery regression coverage. |
-| 4. Correct the public error contract | [OP-03 foundation](OP-03.md#public-site-and-installation-boundary) tracks public endpoints, frontend and smoke consumers. Verify exact uninitialized bodies, inactive/hidden/eligible distinctions, normal server errors for lookup failures and zero-capability rendering without a Products request. |
+| 4. Describe installation readiness | [OP-03 foundation](OP-03.md#public-site-and-installation-boundary) tracks public endpoints, frontend and smoke consumers. Verify canonical routing and the compatibility alias, both intentional setup states, genuine errors, and normal zero-capability rendering after acceptance. |
 | 5. Validate and publish the candidate | Run PostgreSQL, frontend, OP-01–OP-07 and exact-image regression checks through the existing feature workflow. Publish the verified immutable backend/frontend pair for the pinned source SHA through existing CI, then use the recorded digests for independently authorized sandbox acceptance. Update the supported source/container procedure in [Build and Deploy](../../../../BUILD_DEPLOY.md). |
 
 Retain the existing singleton, bootstrap, invitation and email verification
@@ -275,9 +281,15 @@ and source SHA. Railway is the reference environment.
    origin. Apply migrations, prove empty application state, and verify public
    DNS and HTTPS and technical health independently. Both description and
    Products must return the exact uninitialized 503 body before bootstrap.
+   Visit the public root and verify **Commerce Architect**, **Coming soon**,
+   and **This site is currently being prepared.** Verify there are no ordinary
+   account links, development subtitle, storefront error or retry button.
 2. Bootstrap interactively from the backend image. Verify one technical
    administrator, one primary Organization, one outstanding invitation, one
-   delivered email and no memberships or capability state. Repeat ordinary
+   delivered email and no memberships or capability state. Verify the
+   canonical description returns 200 with `{"sections":[],"setup_pending":true}`,
+   the compatibility alias matches, and the public page still shows the
+   neutral setup view without a Products request. Repeat ordinary
    interactive invocation with no input and compare stored state, mail and
    audit counts. Check read-only JSON with version and conflicting unattended
    inputs. Verify correct guidance against expired, failed and unknown
@@ -292,7 +304,9 @@ and source SHA. Railway is the reference environment.
    Verify the Owner lacks technical privileges and the technical account lacks
    Management access. Expect **Not configured**, public description 200 with
    `{"sections":[]}`, no browser Products fetch and direct Products 404
-   `storefront_section_unavailable`. Rerun interactive bootstrap after
+   `storefront_section_unavailable`. Reopen the public site and confirm normal
+   presentation returns and the setup copy disappears. Verify that a genuine
+   description failure still shows the error and retry. Rerun interactive bootstrap after
    acceptance and verify current Owner contact and zero changes.
 4. On a separate clean run, use an existing account with the invited address.
    Verify ordinary authentication and verified-email enforcement, wrong-account

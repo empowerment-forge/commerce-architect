@@ -19,7 +19,7 @@ from tests.test_product_commerce_capability import ABSENT, DISABLED, ENABLED, SH
 from tests.test_operator_reauthentication import authenticated_client
 
 
-DESCRIPTION = "/api/storefront/description/"
+DESCRIPTION = "/api/installation/description/"
 PRODUCTS = "/api/products/"
 EMPTY = {"sections": []}
 VISIBLE = {"sections": [{"type": "product_commerce", "data_url": PRODUCTS}]}
@@ -146,7 +146,7 @@ def test_protocol_errors_and_options_do_not_read_eligibility(client, monkeypatch
     def unexpected_lookup(*args, **kwargs):
         pytest.fail("Protocol or credentials error attempted a storefront lookup")
 
-    monkeypatch.setattr("storefront.views.evaluate_storefront", unexpected_lookup)
+    monkeypatch.setattr("storefront.views.resolve_public_organization", unexpected_lookup)
     monkeypatch.setattr("catalog.views.evaluate_storefront", unexpected_lookup)
     for response, status in (
         (client.get(path, HTTP_ACCEPT="text/html"), 406),

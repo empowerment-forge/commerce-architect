@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from storefront_smoke import SmokeFailure, verify_storefront
 
-DESCRIPTION = "/api/storefront/description/"
+DESCRIPTION = "/api/installation/description/"
 PRODUCTS = "/api/products/"
 ELIGIBLE = {"sections": [{"type": "product_commerce", "data_url": PRODUCTS}]}
 HIDDEN = {"sections": []}

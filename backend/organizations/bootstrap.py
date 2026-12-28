@@ -223,6 +223,16 @@ def _current_invitation(record):
     return record.invitations.filter(superseded_at__isnull=True)
 
 
+def first_owner_pending(organization):
+    record = InstallationBootstrap.objects.filter(installation__primary_organization=organization).first()
+    if record is None:
+        # Existing installations can predate permanent bootstrap.
+        return False
+    # Expiry and delivery failures still await ownership. An inconsistent
+    # invitation history should surface as a server error.
+    return _current_invitation(record).get().consumed_at is None
+
+
 def bootstrap_status(*, include_contacts=False):
     record = _bootstrap_record()
     if record is None:

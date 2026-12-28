@@ -56,7 +56,7 @@ function mockSession({
           is_configured_storefront: false, actions: [],
         }],
       });
-      case "/api/storefront/description/": return reply({ sections: [] });
+      case "/api/installation/description/": return reply({ sections: [] });
       default: throw new Error("Unexpected request: " + String(input));
     }
   });
@@ -162,7 +162,7 @@ describe("Management at /manage", () => {
     expect(screen.queryByRole("navigation", { name: "Management areas" })).not.toBeInTheDocument();
     expect(screen.queryByText("Harbor")).not.toBeInTheDocument();
     expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/products/");
-    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/storefront/description/");
+    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/installation/description/");
     expect(window.location.pathname).toBe("/manage");
 
     await act(() => pending.resolve(reply({ code: "operator_not_authorized" }, 403)));
@@ -282,7 +282,7 @@ describe("Management at /manage", () => {
     expect(window.location.pathname).toBe("/manage");
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
     expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/products/");
-    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/storefront/description/");
+    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/installation/description/");
   });
 
   it("offers retry when token refresh is temporarily unavailable", async () => {

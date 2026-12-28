@@ -379,11 +379,39 @@ def test_acceptance_is_transactional_and_management_requires_no_capabilities(iss
     }
     technical = InstallationBootstrap.objects.get().technical_user
     assert client_for(technical).get(access_url).status_code == 403
-    assert client.get("/api/storefront/description/").json() == {"sections": []}
+    assert client.get("/api/installation/description/").json() == {"sections": []}
     assert client.get("/api/products/").status_code == 404
     assert set(OrganizationAuditEvent.objects.filter(actor=user).values_list("action", flat=True)) == {
         "organization.first_owner_invitation.accepted", "organization.membership.created",
     }
+
+
+@pytest.mark.parametrize("delivery,expired", [("submitted", False), ("failed", False), ("submitted", True)])
+def test_public_description_reports_setup_until_ownership_is_accepted(issued, delivery, expired):
+    invitation = FirstOwnerInvitation.objects.get(pk=issued.invitation_id)
+    invitation.delivery = delivery
+    if expired:
+        invitation.expires_at = timezone.now() - timedelta(seconds=1)
+    invitation.save()
+    client = APIClient()
+    for path in ("/api/installation/description/", "/api/storefront/description/"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.json() == {"sections": [], "setup_pending": True}
+        assert response["Cache-Control"] == "private, no-store"
+    assert client.get("/api/products/").status_code == 404
+    assert not OrganizationMembership.objects.exists()
+    if not expired:
+        assert post(client_for(owner()), issued).status_code == 204
+        assert client.get("/api/installation/description/").json() == {"sections": []}
+
+
+def test_inconsistent_bootstrap_state_does_not_look_like_setup(issued):
+    FirstOwnerInvitation.objects.all().delete()
+    client = APIClient(raise_request_exception=False)
+    response = client.get("/api/installation/description/")
+    assert response.status_code == 500
+    assert response["Cache-Control"] == "private, no-store"
 
 
 def test_acceptance_throttle_and_concurrent_double_submission(issued):

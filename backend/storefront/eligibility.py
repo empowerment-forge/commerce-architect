@@ -24,13 +24,23 @@ class StorefrontEligibility:
     organization_id: int | None = None
 
 
-def evaluate_storefront() -> StorefrontEligibility:
+def resolve_public_organization():
     try:
         organization = get_primary_organization()
     except InstallationUninitialized:
         logger.warning("Installation configuration is uninitialized.")
-        return StorefrontEligibility(StorefrontState.UNAVAILABLE)
+        return None
+    return organization
 
+
+def evaluate_storefront() -> StorefrontEligibility:
+    organization = resolve_public_organization()
+    if organization is None:
+        return StorefrontEligibility(StorefrontState.UNAVAILABLE)
+    return evaluate_product_commerce(organization)
+
+
+def evaluate_product_commerce(organization: Organization) -> StorefrontEligibility:
     if organization.status != Organization.STATUS_ACTIVE:
         return StorefrontEligibility(StorefrontState.INACTIVE)
     if capabilities.PRODUCT_COMMERCE.installed:

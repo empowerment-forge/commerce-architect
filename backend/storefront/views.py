@@ -4,7 +4,9 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .eligibility import StorefrontState, evaluate_storefront
+from organizations.bootstrap import first_owner_pending
+
+from .eligibility import StorefrontState, evaluate_product_commerce, resolve_public_organization
 
 
 def installation_uninitialized():
@@ -40,12 +42,14 @@ class PublicStorefrontView(APIView):
     content_negotiation_class = PublicContentNegotiation
 
 
-class StorefrontDescriptionView(PublicStorefrontView):
+class InstallationDescriptionView(PublicStorefrontView):
     def get(self, request):
-        eligibility = evaluate_storefront()
-        if eligibility.state is StorefrontState.UNAVAILABLE:
+        organization = resolve_public_organization()
+        if organization is None:
             return installation_uninitialized()
+        if first_owner_pending(organization):
+            return Response({"sections": [], "setup_pending": True})
         sections = []
-        if eligibility.state is StorefrontState.ELIGIBLE:
+        if evaluate_product_commerce(organization).state is StorefrontState.ELIGIBLE:
             sections.append({"type": "product_commerce", "data_url": "/api/products/"})
         return Response({"sections": sections})

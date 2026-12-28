@@ -781,15 +781,15 @@ function App() {
   const publicPanelVisible = !restoring && !signingOut && visiblePanel !== null;
   const authPanelOpen = publicPanelVisible && visiblePanel === "auth" && !user && !accessToken;
 
-  return (
+  const renderPublicShell = (showControls: boolean) => (
     <>
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-start justify-between gap-4 px-4 py-5 sm:px-6">
           <div>
             <h1 className="text-2xl font-bold">Commerce Architect</h1>
-            <p className="mt-1 text-sm text-slate-600">Authentication and catalog development surface</p>
+            {showControls && <p className="mt-1 text-sm text-slate-600">Authentication and catalog development surface</p>}
           </div>
-          {!restoring && !signingOut && (
+          {showControls && !restoring && !signingOut && (
             user && accessToken ? (
               <button
                 aria-expanded={visiblePanel === "account"}
@@ -820,7 +820,7 @@ function App() {
           )}
         </div>
       </header>
-      {managementDenied && (
+      {showControls && managementDenied && (
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 pt-5 sm:px-6">
           <p className="text-sm text-slate-700" role="alert">You do not have access to the management workspace.</p>
           <button
@@ -832,7 +832,7 @@ function App() {
           </button>
         </div>
       )}
-      <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6" hidden={!publicPanelVisible}>
+      {showControls && <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6" hidden={!publicPanelVisible}>
         {publicPanelVisible && sessionMessage && (
           <p
             className={`mb-4 text-sm ${sessionMessageSuccess ? "text-emerald-700" : "text-red-700"}`}
@@ -855,10 +855,11 @@ function App() {
         <div hidden={!authPanelOpen} id="public-auth-panel">
           {authPanelOpen && <AuthPanel onClose={closeAuthPanel} onLogin={completeLogin} />}
         </div>
-      </main>
-      <PublicStorefront key={publicEntry} />
+      </main>}
     </>
   );
+
+  return <PublicStorefront key={publicEntry} renderShell={renderPublicShell} />;
 }
 
 export default App;

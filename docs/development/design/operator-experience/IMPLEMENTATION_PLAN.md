@@ -401,7 +401,9 @@ storefront composition service within the modular monolith, `backend/config/urls
 `frontend/src/types/storefront.ts`, new `frontend/src/pages/StorefrontPage.tsx`,
 `frontend/src/pages/ProductListPage.tsx`, `frontend/src/App.tsx`, and tests.
 
-Add `GET /api/storefront/description/` with a small public representation:
+The current canonical route is `GET /api/installation/description/`. See
+[OP-03](requirements/OP-03.md#public-site-and-installation-boundary) for setup
+readiness and compatibility. The normal description has this representation:
 
 ```json
 {

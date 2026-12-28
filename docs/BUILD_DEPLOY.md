@@ -445,7 +445,7 @@ From an authorized client, verify:
 | --- | --- |
 | `GET /` | 200 frontend |
 | `GET /a-client-route` | 200 SPA fallback |
-| `GET /api/storefront/description/` and `GET /api/products/` | Verify the approved public state through the frontend proxy. An active primary returns 200/200 when shown and 200/404 when hidden. An inactive primary returns 200/503. An uninitialized installation returns 503/503 with `installation_uninitialized`. |
+| `GET /api/installation/description/` and `GET /api/products/` | Verify the approved public state through the frontend proxy. An active primary returns 200/200 when shown and 200/404 when hidden. An inactive primary returns 200/503. An uninitialized installation returns 503/503 with `installation_uninitialized`. A pending first Owner returns 200 with `setup_pending: true` and empty sections. The old description path is a temporary alias. |
 | `GET /api/auth/me/` without credentials | 401 |
 | `GET /api/` | 404; no API index exists |
 | `GET /admin/` | redirect to login |
