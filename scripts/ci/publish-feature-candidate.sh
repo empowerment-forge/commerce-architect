@@ -29,6 +29,18 @@ publish_candidate_pair() {
   [[ -n $backend_digest && -n $frontend_digest &&
      $backend_digest == "$verified_backend" && $frontend_digest == "$verified_frontend" ]]
 
+  if [[ -n ${FEATURE_CANDIDATE_RECEIPT:-} ]]; then
+    jq -n --arg sha "$IMAGE_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+      --arg backend "$BACKEND_IMAGE@$backend_digest" --arg backend_id "$BACKEND_ID" \
+      --arg frontend "$FRONTEND_IMAGE@$frontend_digest" --arg frontend_id "$FRONTEND_ID" \
+      '{
+        schema: "commerce-architect-feature-candidate/v1",
+        source_sha: $sha, run_id: ($run | tonumber), run_attempt: ($attempt | tonumber),
+        backend: {image: $backend, image_id: $backend_id},
+        frontend: {image: $frontend, image_id: $frontend_id}
+      }' > "$FEATURE_CANDIDATE_RECEIPT"
+  fi
+
   {
     printf '## Feature candidate ready for manual Railway sandbox installation\n\n'
     printf 'Feature commit `%s`\n\n' "$IMAGE_SHA"
