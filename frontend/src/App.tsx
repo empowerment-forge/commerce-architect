@@ -14,6 +14,7 @@ import {
 } from "./api/auth";
 import type { AuthUser } from "./api/auth";
 import { getOperatorAccessContext } from "./api/operator";
+import { getInstallationDescription } from "./api/storefront";
 import { ApiError, createAuthenticatedRequester, SessionExpiredError, SESSION_EXPIRED_MESSAGE } from "./api/client";
 import type { AuthenticatedRequester } from "./api/client";
 import { KnownEmailResend } from "./components/KnownEmailResend";
@@ -505,6 +506,47 @@ function ManageBusinessLink({ request }: { request: AuthenticatedRequester }) {
   ) : null;
 }
 
+function ManagementReadiness({ children, renderPage }: {
+  children: ReactNode;
+  renderPage: (content: ReactNode) => ReactNode;
+}) {
+  const [readiness, setReadiness] = useState<"loading" | "uninitialized" | "ready" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getInstallationDescription(controller.signal)
+      .then((description) => {
+        if (!controller.signal.aborted) {
+          setReadiness(description.setupPending && description.uninitialized ? "uninitialized" : "ready");
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setReadiness("error");
+      });
+    return () => controller.abort();
+  }, [attempt]);
+
+  if (readiness === "ready") return children;
+  if (readiness === "loading") return renderPage(<p role="status">Checking installation readiness…</p>);
+  if (readiness === "uninitialized") return renderPage(<p>This site is currently being prepared.</p>);
+  return renderPage(
+    <div className="space-y-3">
+      <p role="alert">Management is temporarily unavailable. Try again.</p>
+      <button
+        className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
+        onClick={() => {
+          setReadiness("loading");
+          setAttempt((value) => value + 1);
+        }}
+        type="button"
+      >
+        Try again
+      </button>
+    </div>,
+  );
+}
+
 function App() {
   const [publicEntry, setPublicEntry] = useState(0);
   useLayoutEffect(() => {
@@ -736,7 +778,7 @@ function App() {
     );
   }
 
-  if (management) {
+  function managementContent() {
     if (restoring || signingOut) {
       return renderManagementPage(<p role="status">{restoring ? "Restoring your session…" : "Signing out…"}</p>);
     }
@@ -776,6 +818,10 @@ function App() {
       );
     }
     return renderManagementPage(<AuthPanel onLogin={completeLogin} operator />);
+  }
+
+  if (management) {
+    return <ManagementReadiness renderPage={renderManagementPage}>{managementContent()}</ManagementReadiness>;
   }
 
   const publicPanelVisible = !restoring && !signingOut && visiblePanel !== null;

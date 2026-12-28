@@ -247,9 +247,9 @@ class RailwaySafety(unittest.TestCase):
             "serviceId": TARGET.services["frontend"][0], "serviceName": TARGET.services["backend"][1],
         }
         with patch.object(reset, "railway", return_value={"serviceInstance": backend}):
-            with self.assertRaisesRegex(reset.ResetError, "pinned sandbox identity"):
+            with self.assertRaisesRegex(reset.ResetError, "pinned service identity"):
                 reset.instance(TARGET, "backend")
-        with self.assertRaisesRegex(reset.ResetError, "outside the exact sandbox"):
+        with self.assertRaisesRegex(reset.ResetError, "outside the exact configured target"):
             reset.checked_deployment(TARGET, {**row("backend"), "environmentId": "development"}, "backend")
 
     def test_configured_ids_are_passed_to_ssh_and_deployment_lookup(self):

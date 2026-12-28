@@ -285,7 +285,8 @@ it.each([
   let descriptions = 0;
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => {
     if (path === descriptionPath) {
-      if (descriptions++ > 0) return fresh.promise;
+      if (descriptions === 2) return fresh.promise;
+      if (descriptions++ === 1) return reply(hidden);
       return stage === descriptionPath ? old.promise : reply(eligible);
     }
     if (path === productsPath) return old.promise;
@@ -312,7 +313,8 @@ it.each([
   fresh.resolve(reply(hidden));
   await waitFor(() => expect(screen.queryByText("Loading storefront…")).not.toBeInTheDocument());
   expect(publicPaths(fetch)).toEqual(stage === descriptionPath
-    ? [descriptionPath, descriptionPath] : [descriptionPath, productsPath, descriptionPath]);
+    ? [descriptionPath, descriptionPath, descriptionPath]
+    : [descriptionPath, productsPath, descriptionPath, descriptionPath]);
 });
 
 it("revalidates a BFCache-restored public document and clears its prior Products", async () => {
@@ -338,7 +340,7 @@ it("revalidates a BFCache-restored public document and clears its prior Products
   expect(publicPaths(fetch)).toEqual([descriptionPath, productsPath, descriptionPath]);
 });
 
-it.each(["/manage", "/verify-email", "/reset-password", "/accept-organization-ownership"])("makes no public reads from %s", async (route) => {
+it.each(["/verify-email", "/reset-password", "/accept-organization-ownership"])("makes no public reads from %s", async (route) => {
   window.history.replaceState({}, "", route);
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => reply({}, 401));
   render(<App />);

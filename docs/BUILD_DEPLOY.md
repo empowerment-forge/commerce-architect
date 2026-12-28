@@ -332,6 +332,75 @@ Feature candidates are for pre-merge sandbox acceptance. Integrated release
 candidates come from `develop` and require the coordinated development
 deployment, smoke checks, and promotion record described below.
 
+### Railway utility prerequisites
+
+On Forge, put Bash, Python 3.10 or later, curl, GitHub CLI (`gh`), ORAS,
+Railway CLI and OpenSSH (`ssh`) on `PATH`. Install Bash, Python, curl and
+OpenSSH from your OS package manager. Install [GitHub CLI](https://cli.github.com/)
+and [Railway CLI](https://docs.railway.com/cli) using their platform instructions.
+The utilities list missing executables together. Authenticate `gh` for read
+access to the publication repository and its Actions artifacts. Authenticate
+ORAS for GHCR read access if the packages are private. Authenticate the
+Railway CLI with an account that can read the exact project, environment,
+variables and deployments and SSH to the relevant service. Register an SSH
+key with Railway, load it into your SSH agent if required, and establish
+trust in the Railway SSH host key before running unattended. The CLI and
+live piped SSH transport were verified with Railway CLI 5.91.2.
+[Railway SSH](https://docs.railway.com/cli/ssh)
+
+Install ORAS 1.5.0 on Linux AMD64 with the exact published archive checksum.
+
+```bash
+(
+  set -eu
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  cd "$tmp"
+  archive=oras_1.5.0_linux_amd64.tar.gz
+  curl -fsSLO "https://github.com/oras-project/oras/releases/download/v1.5.0/$archive"
+  printf '%s  %s\n' a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6 "$archive" |
+    sha256sum --check --strict
+  tar -xzf "$archive" oras
+  mkdir -p "$HOME/.local/bin"
+  install -m 0755 oras "$HOME/.local/bin/oras"
+)
+export PATH="$HOME/.local/bin:$PATH"
+oras version
+```
+
+[ORAS v1.5.0 release and published checksums](https://github.com/oras-project/oras/releases/tag/v1.5.0)
+
+### Private Railway utility configuration
+
+Select the intended environment in the Railway dashboard and open each service
+there. Copy UUIDs from the URL
+`https://railway.com/project/PROJECT_UUID/service/SERVICE_UUID?environmentId=ENVIRONMENT_UUID`.
+Use **Copy Service ID** in the command palette if needed. **Copy Service
+Instance ID** returns a different ID. If the URL omits `environmentId`, list
+environment IDs and names for the project and use the ID for the exact name.
+
+```sh
+railway api 'query($id: String!) { project(id:$id) { name environments { edges { node { id name } } } services { edges { node { id name } } } } }' \
+  --variables '{"id":"PROJECT_UUID"}'
+```
+
+From the repository root, create the needed private file with restrictive
+permissions. Skip the corresponding `install` command if you already have
+that file.
+
+```sh
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/commerce-architect"
+(umask 077 && mkdir -p "$config_dir")
+install -m 0600 scripts/railway-sandbox-reset.example.json "$config_dir/railway-sandbox-reset.json"
+install -m 0600 scripts/railway-bootstrap.example.json "$config_dir/railway-bootstrap.json"
+"${EDITOR:-vi}" "$config_dir/railway-sandbox-reset.json" "$config_dir/railway-bootstrap.json"
+```
+
+Replace every placeholder. Use absolute `XDG_CONFIG_HOME` or pass `--config`
+with the path to a different external JSON file. Keep real configuration,
+credentials and provider tokens outside the repository. Bootstrap requires
+the config to be owned by the caller with no group or other permissions.
+
 ### Reset a disposable Railway acceptance sandbox
 
 Copy the [generic JSON example](../scripts/railway-sandbox-reset.example.json)
@@ -362,15 +431,9 @@ candidate that serves `/api/installation/description/`.
 ./scripts/railway-sandbox-reset.sh --config /path/to/sandbox.json --dry-run <full-commit-sha>
 ```
 
-Use Python 3, curl, the GitHub CLI with read access to the repository's Actions
-artifacts, ORAS authenticated to the two GHCR packages if required, and an
-authenticated Railway CLI with `railway api` and SSH support. The CLI and live
-API shape were checked with Railway CLI 5.91.2. Register and verify a Railway
-SSH key that can reach the sandbox PostgreSQL service. Use an authenticated
-Railway account with access to the pinned sandbox, its variables, and its
-deployments. The utility uses the PostgreSQL client already in that service.
-It uses local temporary space for the publication receipt.
-[Railway public API](https://docs.railway.com/integrations/api) · [Railway SSH](https://docs.railway.com/cli/ssh)
+Reset also requires SSH access to the pinned PostgreSQL service. It uses the
+PostgreSQL client already installed there and local temporary space for the
+publication receipt.
 
 The feature publication job writes a compact Actions receipt after verifying
 both commit-specific GHCR tags. The utility requires a successful publication
@@ -418,6 +481,118 @@ bootstrap or data entry erases that new data. Secrets are generated again on
 each confirmed reset. Deployments and database DDL are separate operations, so
 a stopped run may leave application services offline. Inspect the exact stage
 in Railway before retrying an operation with an uncertain outcome.
+
+### Bootstrap the verified Railway installation
+
+Use [the bootstrap example](../scripts/railway-bootstrap.example.json) and the
+private configuration procedure above. Bootstrap accepts sandbox and production
+environments. Supply the exact Railway `project_id` and `project_name`, the
+environment and three service IDs and names, the database `name` and
+`username`, the HTTPS custom frontend `public_url`, and `publication` as for
+reset. Set `bootstrap.organization_name`, `bootstrap.technical_username` and
+`bootstrap.owner_email` to the original initialization inputs. Keep the technical
+administrator separate from the business Owner.
+
+The full source SHA identifies the already deployed software. Bootstrap verifies
+the exact Railway project, environment, services, private PostgreSQL and frontend
+bindings, public origin, successful active deployments, digest-pinned sources,
+public database health and the Django bootstrap state. It needs a migrated
+backend with `bootstrap_installation --check` and `--no-input`. It performs
+no reset, secret rotation, provisioning or deployment.
+
+- **Feature candidates.** Use the default publication mode. The utility requires
+  trusted `develop` workflow evidence for the exact candidate pair, with the same
+  receipt and historical log verification as reset. Expired receipts whose
+  qualifying artifacts and logs are also unavailable cannot establish provenance.
+- **Released images.** Pass `--promotion-record sha256:…` with the reviewed
+  digest from the release PR or authorized release preparation. The utility pulls
+  the `commerce-architect-promotion/v1` record by digest from
+  `ghcr.io/<owner>/<repository>-promotion-records`, the trusted package used by
+  the release workflow. It verifies the source SHA, completed development
+  deployment flag, exact image packages and digests, and the registry images.
+  Use only the release workflow's approved pin.
+- Mutable tags, direct Railway source builds, images from other registries,
+  missing publication evidence and deployments that use a different private
+  service topology are unsupported. Images built before the backend preflight
+  command was added need an updated verified deployment for this utility.
+
+Run acceptance commands against a separately authorized disposable sandbox.
+Set `sha` to the exact published and deployed candidate SHA. For a legitimate
+new released installation use the promoted SHA and pass `--promotion-record`
+to both bootstrap invocations.
+
+```bash
+sha=FULL_COMMIT_SHA
+./scripts/railway-sandbox-reset.sh --dry-run "$sha"
+./scripts/railway-sandbox-reset.sh "$sha"   # Disposable acceptance sandbox only. Review and type the confirmation.
+./scripts/railway-bootstrap.sh --dry-run "$sha"
+```
+
+After reset, check the public setup page and `/manage/`. Management should show
+the setup message without sign-in controls. The dry run checks SSH using a
+disposable nonce and verifies that the remote process has no TTY and returns
+its expected exit status. The same SSH path guards the remote service,
+deployment and database identity before the command reads stdin.
+
+For a first run, supply exactly one password line from an approved local
+secret provider with unattended access. For example, select the trusted
+fingerprint of the supervisor's encryption key using `gpg --list-keys`.
+Use a unique file for each installation and create it once.
+
+```bash
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/commerce-architect"
+credential="$config_dir/railway-bootstrap-password.gpg"
+fingerprint=SUPERVISOR_ENCRYPTION_KEY_FINGERPRINT
+(
+  set -euo pipefail
+  umask 077
+  test ! -e "$credential"
+  python3 -c 'import secrets; print(secrets.token_urlsafe(32))' |
+    gpg --batch --no-tty --recipient "$fingerprint" --output "$credential" --encrypt
+)
+```
+
+Use the authorized, already unlocked GPG agent in the unattended session.
+The decrypt command fails if the key requires an interactive prompt.
+
+```bash
+set -o pipefail
+gpg --batch --no-tty --pinentry-mode error --decrypt "$credential" |
+  ./scripts/railway-bootstrap.sh "$sha"
+```
+
+Keep shell tracing disabled. The utility reads the password only after the
+read-only checks find an uninitialized installation. It sends the line over
+SSH stdin, and suppresses child output that could contain private values.
+
+A successful first run reports initialization and submitted invitation. Verify
+that the intended recipient received one message. Repeat with no provider
+while ownership is pending and again after acceptance.
+
+```bash
+./scripts/railway-bootstrap.sh "$sha" </dev/null
+# The invited Owner opens the email link, registers or signs in, and explicitly accepts.
+./scripts/railway-bootstrap.sh "$sha" </dev/null
+```
+
+Verify the first repeat reports pending, the second reports established
+ownership, and the original invitation was the only message. Pending
+ownership permits normal Management sign-in, account recovery and invitation
+acceptance under the existing authorization rules. After acceptance, verify
+the Owner can sign in and enter Management. Check the public description at
+`/api/installation/description/` and the temporary compatibility alias
+`/api/storefront/description/` at each stage.
+
+Bootstrap exits 0 for a successful dry run, newly initialized installation,
+matching pending ownership or matching accepted ownership. The message
+identifies the outcome. Exit 1 indicates an operational or verification
+failure, 2 indicates invalid usage or rejected Django inputs, 3 indicates a
+conflict, and 4 means ownership or invitation delivery needs attention.
+Dry-run performs no initialization or email delivery. If SSH fails after
+invocation or delivery is uncertain, inspect Django `--status` in the verified
+backend, check the invited inbox, and follow the versioned [invitation recovery
+procedure](#bootstrap-a-new-installation). Resolve any mismatch before retrying.
+Matching initialized runs do not read a password or resend an invitation.
 
 ### Development coordination and recovery
 

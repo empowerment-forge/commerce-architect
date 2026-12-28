@@ -23,6 +23,7 @@ function reply(body: unknown, status = 200) {
 function mockRequests({ restored = false, acceptStatus = 204 } = {}) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     switch (String(input)) {
+      case "/api/installation/description/": return reply({ sections: [] });
       case "/api/auth/refresh/": return restored ? reply({ access: "restored" }) : reply({}, 401);
       case "/api/auth/token/": return reply({ access: "signed-in" });
       case "/api/auth/me/": return reply(identity);

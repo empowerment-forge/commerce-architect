@@ -9,7 +9,7 @@ import pytest
 from django.contrib.auth.models import User, UserManager
 from django.core import mail
 from django.core.management import CommandError, call_command
-from django.db import IntegrityError, connection, connections, transaction
+from django.db import IntegrityError, connection, connections
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -19,7 +19,10 @@ from accounts.models import AccountSecurityState, EmailVerification
 from accounts.services import issue_verification, verify_email
 from catalog.models import ProductCommerceConfiguration
 from organizations import bootstrap
-from organizations.installation import associate_primary_organization, get_primary_organization
+from organizations.installation import (
+    associate_primary_organization,
+    get_primary_organization,
+)
 from organizations.models import (
     FirstOwnerInvitation,
     InstallationBootstrap,
@@ -157,6 +160,55 @@ def test_unattended_command_delivers_private_link_and_matching_rerun_reads_no_pa
         call_command("bootstrap_installation", *ARGS, owner_email="different@example.test")
     assert conflict.value.returncode == 3
     assert User.objects.get().password == technical.password
+
+
+def test_read_only_bootstrap_check_validates_inputs_and_delivery_without_consuming_stdin(monkeypatch):
+    def fail(*args, **kwargs):
+        pytest.fail("bootstrap check must not read a password, create records or submit mail")
+
+    client = APIClient()
+    canonical = client.get("/api/installation/description/")
+    alias = client.get("/api/storefront/description/")
+    assert canonical.status_code == alias.status_code == 503
+    assert canonical.json() == alias.json()
+
+    with monkeypatch.context() as mock:
+        mock.setattr("sys.stdin", None)
+        mock.setattr("organizations.management.commands.bootstrap_installation.initialize", fail)
+        mock.setattr("organizations.management.commands.bootstrap_installation.submit_invitation", fail)
+        out = io.StringIO()
+        call_command("bootstrap_installation", "--check", *ARGS[1:], stdout=out)
+        assert json.loads(out.getvalue()) == {"state": "uninitialized"}
+        assert not User.objects.exists()
+        assert not Organization.objects.exists()
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASSWORD + "\n"))
+    call_command("bootstrap_installation", *ARGS, stdout=io.StringIO())
+    monkeypatch.setattr("sys.stdin", None)
+    monkeypatch.setattr("organizations.management.commands.bootstrap_installation.mail_connection", fail)
+    invitation = FirstOwnerInvitation.objects.get()
+    for expected in ("pending", "accepted"):
+        out = io.StringIO()
+        call_command("bootstrap_installation", "--check", *ARGS[1:], stdout=out)
+        assert json.loads(out.getvalue())["state"] == expected
+        assert RECIPIENT not in out.getvalue()
+        with pytest.raises(CommandError) as conflict:
+            call_command("bootstrap_installation", "--check", *ARGS[1:], owner_email="different@example.test")
+        assert conflict.value.returncode == 3
+        if expected == "pending":
+            FirstOwnerInvitation.objects.filter(pk=invitation.pk).update(delivery="failed")
+            with pytest.raises(CommandError) as needs_attention:
+                call_command("bootstrap_installation", "--check", *ARGS[1:], stdout=io.StringIO())
+            assert needs_attention.value.returncode == 4
+            link = next(line for line in mail.outbox[0].body.splitlines() if line.startswith("http"))
+            token = parse_qs(urlsplit(link).fragment)["token"][0]
+            response = client_for(owner()).post(URL, {
+                "invitation": str(invitation.pk), "token": token, "confirmed": True,
+            }, format="json")
+            assert response.status_code == 204
+    assert len(mail.outbox) == 1
+    assert User.objects.count() == 2
+    assert Organization.objects.count() == FirstOwnerInvitation.objects.count() == OrganizationMembership.objects.count() == 1
 
 
 def test_interactive_command_uses_hidden_confirmation(monkeypatch):
@@ -403,7 +455,8 @@ def test_public_description_reports_setup_until_ownership_is_accepted(issued, de
     assert not OrganizationMembership.objects.exists()
     if not expired:
         assert post(client_for(owner()), issued).status_code == 204
-        assert client.get("/api/installation/description/").json() == {"sections": []}
+        for path in ("/api/installation/description/", "/api/storefront/description/"):
+            assert client.get(path).json() == {"sections": []}
 
 
 def test_inconsistent_bootstrap_state_does_not_look_like_setup(issued):

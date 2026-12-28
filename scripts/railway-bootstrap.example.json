@@ -1,0 +1,37 @@
+{
+  "project_id": "00000000-0000-4000-8000-000000000001",
+  "environment": {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "production"
+  },
+  "services": {
+    "backend": {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "example-backend"
+    },
+    "frontend": {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "example-frontend"
+    },
+    "postgres": {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "example-database"
+    }
+  },
+  "database": {
+    "name": "example_app",
+    "username": "example_owner"
+  },
+  "public_url": "https://installation.example.invalid",
+  "publication": {
+    "github_repository": "example-owner/example-platform",
+    "backend_image": "ghcr.io/example-owner/example-backend",
+    "frontend_image": "ghcr.io/example-owner/example-frontend"
+  },
+  "project_name": "Example installation",
+  "bootstrap": {
+    "organization_name": "Example Organization",
+    "technical_username": "technical-admin",
+    "owner_email": "owner@example.invalid"
+  }
+}

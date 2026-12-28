@@ -29,6 +29,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         operation = parser.add_mutually_exclusive_group()
+        operation.add_argument("--check", action="store_true", help="Verify bootstrap inputs and state without writes.")
         operation.add_argument("--status", action="store_true", help="Read bootstrap status.")
         operation.add_argument("--reissue", action="store_true", help="Replace a pending invitation.")
         operation.add_argument("--correct-recipient", action="store_true", help="Correct a pending recipient.")
@@ -69,6 +70,19 @@ class Command(BaseCommand):
 
         if options["status"]:
             self.write_status()
+            return
+
+        if options["check"]:
+            self.require_all_inputs(options)
+            if needs_initialization(self.read_inputs(options)):
+                mail_connection()
+            else:
+                current = bootstrap_status(include_contacts=True)
+                if current["state"] in {"existing_installation", "inconsistent", "uninitialized"}:
+                    raise BootstrapConflict("Installation state is inconsistent or changed. Review bootstrap status.")
+                if current["state"] == "accepted" and not current["owners"]:
+                    raise CommandError("No current active Owner was found. Review the installation.", returncode=4)
+            self.write_status(check_delivery=True)
             return
 
         if options["reissue"] or options["correct_recipient"]:

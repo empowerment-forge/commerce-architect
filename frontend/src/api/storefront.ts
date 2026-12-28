@@ -4,7 +4,7 @@ import { PRODUCT_LIST_PATH } from "./products";
 const sectionPath = /^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/?$/;
 
 type InstallationDescription =
-  | { setupPending: true }
+  | { setupPending: true; uninitialized: boolean }
   | { setupPending: false; showProducts: boolean };
 
 export async function getInstallationDescription(signal: AbortSignal): Promise<InstallationDescription> {
@@ -19,7 +19,7 @@ export async function getInstallationDescription(signal: AbortSignal): Promise<I
     });
   } catch (error) {
     if (error instanceof ApiError && error.status === 503 && error.body.code === "installation_uninitialized") {
-      return { setupPending: true };
+      return { setupPending: true, uninitialized: true };
     }
     throw error;
   }
@@ -32,7 +32,7 @@ export async function getInstallationDescription(signal: AbortSignal): Promise<I
     if (description.setup_pending !== true || description.sections.length !== 0) {
       throw new Error("Invalid pending installation description");
     }
-    return { setupPending: true };
+    return { setupPending: true, uninitialized: false };
   }
 
   let showProducts = false;

@@ -96,7 +96,8 @@ describe("Management at /manage", () => {
     expect(screen.queryByRole("button", { name: /sign in \| register/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Team|Products|Orders|Customers/ })).not.toBeInTheDocument();
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      "/api/auth/refresh/", "/api/auth/token/", "/api/auth/me/", "/api/operator/access-context/",
+      "/api/installation/description/", "/api/auth/refresh/", "/api/auth/token/", "/api/auth/me/",
+      "/api/operator/access-context/",
       "/api/operator/organizations/10/capabilities/",
     ]);
     expect(fetch.mock.calls.at(-1)?.[1]?.headers).toEqual({
@@ -162,7 +163,7 @@ describe("Management at /manage", () => {
     expect(screen.queryByRole("navigation", { name: "Management areas" })).not.toBeInTheDocument();
     expect(screen.queryByText("Harbor")).not.toBeInTheDocument();
     expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/products/");
-    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/installation/description/");
+    expect(fetch.mock.calls.filter(([url]) => url === "/api/installation/description/")).toHaveLength(1);
     expect(window.location.pathname).toBe("/manage");
 
     await act(() => pending.resolve(reply({ code: "operator_not_authorized" }, 403)));
@@ -282,7 +283,7 @@ describe("Management at /manage", () => {
     expect(window.location.pathname).toBe("/manage");
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
     expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/products/");
-    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/installation/description/");
+    expect(fetch.mock.calls.filter(([url]) => url === "/api/installation/description/")).toHaveLength(1);
   });
 
   it("offers retry when token refresh is temporarily unavailable", async () => {
