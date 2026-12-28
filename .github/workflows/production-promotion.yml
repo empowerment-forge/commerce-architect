@@ -53,6 +53,16 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Require current production ancestry before reviewing a release
+        if: github.event.action != 'closed'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if ! git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then
+            echo '::error::Wait for the protected main-to-develop synchronization before selecting a production pin.'
+            exit 1
+          fi
       - name: Classify the release changes
         id: changes
         run: python3 scripts/ci/changes.py
@@ -472,3 +482,18 @@ jobs:
                 ;;
             esac
           done
+
+  synchronize-develop:
+    needs: [release-policy, production-promotion]
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      github.event.action == 'closed' && github.event.pull_request.merged == true &&
+      github.ref == 'refs/heads/main' && needs.release-policy.result == 'success' &&
+      ((needs.release-policy.outputs.path == 'docs' && needs.release-policy.outputs.docs-result == 'success') ||
+       (needs.release-policy.outputs.path == 'full' && needs.production-promotion.result == 'success'))
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/release-synchronization.yml
+    with:
+      release-sha: ${{ github.sha }}

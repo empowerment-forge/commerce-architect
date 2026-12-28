@@ -1,0 +1,12 @@
+# Shared container security gate for Forge and CI.
+format: table
+exit-code: 1
+severity:
+  - CRITICAL
+  - HIGH
+scan:
+  scanners:
+    - vuln
+    - secret
+vulnerability:
+  ignore-unfixed: true

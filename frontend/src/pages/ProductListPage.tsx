@@ -23,7 +23,7 @@ export function ProductListPage({ onUnavailable }: { onUnavailable: () => void }
         setProducts([]);
         if (error instanceof ApiError && (
           (error.status === 404 && error.body.code === "storefront_section_unavailable")
-          || (error.status === 503 && error.body.code === "catalog_not_configured")
+          || (error.status === 503 && ["catalog_not_configured", "installation_uninitialized"].includes(error.body.code ?? ""))
         )) {
           onUnavailable();
           return;

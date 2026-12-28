@@ -1,4 +1,4 @@
-"""Account-wide, durable throttling for operator password reauthentication."""
+"""Account-wide, durable throttling for sensitive authenticated endpoints."""
 
 from django.db import transaction
 from rest_framework.throttling import UserRateThrottle
@@ -6,7 +6,7 @@ from rest_framework.throttling import UserRateThrottle
 from .models import AccountSecurityState
 
 
-class OperatorReauthenticationThrottle(UserRateThrottle):
+class AccountSecurityThrottle(UserRateThrottle):
     """Preserve the configured rolling rate across Gunicorn workers and replicas.
 
     Serialize each reservation on the account's existing security-state row.
@@ -14,7 +14,7 @@ class OperatorReauthenticationThrottle(UserRateThrottle):
     As before, every authenticated request to this endpoint consumes an attempt.
     """
 
-    scope = "operator_reauthentication"
+    history_field: str
 
     def allow_request(self, request, view):
         if self.rate is None:
@@ -33,7 +33,7 @@ class OperatorReauthenticationThrottle(UserRateThrottle):
             self.history = sorted(
                 (
                     attempt
-                    for attempt in security.operator_reauthentication_attempts
+                    for attempt in getattr(security, self.history_field)
                     if attempt > cutoff
                 ),
                 reverse=True,
@@ -42,6 +42,16 @@ class OperatorReauthenticationThrottle(UserRateThrottle):
                 return False
 
             self.history.insert(0, self.now)
-            security.operator_reauthentication_attempts = self.history
-            security.save(update_fields=["operator_reauthentication_attempts"])
+            setattr(security, self.history_field, self.history)
+            security.save(update_fields=[self.history_field])
             return True
+
+
+class OperatorReauthenticationThrottle(AccountSecurityThrottle):
+    scope = "operator_reauthentication"
+    history_field = "operator_reauthentication_attempts"
+
+
+class FirstOwnerAcceptanceThrottle(AccountSecurityThrottle):
+    scope = "first_owner_acceptance"
+    history_field = "first_owner_acceptance_attempts"

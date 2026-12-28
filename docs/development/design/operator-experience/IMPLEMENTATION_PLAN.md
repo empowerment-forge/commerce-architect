@@ -1,21 +1,19 @@
 # First Operator Experience implementation plan
 
-**Status:** Working implementation plan, originally drafted 2026-09-11. OP-04,
-OP-05, OP-06 and OP-07 have dedicated implementation contracts. The
-repository inventory in §2 and retained packet provenance describe the original
-planning baseline. Implementation and deployment require separate authorization.
+**Status:** Working implementation plan, originally drafted 2026-09-11. The
+OP-03 installation configuration foundation, hosted migration and legacy
+cleanup are complete at the accepted production baseline `v0.3.8`
+(`b849ae7779aa67335b630b3706f77a81d1641336`). The permanent bootstrap packet
+is approved. Independent acceptance and deployment remain separate gates.
+The repository inventory in §2 and retained packet provenance describe the
+original planning baseline.
 
 ## 1. Executive recommendation
 
-OP-01 (Organization membership and authorization policy) and OP-02 (audit and
-recent-authentication primitives) provide the existing foundations. OP-05
-(operator authentication, access context and management interface) and OP-04
-(Product Commerce state and domain services) are implemented. Execute the
-remaining packets in this order:
-
-1. **OP-06 — Product Commerce capability controls**
-2. **OP-07 — Public storefront description and conditional Products section**
-3. **OP-03 — Accepted first-Owner bootstrap**, followed by clean-installation sandbox validation.
+OP-01 and OP-02 establish operator authorization and audit. OP-04 through OP-07
+establish capability state, Management access and public storefront enforcement.
+The remaining OP-03 work is [permanent installation bootstrap](requirements/OP-03-BOOTSTRAP.md)
+followed by independent clean-installation sandbox acceptance.
 
 Seven packets are justified because the existing storefront needs an expand,
 explicitly configure, enforce rollout. Combining schema introduction, data
@@ -25,9 +23,9 @@ membership, authentication, audit, and bootstrap foundations also keeps each PR
 small enough to review and to run independently.
 
 OP-06 exposes native capability management independently of automated first-Owner
-bootstrap. The development storefront must have its chosen state recorded
-through OP-06 before OP-07 can merge into an auto-deploying `develop` branch.
-Verify the chosen state in each target environment before promoting OP-07 there.
+bootstrap. The original OP-07 rollout gates are recorded in §7. Run independent
+bootstrap sandbox acceptance before merging bootstrap implementation into the
+auto-deploying `develop` branch.
 
 ## 2. Current repository reality
 
@@ -102,7 +100,8 @@ selected architecture:
 | OP-04 | [Product Commerce state, transition service and explicit storefront initialization](requirements/OP-04.md) | `catalog` next migration (`0006` on the inspected baseline) | OP-01, OP-02; reconcile current catalog head |
 | [OP-06](requirements/OP-06.md) | Authorized native initial configuration and enable/disable/show/hide controls | None | OP-02, OP-04, OP-05 |
 | OP-07 | Backend storefront description, direct product enforcement, and conditional Products rendering | None | OP-04, OP-06, verified explicit configuration in each target environment |
-| OP-03 | Superuser-issued first-Owner offer and explicit verified-user acceptance | `organizations` next migration (`0004` if sequential) | OP-01, OP-02; integrate with the OP-05 workspace |
+| OP-03 foundation | [Persistent installation association and hosted conversion](requirements/OP-03.md), complete | `organizations/0004_installationconfiguration` | Existing storefront rollout |
+| OP-03 bootstrap | [Permanent command and explicit first-Owner acceptance](requirements/OP-03-BOOTSTRAP.md), approved | Next additive `organizations` migration | OP-03 foundation, OP-01, OP-02 and OP-05 |
 
 Migration numbers are descriptive for the inspected baseline. An implementing
 agent must use the next migration in the actual branch and must not rename or
@@ -317,107 +316,23 @@ contract rather than weakening session binding.
 **After merge.** Later services can require recent credentials and atomically
 record successful Organization changes.
 
-### OP-03 — Accepted first-Owner bootstrap
+### OP-03 — Installation configuration and permanent bootstrap
 
-**Objective.** Let an active superuser create an Organization in Django Admin,
-issue one expiring first-Owner offer to a normalized email, and let the intended
-verified User explicitly accept it to create the first active Owner membership.
+[OP-03.md](requirements/OP-03.md) records the completed persistent configuration
+foundation and hosted conversion. The runtime reads the persisted primary
+Organization. The temporary legacy importer was retired before v0.3.8.
 
-**Why this boundary is safe.** It establishes ownership without enabling any
-business capability or granting platform privilege. A separate persistent offer
-means an email address alone never grants access.
-
-**Dependencies.** OP-01 membership/policy and OP-02 audit. It uses existing
-account verification and mail configuration.
-
-**Model and file contract.** Likely files:
-
-- `backend/organizations/models.py`
-- `backend/organizations/migrations/0004_firstowneroffer.py`
-- `backend/organizations/services.py`
-- new `backend/organizations/forms.py`
-- new `backend/organizations/mail.py`
-- new `backend/organizations/serializers.py`
-- new `backend/organizations/views.py`
-- new `backend/organizations/urls.py`
-- `backend/organizations/admin.py`
-- `backend/config/urls.py`
-- `backend/config/settings.py`
-- `backend/templates/admin/organizations/organization/change_form.html`
-- `backend/tests/test_first_owner_bootstrap.py`
-- `frontend/src/App.tsx`
-- new `frontend/src/api/operator.ts`
-- new `frontend/src/pages/FirstOwnerAcceptancePage.tsx`
-- corresponding frontend tests
-
-Add `FirstOwnerOffer` with UUID primary key; protected Organization and
-`created_by` User; normalized intended email; SHA-256 token digest; `created_at`,
-`updated_at`, `expires_at`, and nullable `last_sent_at`, `consumed_at`, and
-`cancelled_at`. Add a check preventing both consumed and cancelled terminal
-states and a conditional unique constraint allowing at most one unresolved
-offer per Organization. Expired unresolved offers are explicitly cancelled by
-the reissue service; they are not silently overwritten. Default expiry is seven
-days through a backend setting.
-
-Extend active-superuser-only Organization Admin with a custom, non-model form on
-an Organization detail page. It accepts intended email and a reason, requires
-an active Organization with no membership rows and no active owner, issues a
-random single-use token, stores only its digest, sends the normal frontend link,
-and audits `organization.first_owner_offer.created`. Organization creation
-itself audits `organization.created` once the audit foundation exists. A failed
-mail send leaves an unusable/undelivered offer visible to the superuser and
-supports an explicit cancel-and-reissue path; never redisplay the original
-token.
-
-Add authenticated acceptance at
-`POST /api/operator/first-owner-offers/accept/` with offer UUID and raw token.
-Acceptance locks in the common order, then rechecks active Organization, unused
-and unexpired offer, active verified matching User, creator still being an
-active superuser, no existing Organization membership, and absence of an active
-owner. It creates the unique active Owner membership, clears/consumes the offer,
-and writes `organization.first_owner_offer.accepted` in one transaction.
-
-Add `/accept-organization-ownership` to the SPA. Read the token from the link,
-remove it from the visible URL immediately, retain it in memory for the current
-page only, use the existing login/verification direction when necessary, and
-require an explicit Accept action. After successful acceptance, the frontend may open `/manage`,
-where OP-05 retrieves current access context and establishes the workspace.
-
-**Expected migration.** Schema only; no Organizations, offers, Users, or
-memberships are fabricated.
-
-**Backend/API changes.** Superuser bootstrap form, mail, offer lifecycle,
-acceptance endpoint, and audit.
-
-**Frontend changes.** Narrow acceptance route integrated with current session
-restoration and login panel.
-
-**Tests required.** Successful accepted Owner, wrong User/email, unverified
-User, inactive User/Organization, expired/tampered/replayed token, creator no
-longer active superuser, duplicate pending offer, mail failure and reissue,
-preexisting membership, concurrent double acceptance, rollback when audit or
-membership creation fails, and confirmation that the superuser gains no
-membership. Frontend tests cover logged-out login continuation, explicit
-acceptance, token removal from URL, errors, replay, and resulting route.
-
-**Acceptance criteria.** A new Organization still has zero capabilities and no
-operator access until acceptance. Exactly one active Owner membership and one
-successful audit event result from acceptance. Neither registration nor
-superuser status implies Organization ownership.
-
-**Non-goals.** General Team invitations, Administrator/Manager/Staff offers,
-co-owner grants, transfers, recovery adjudication, ownership removal, and MFA.
-
-**Stop conditions.** Stop if a proposed flow creates/auto-verifies a User,
-stores a raw token, treats mail delivery as an atomic database operation, allows
-an existing suspended/revoked membership to bypass its lifecycle, or requires
-the superuser to become a merchant member.
-
-**Likely PR title.** `feat: add accepted first owner bootstrap`
-
-**After merge.** A legitimate first Owner can exist through a supported flow;
-the User can then enter the existing management workspace. Acceptance does not
-enable a business capability.
+[OP-03-BOOTSTRAP.md](requirements/OP-03-BOOTSTRAP.md) is the approved successor
+packet for interactive and unattended installation, secure technical account
+initialization and first-Owner invitation and acceptance. It uses the existing
+atomic association service and gives the new Owner the existing Management
+workspace with zero capabilities configured. The packet records the approved
+policies, implementation order and revised independent Railway acceptance
+after the first hosted sandbox pass on PR #178. The [foundation
+packet](requirements/OP-03.md#public-site-and-installation-boundary) defines
+the narrow uninitialized error correction and the separate public-site
+terminology migration.
+The prior Django Admin bootstrap proposal is superseded by this packet.
 
 ### OP-04 — Product Commerce state and explicit storefront initialization
 
@@ -425,8 +340,7 @@ enable a business capability.
 It defines the schema-only configuration migration, authorized and audited
 first and subsequent transitions with operation UUID replay through one
 operator-authorized domain service.
-OP-01 and OP-02 supply the authorization and audit foundations. OP-03 remains
-deferred. OP-05 and the public storefront retain their current behavior. Record
+OP-01 and OP-02 supply the authorization and audit foundations. OP-05 and the public storefront retain their current behavior. Record
 the selected existing-storefront state before applying the OP-07 rollout gate.
 
 ### OP-05 — Operator authentication, access context and management interface
@@ -487,7 +401,9 @@ storefront composition service within the modular monolith, `backend/config/urls
 `frontend/src/types/storefront.ts`, new `frontend/src/pages/StorefrontPage.tsx`,
 `frontend/src/pages/ProductListPage.tsx`, `frontend/src/App.tsx`, and tests.
 
-Add `GET /api/storefront/description/` with a small public representation:
+The current canonical route is `GET /api/installation/description/`. See
+[OP-03](requirements/OP-03.md#public-site-and-installation-boundary) for setup
+readiness and compatibility. The normal description has this representation:
 
 ```json
 {
@@ -564,15 +480,14 @@ separately bounded slices.
 
 ## 6. Schema and migration strategy
 
-The schema expands in four additive migrations. OP-01 adds an empty membership
-table; OP-02 adds an empty audit table; OP-03 adds an empty offer table; OP-04
-adds an empty Product Commerce configuration table. None alters or seeds User,
-Organization, Product, ProductImage, stock, portable identity, catalog receipts,
-or import history.
+OP-01 added membership, OP-02 added audit storage, OP-04 added Product Commerce
+configuration and the OP-03 foundation added persistent installation
+configuration. Permanent bootstrap proposes an additive schema migration for
+bootstrap provenance and invitation state, with no seed data. It preserves
+existing accounts, Organizations, associations, catalog and audit history.
 
 Final constraints are safe at table creation, so no nullable transitional role,
-status, capability, or presentation columns are needed. The only nullable fields
-represent real offer lifecycle timestamps. The last-owner invariant and the
+status, capability, or presentation columns are needed. The last-owner invariant and the
 Product Commerce transition invariant both need transactional services;
 `disabled + shown` also gets a database check because it is row-local.
 
@@ -586,6 +501,10 @@ pre-migration database and `makemigrations --check`. Locking and concurrent
 last-owner/capability tests run on PostgreSQL, not SQLite.
 
 ## 7. Existing-storefront configuration and rollout
+
+This section records the original rollout gates for existing storefronts.
+Permanent bootstrap acceptance uses the isolated sandbox procedure in
+[OP-03-BOOTSTRAP.md](requirements/OP-03-BOOTSTRAP.md#independent-railway-acceptance).
 
 1. Deploy OP-04 for schema and domain services, then OP-06 for native
    capability management. Both leave public Product behavior unchanged.
@@ -630,9 +549,11 @@ it to the JWT token-family session ID closes the current gap where account-wide
 generation alone cannot distinguish concurrent browser sessions. MFA remains
 deferred and is not simulated with a password prompt.
 
-First-owner acceptance requires normal authenticated, active, verified identity
-and token possession, but not the capability-change recent-auth purpose.
-Capability state mutations require the recent proof. Public reads require no
+First-Owner acceptance requires invitation proof and explicit submission. The
+[bootstrap packet](requirements/OP-03-BOOTSTRAP.md#first-owner-onboarding-and-acceptance)
+defines atomic verification for new accounts and authenticated acceptance
+with an already verified address for existing accounts. Capability
+state mutations retain their existing recent proof. Public reads require no
 membership and see only public state.
 
 ## 9. Backend and API sequencing
@@ -758,13 +679,17 @@ After OP-03, clean-installation sandbox validation covers the complete proof
 below with backend tests, frontend tests and UAT. Earlier packets use a
 prepared development membership and have their own acceptance gates.
 
-1. An active superuser creates an active Organization and a first-Owner offer;
-   no capability or membership is inferred.
-2. The intended active verified User explicitly accepts, producing exactly one
-   active Owner membership and transactional audit.
-3. Normal login and live operator checks resolve only that User's Organization,
-   role, and exact permissions.
-4. The User opens `/manage`, establishes the new Organization as the context,
+1. The installation supervisor runs the permanent bootstrap command. It
+   initializes the technical account, creates and associates the active
+   Organization atomically, and issues a first-Owner invitation. Capability
+   configuration and Owner membership are absent at this point.
+2. The recipient explicitly submits the invitation onboarding form. New
+   account creation and verification commit with exactly one active Owner
+   membership, invitation consumption and audit. Existing accounts authenticate
+   and explicitly accept with a matching verified email.
+3. After commit, the new Owner receives the normal authenticated session. Live
+   operator checks resolve that User's Organization, role and permissions.
+4. Onboarding opens `/manage`, establishes the new Organization as the context,
    and sees Organization and Capabilities without receiving Django Admin/platform authority.
 5. The valid active storefront Organization has zero configured or enabled
    capabilities. Management reports **Not configured**. The browser serves the

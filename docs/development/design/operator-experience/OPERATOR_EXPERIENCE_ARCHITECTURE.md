@@ -39,7 +39,7 @@ The status entries record implementation and release evidence. Acceptance eviden
 | OP-04 | [Product Commerce state and explicit storefront initialization](requirements/OP-04.md) | Schema and domain service implemented. An authorized operator records each existing storefront’s intended state through OP-06 Management before enforcement rollout. |
 | OP-06 | [Product Commerce capability controls](requirements/OP-06.md) | Merged to develop in [PR #166](https://github.com/empowerment-forge/commerce-architect/pull/166). Independent development acceptance remains pending. |
 | OP-07 | [Public storefront description and capability enforcement](requirements/OP-07.md) | Implementation prepared for review under the [merge hold](requirements/OP-07.md#development-merge-authorization). Existing-storefront rollout requires verified owner-approved configuration. Independent acceptance is **NOT RUN**. |
-| OP-03 | Accepted first-Owner bootstrap | Planned after OP-07, before clean-installation sandbox validation. |
+| OP-03 | [Permanent bootstrap and first Owner onboarding](requirements/OP-03-BOOTSTRAP.md) | Initial independent sandbox pass completed. Revised design and acceptance scope recorded for PR #178. |
 
 First Owner bootstrap and end-to-end clean-installation validation remain planned.
 

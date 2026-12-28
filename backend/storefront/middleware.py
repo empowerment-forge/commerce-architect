@@ -3,7 +3,7 @@ def public_storefront_cache_control(get_response):
     def middleware(request):
         response = get_response(request)
         match = request.resolver_match
-        if match and match.view_name in {"storefront-description", "product-list"}:
+        if match and match.view_name in {"installation-description", "storefront-description", "product-list"}:
             response["Cache-Control"] = "private, no-store"
             for header in ("ETag", "Last-Modified"):
                 response.headers.pop(header, None)

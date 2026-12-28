@@ -10,6 +10,11 @@ from .models import OrganizationAuditEvent
 
 ALLOWED_AUDIT_ACTIONS = frozenset(
     {
+        "organization.bootstrap.created",
+        "organization.first_owner_invitation.issued",
+        "organization.first_owner_invitation.reissued",
+        "organization.first_owner_invitation.recipient_corrected",
+        "organization.first_owner_invitation.accepted",
         "organization.membership.created",
         "organization.membership.updated",
         "organization.membership.revoked",
@@ -19,6 +24,8 @@ ALLOWED_AUDIT_ACTIONS = frozenset(
 )
 ALLOWED_AUDIT_TARGET_TYPES = frozenset(
     {
+        "installation_bootstrap",
+        "first_owner_invitation",
         "organization_membership",
         "organization_settings",
         "product_commerce_configuration",

@@ -86,6 +86,7 @@ function server(initial: CommerceState = absent) {
 
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
+    if (url === "/api/installation/description/") return reply({ sections: [] });
     if (url === "/api/auth/refresh/") return refresh();
     if (url === "/api/auth/me/") return reply(currentIdentity);
     if (url === "/api/auth/token/") return reply({ access: "signed-in" });

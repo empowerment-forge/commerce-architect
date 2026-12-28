@@ -1,15 +1,17 @@
 import contextlib
 import io
+import json
 from itertools import takewhile
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
 from unittest.mock import patch
 
-from changes import classify, documentation_delta, freshness, git
+from changes import classify, documentation_delta, freshness, git, main
 from docs_links import check
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -119,10 +121,65 @@ class Trees(GitFixture):
             exact.assert_called_once_with(fresh, True)
         with self.assertRaises(ValueError):
             classify("workflow_dispatch", {}, ref, fresh, SHA, False)
-        feature = classify("workflow_dispatch", {}, "refs/heads/feature", fresh, fresh, True)
-        self.assertEqual(feature[3], "feature")
+        with patch("changes.verify_feature_head") as verify:
+            feature = classify("workflow_dispatch", {}, ref, fresh, SHA, "feat/example", "owner/repo")
+            self.assertEqual(feature[3], "feature")
+            verify.assert_called_once_with("owner/repo", "feat/example", SHA)
+            with self.assertRaisesRegex(ValueError, "dispatched from develop"):
+                classify("workflow_dispatch", {}, "refs/heads/feat/example", fresh, SHA, "feat/example")
         with self.assertRaises(ValueError):
             classify("schedule", {}, ref, fresh, "", False)
+
+    def test_manual_dispatch_emits_candidate_image_sha(self):
+        self.write("event.json", "{}")
+        for branch, expected, mode, image_sha in (
+            ("feat/example", SHA, "feature", SHA),
+            ("", self.base, "prepare", self.base),
+            ("", "", "validate", self.base),
+        ):
+            with self.subTest(mode=mode):
+                self.write("output", "")
+                env = {
+                    "GITHUB_EVENT_PATH": "event.json",
+                    "GITHUB_EVENT_NAME": "workflow_dispatch",
+                    "GITHUB_REF": "refs/heads/develop",
+                    "GITHUB_SHA": self.base,
+                    "GITHUB_REPOSITORY": "owner/repo",
+                    "GITHUB_OUTPUT": "output",
+                    "FEATURE_BRANCH": branch,
+                    "EXPECTED_SHA": expected,
+                }
+                with (patch.dict(os.environ, env), patch.object(sys, "argv", ["changes.py"]),
+                      patch("changes.verify_feature_head") as verify,
+                      patch("changes.freshness") as check_freshness):
+                    main()
+                if branch:
+                    verify.assert_called_once_with("owner/repo", branch, expected)
+                if mode == "prepare":
+                    check_freshness.assert_called_once_with(self.base, True)
+                outputs = dict(line.split("=", 1) for line in Path("output").read_text().splitlines())
+                self.assertEqual(outputs, {
+                    "path": "full", "docs": "false", "base": "", "mode": mode,
+                    "image_sha": image_sha,
+                })
+
+    def test_feature_publication_requires_exact_feature_head(self):
+        from changes import verify_feature_head
+
+        original = subprocess.check_output
+
+        def check_output(argv, **kwargs):
+            if argv[0] == "gh":
+                self.assertEqual(argv[2], "repos/owner/repo/git/ref/heads/feat%2Fexample")
+                return SHA + "\n"
+            return original(argv, **kwargs)
+
+        with patch("changes.subprocess.check_output", side_effect=check_output):
+            verify_feature_head("owner/repo", "feat/example", SHA)
+            for branch, pin in [("develop", SHA), ("main", SHA), ("feat/example", SHA[:8]),
+                                ("feat/example", "b" * 40), ("bad..ref", SHA)]:
+                with self.subTest(branch=branch, pin=pin), self.assertRaises(ValueError):
+                    verify_feature_head("owner/repo", branch, pin)
 
     def test_deployment_freshness(self):
         git("remote", "add", "origin", ".")
@@ -312,6 +369,8 @@ class Workflow(unittest.TestCase):
             ("success docs true failure skipped skipped", 1),
             ("success docs true cancelled skipped skipped", 1),
             ("success docs true success success skipped", 1),
+            ("success ancestry false skipped skipped skipped", 0),
+            ("failure ancestry false skipped skipped skipped", 1),
             ("success full true success success success", 0),
             ("success full true failure success success", 1),
             ("success full false skipped success success", 0),
@@ -396,6 +455,89 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("unexpected-write", different.stderr)
         unavailable = self.run_bash(script.replace("printf 'sha256:%064d' 1", "return 17"))
         self.assertEqual(unavailable.returncode, 17)
+
+    def test_feature_publisher_uses_trusted_source_and_both_validation_artifacts(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        validation, publish = workflow.split("  publish-feature-candidate:\n", 1)
+        validation = validation.split("  deploy-development:\n", 1)[0]
+        self.assertIn("github.ref == 'refs/heads/develop'", publish)
+        self.assertIn("needs: [classify, test, backend-image-validation, frontend-image-validation]", publish)
+        self.assertIn("ref: ${{ github.sha }}", publish)
+        self.assertNotIn("packages: write", validation)
+        self.assertNotIn("RAILWAY_TOKEN", publish)
+        self.assertNotIn("docker run", publish)
+        for service in ("backend", "frontend"):
+            self.assertIn(f"needs.{service}-image-validation.outputs.artifact-id", publish)
+            self.assertIn(f"needs.{service}-image-validation.outputs.image-id", publish)
+
+    def test_feature_publisher_rejects_unvalidated_archive_identity(self):
+        script = """
+            source scripts/ci/publish-feature-candidate.sh
+            docker() {
+              if [[ "${!#}" == backend:* ]]; then
+                echo "$BACKEND_ID"
+              else
+                echo "$LOADED_FRONTEND_ID"
+              fi
+            }
+            verify_local_pair
+        """
+        valid = "sha256:" + "1" * 64
+        for loaded, expected in [(valid, 0), ("sha256:" + "2" * 64, 1)]:
+            run = self.run_bash(script, {
+                "IMAGE_SHA": SHA, "BACKEND_IMAGE": "backend", "FRONTEND_IMAGE": "frontend",
+                "BACKEND_ID": valid, "FRONTEND_ID": valid, "LOADED_FRONTEND_ID": loaded,
+            })
+            self.assertEqual(run.returncode, expected, run.stderr)
+
+    def test_feature_candidate_requires_both_verified_registry_digests(self):
+        script = """
+            source scripts/ci/publish-feature-candidate.sh
+            check_image() {
+              case "$SCENARIO:$2" in
+                conflict:frontend:*) echo conflict >&2; return 1 ;;
+              esac
+              if [[ -f "$STATE/${2%%:*}" ]]; then
+                if [[ "$SCENARIO:$2" == changed:backend:* ]]; then
+                  printf 'sha256:%064d' 2
+                else
+                  printf 'sha256:%064d' 1
+                fi
+              fi
+            }
+            publish_image() {
+              [[ "$SCENARIO:$2" != partial:frontend:* ]] || return 1
+              touch "$STATE/${2%%:*}"
+              printf 'sha256:%064d' 1
+            }
+            publish_candidate_pair
+        """
+        for scenario in ("ready", "conflict", "partial", "changed"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                summary = Path(directory) / "summary"
+                receipt = Path(directory) / "receipt.json"
+                config_digest = "sha256:" + "a" * 64
+                run = self.run_bash(script, {
+                    "SCENARIO": scenario, "STATE": directory, "GITHUB_STEP_SUMMARY": str(summary),
+                    "IMAGE_SHA": SHA, "BACKEND_IMAGE": "backend", "FRONTEND_IMAGE": "frontend",
+                    "FEATURE_CANDIDATE_RECEIPT": str(receipt), "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "2",
+                    "BACKEND_ID": config_digest, "FRONTEND_ID": config_digest,
+                })
+                if scenario == "ready":
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertIn("backend@sha256:", summary.read_text())
+                    self.assertIn("frontend@sha256:", summary.read_text())
+                    evidence = json.loads(receipt.read_text())
+                    self.assertEqual((evidence["source_sha"], evidence["run_id"], evidence["run_attempt"]), (SHA, 42, 2))
+                    for role in ("backend", "frontend"):
+                        self.assertEqual(evidence[role], {
+                            "image": f"{role}@sha256:{1:064d}", "image_id": config_digest,
+                        })
+                else:
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertFalse(summary.exists())
+                    self.assertFalse(receipt.exists())
+                self.assertEqual((Path(directory) / "backend").exists(), scenario != "conflict")
 
     def test_coordinated_deployment_and_record_retry(self):
         script = """
