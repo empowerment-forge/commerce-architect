@@ -231,6 +231,93 @@ Feature candidates are for pre-merge sandbox acceptance. Integrated release
 candidates come from `develop` and require the coordinated development
 deployment, smoke checks, and promotion record described below.
 
+### Reset a disposable Railway acceptance sandbox
+
+Copy the [generic JSON example](../scripts/railway-sandbox-reset.example.json)
+outside this repository and replace every placeholder with values for your
+installation. The default path is
+`${XDG_CONFIG_HOME:-$HOME/.config}/commerce-architect/railway-sandbox-reset.json`.
+Use `--config` for another external file. The format has these required fields.
+
+| Field | Value |
+| --- | --- |
+| `disposable_sandbox` | JSON boolean `true` for a disposable installation. |
+| `project_id`, `environment` | Exact Railway project UUID and environment `id` and `name`. The name must include `sandbox` as a word and exclude development and production labels. |
+| `services` | Exact `id` and `name` for each `backend`, `frontend`, and `postgres` service. |
+| `database` | Application `name`, a different `maintenance_database`, and the `username` that owns the application database and can recreate it over Railway SSH. Use simple lowercase SQL identifiers. |
+| `public_url` | The HTTPS origin of the sandbox frontend's Railway custom domain, with no path or port. |
+| `publication` | `github_repository` in owner/repository form, plus the untagged `backend_image` and `frontend_image` GHCR package names. Use the repository and packages from the feature-pair publication workflow. |
+
+Keep tokens, database passwords, Django secret keys, and mail credentials in
+their existing authorized tools and secret stores. The configuration accepts
+only the fields above, including within nested objects.
+
+Run from the repository root with the full source SHA of a published feature
+candidate that serves `/api/installation/description/`.
+
+```sh
+./scripts/railway-sandbox-reset.sh --dry-run <full-commit-sha>
+./scripts/railway-sandbox-reset.sh <full-commit-sha>
+./scripts/railway-sandbox-reset.sh --config /path/to/sandbox.json --dry-run <full-commit-sha>
+```
+
+Use Python 3, curl, the GitHub CLI with read access to the repository's Actions
+artifacts, ORAS authenticated to the two GHCR packages if required, and an
+authenticated Railway CLI with `railway api` and SSH support. The CLI and live
+API shape were checked with Railway CLI 5.91.2. Register and verify a Railway
+SSH key that can reach the sandbox PostgreSQL service. Use an authenticated
+Railway account with access to the pinned sandbox, its variables, and its
+deployments. The utility uses the PostgreSQL client already in that service.
+It uses local temporary space for the publication receipt.
+[Railway public API](https://docs.railway.com/integrations/api) · [Railway SSH](https://docs.railway.com/cli/ssh)
+
+The feature publication job writes a compact Actions receipt after verifying
+both commit-specific GHCR tags. The utility requires a successful publication
+job from the manually dispatched `develop` workflow and checks the receipt's
+SHA, digest pins and validated image IDs against both GHCR manifests. For a
+Buildx index, it verifies the single Linux/AMD64 runtime manifest and keeps
+the top-level digest for deployment. For a candidate published before receipts,
+the validation artifact metadata must identify the same successful run and
+the trusted publication step log must identify both exact GHCR digests. If
+the record has expired or lacks digest evidence, revalidate and republish
+through the feature workflow. The utility rejects an unverified tag or a
+partial pair.
+
+Dry run reads GitHub, GHCR, Railway settings and database identity using
+SSH. It performs no mutations. The destructive run repeats preflight and
+requires typing the displayed confirmation at a terminal, including the
+configured public hostname and environment UUID. It verifies the configured
+project, environment and service identities, the public domain association,
+private bindings, and the backend migration hook and health check. The
+external file supplies every target, irrespective of the current Railway
+CLI link.
+The utility removes the frontend deployment first and then the backend. It
+verifies both are offline before recreating only the configured application
+database with its verified owner. PostgreSQL refuses the drop if a connection remains.
+The script verifies an empty database, rotates only the sandbox backend Django
+secret, deploys the backend by digest, and waits for Railway's `/health/` check
+before deploying the frontend by digest. Final checks use the public HTTPS
+origin and require a healthy database and the explicit uninitialized API
+responses. Keep service definitions, the PostgreSQL server and volume,
+credentials, unrelated variables, domain associations, networking and DNS
+in place. Bootstrap and Owner onboarding are separate acceptance steps.
+
+**Recover from an interrupted reset.** Use the last printed result and
+Railway's deployment state to establish what completed. Avoid concurrent
+resets or other sandbox changes during the reset. If a deployment is still
+transitioning, wait for it to settle. Resolve active database connections,
+permissions, or failed deployments before retrying. Ask all clients and
+operators to disconnect from the application database before attempting the
+drop. A fresh `--dry-run` verifies the target again. The destructive command
+always repeats the reset after a new confirmation, even if a previous run
+created the database or started an application deployment. A missing
+application database is recoverable when the pinned PostgreSQL service is
+healthy and both application services are offline. Rerunning after any
+bootstrap or data entry erases that new data. Secrets are generated again on
+each confirmed reset. Deployments and database DDL are separate operations, so
+a stopped run may leave application services offline. Inspect the exact stage
+in Railway before retrying an operation with an uncertain outcome.
+
 ### Development coordination and recovery
 
 Application pushes and preparation share one non-cancelling development
