@@ -223,6 +223,7 @@ def freshness(source, exact):
             raise ValueError(f"Candidate {source} is stale. Current develop is {current}.")
         if not documentation_delta(source, current):
             if tree(source) == tree(current):
+                # The deployment guard uses FETCH_HEAD to find newer develop artifacts.
                 git("fetch", "--no-tags", "--no-write-fetch-head", "origin",
                     "refs/heads/main:refs/remotes/origin/main")
                 if ancestry_only_merge(source, current):

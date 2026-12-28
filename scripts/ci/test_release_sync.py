@@ -1,9 +1,10 @@
+import os
 import subprocess
 from unittest.mock import patch
 
 from changes import classify, git, tree
 from release_sync import Synchronization
-from test_ci import GitFixture
+from test_ci import GitFixture, ROOT
 
 
 class ReleaseSynchronization(GitFixture):
@@ -77,6 +78,37 @@ class ReleaseSynchronization(GitFixture):
             api.reset_mock()
             self.assertIsNone(self.sync.pending_base(self.release))
             api.assert_not_called()
+
+    def test_older_development_deployment_cannot_supersede_prepared_sync_tip(self):
+        prepared = self.merge_commit(self.develop, self.head)
+        git("switch", "--detach", "-q", self.develop)
+        git("branch", "-f", "develop", prepared)
+        git("remote", "add", "origin", ".")
+        for script in ("changes.py", "deploy-development.sh", "images.sh"):
+            path = f"scripts/ci/{script}"
+            self.write(path, (ROOT / path).read_text(encoding="utf-8"))
+
+        # Exercise real freshness and Git range checks. The registry has the
+        # prepared tip's tags. Reaching image selection would bypass the guard.
+        run = subprocess.run(
+            ["bash", "-c", '''
+                source scripts/ci/deploy-development.sh
+                oras() {
+                    [[ $1 == repo && $2 == tags ]] || return 98
+                    printf '%s\\n' "$PREPARED_SHA"
+                }
+                check_image() { echo 'unexpected image selection' >&2; return 99; }
+                main
+            '''],
+            env={**os.environ, "GITHUB_SHA": self.develop, "MODE": "push",
+                 "PREPARED_SHA": prepared, "BACKEND_IMAGE": "backend", "FRONTEND_IMAGE": "frontend"},
+            capture_output=True, text=True,
+        )
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn(f"Deployment candidate {self.develop}, current develop {prepared}", run.stdout)
+        self.assertIn("A newer source commit has published development artifacts.", run.stderr)
+        self.assertNotIn("unexpected image selection", run.stderr)
+        self.assertEqual(git("rev-parse", "FETCH_HEAD").decode().strip(), prepared)
 
     def test_prepare_uses_current_develop_tree_and_reuses_existing_pr(self):
         ref = f"refs/heads/{self.branch}"
