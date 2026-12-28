@@ -116,10 +116,14 @@ class Synchronization:
             raise ValueError("Upstream run does not identify the approved merged production PR.")
         git("fetch", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main")
         ancestor(commit(release), "refs/remotes/origin/main")
-        if parents(release) != [base["sha"], head["sha"]] or tree(release) != tree(head["sha"]):
+        # The PR's base ref may already have advanced. The merge's first
+        # parent is the exact production tip before this release.
+        release_parents = parents(release)
+        if len(release_parents) != 2 or release_parents[1] != head["sha"] or tree(release) != tree(head["sha"]):
             raise ValueError("Production merge parents or reviewed tree do not match the PR.")
-        ancestor(base["sha"], head["sha"])
-        docs = documentation_delta(base["sha"], release)
+        before = release_parents[0]
+        ancestor(before, head["sha"])
+        docs = documentation_delta(before, release)
         require_job(jobs, "release-policy", "success", {
             "Validate documentation for a docs-only release": "success" if docs else "skipped",
         })

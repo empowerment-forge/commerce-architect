@@ -222,7 +222,9 @@ class ReleaseSynchronization(GitFixture):
         self.assertEqual(self.verify(*self.upstream_fixture()), {"release": self.release})
 
     def test_verify_successful_docs_promotion(self):
-        self.assertEqual(self.verify(*self.upstream_fixture(docs=True)), {"release": self.release})
+        run, pr, jobs = self.upstream_fixture(docs=True)
+        pr["base"]["sha"] = self.release
+        self.assertEqual(self.verify(run, pr, jobs), {"release": self.release})
 
     def test_validation_and_failed_promotion_never_initiate(self):
         run, pr, jobs = self.upstream_fixture()
@@ -246,10 +248,12 @@ class ReleaseSynchronization(GitFixture):
                 self.verify(run, pr, bad_jobs)
         for invalid_pr in (dict(pr, merged=False), dict(pr, merge_commit_sha=self.head),
                            dict(pr, merged_at="2026-12-28T22:45:00Z"),
-                           dict(pr, head=dict(pr["head"], repo={"full_name": "fork/repo"})),
-                           dict(pr, base=dict(pr["base"], sha=self.develop))):
-            with self.assertRaisesRegex(ValueError, "production PR|merge parents"):
+                           dict(pr, head=dict(pr["head"], repo={"full_name": "fork/repo"}))):
+            with self.assertRaisesRegex(ValueError, "production PR"):
                 self.verify(run, invalid_pr, jobs)
+        with self.assertRaisesRegex(ValueError, "merge parents"):
+            self.verify(dict(run, head_sha=self.develop),
+                        dict(pr, head=dict(pr["head"], sha=self.develop)), jobs)
 
     def test_reject_wrong_workflow_repository_event_and_attempt(self):
         run, pr, jobs = self.upstream_fixture()
