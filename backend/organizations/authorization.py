@@ -64,10 +64,15 @@ def _eligible_user(request):
     user = get_user_model().objects.filter(pk=user.pk).first()
     if user is None:
         _deny()
+    require_current_operator_identity(request, user)
+    return user
+
+
+def require_current_operator_identity(request, user):
+    """Check live identity and JWT generation before evaluating membership."""
     if not user.is_active or not is_verified(user):
         _deny()
     _token_generation(request, user)
-    return user
 
 
 def _resolve_membership(user, organization_id, permission):

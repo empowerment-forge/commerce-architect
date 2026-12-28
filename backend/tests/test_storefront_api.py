@@ -19,13 +19,17 @@ from tests.test_product_commerce_capability import ABSENT, DISABLED, ENABLED, SH
 from tests.test_operator_reauthentication import authenticated_client
 
 
-DESCRIPTION = "/api/storefront/description/"
+DESCRIPTION = "/api/installation/description/"
 PRODUCTS = "/api/products/"
 EMPTY = {"sections": []}
 VISIBLE = {"sections": [{"type": "product_commerce", "data_url": PRODUCTS}]}
 CATALOG_UNAVAILABLE = {
     "code": "catalog_not_configured",
     "detail": "The storefront catalog is not configured.",
+}
+INSTALLATION_UNINITIALIZED = {
+    "code": "installation_uninitialized",
+    "detail": "The installation has not been initialized.",
 }
 SECTION_UNAVAILABLE = {
     "code": "storefront_section_unavailable",
@@ -63,7 +67,7 @@ def make_product(organization, name, **overrides):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("scope,state,installed,description,products", [
-    ("uninitialized", SHOWN, True, (503, CATALOG_UNAVAILABLE), (503, CATALOG_UNAVAILABLE)),
+    ("uninitialized", SHOWN, True, (503, INSTALLATION_UNINITIALIZED), (503, INSTALLATION_UNINITIALIZED)),
     ("inactive", ABSENT, True, (200, EMPTY), (503, CATALOG_UNAVAILABLE)),
     ("inactive", SHOWN, True, (200, EMPTY), (503, CATALOG_UNAVAILABLE)),
     ("active", SHOWN, False, (200, EMPTY), (404, SECTION_UNAVAILABLE)),
@@ -142,7 +146,7 @@ def test_protocol_errors_and_options_do_not_read_eligibility(client, monkeypatch
     def unexpected_lookup(*args, **kwargs):
         pytest.fail("Protocol or credentials error attempted a storefront lookup")
 
-    monkeypatch.setattr("storefront.views.evaluate_storefront", unexpected_lookup)
+    monkeypatch.setattr("storefront.views.resolve_public_organization", unexpected_lookup)
     monkeypatch.setattr("catalog.views.evaluate_storefront", unexpected_lookup)
     for response, status in (
         (client.get(path, HTTP_ACCEPT="text/html"), 406),

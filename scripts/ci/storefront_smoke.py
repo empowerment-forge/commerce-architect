@@ -8,7 +8,7 @@ from email.parser import BytesHeaderParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-DESCRIPTION_PATH = "/api/storefront/description/"
+DESCRIPTION_PATH = "/api/installation/description/"
 PRODUCTS_PATH = "/api/products/"
 REQUEST_TIMEOUT = 15
 ELIGIBLE = {"sections": [{"type": "product_commerce", "data_url": PRODUCTS_PATH}]}

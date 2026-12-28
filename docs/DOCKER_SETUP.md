@@ -424,6 +424,10 @@ See [Build and Deploy](BUILD_DEPLOY.md#backend) for hosted migration procedures.
 
 # Create an Admin User
 
+For a new installation, use the [permanent bootstrap procedure](BUILD_DEPLOY.md#bootstrap-a-new-installation)
+to initialize the technical account and send the first-Owner invitation. The
+commands below apply to separate technical administration.
+
 With Podman Compose:
 
 ```bash

@@ -1,18 +1,17 @@
 """Reset an explicitly configured disposable Commerce Architect Railway sandbox."""
 
 import argparse
-from dataclasses import dataclass
 import json
 import os
-from pathlib import Path
 import re
 import secrets
 import shlex
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import time
-
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 SERVICE_ROLES = ("backend", "frontend", "postgres")
 IMAGE_ROLES = ("backend", "frontend")
@@ -69,57 +68,55 @@ def default_config_path():
     return base / "commerce-architect" / "railway-sandbox-reset.json"
 
 
-def load_config(path):
-    def unique_object(pairs):
-        result = {}
-        for key, value in pairs:
-            require(key not in result, "The configuration contains duplicate JSON keys.")
-            result[key] = value
-        return result
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "The configuration contains duplicate JSON keys.")
+        result[key] = value
+    return result
 
-    def fields(value, expected, label):
-        require(isinstance(value, dict) and value.keys() == set(expected.split()),
-                f"The {label} configuration has missing or unexpected fields.")
 
-    def target(value, label):
-        fields(value, "id name", label)
-        require(isinstance(value["id"], str) and UUID.fullmatch(value["id"]),
-                f"The {label} ID must be a lowercase UUID.")
-        require(isinstance(value["name"], str)
-                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}", value["name"])
-                and value["name"] == value["name"].strip(), f"Invalid {label} name.")
-        return value["id"], value["name"]
+def fields(value, expected, label):
+    require(isinstance(value, dict) and value.keys() == set(expected.split()),
+            f"The {label} configuration has missing or unexpected fields.")
 
+
+def target(value, label):
+    fields(value, "id name", label)
+    require(isinstance(value["id"], str) and UUID.fullmatch(value["id"]),
+            f"The {label} ID must be a lowercase UUID.")
+    require(isinstance(value["name"], str)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}", value["name"])
+            and value["name"] == value["name"].strip(), f"Invalid {label} name.")
+    return value["id"], value["name"]
+
+
+def read_config(path, *, private=False):
     try:
         path = path.expanduser().resolve()
         require(not path.is_relative_to(Path(__file__).resolve().parents[1]),
                 "The configuration must be outside the repository, including its resolved location.")
         require(path.is_file() and path.stat().st_size <= 16384,
                 "Configuration file is missing, unreadable, or too large. Use --config with an external JSON file.")
-        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+        with path.open(encoding="utf-8") as stream:
+            if private:
+                info = os.fstat(stream.fileno())
+                require(info.st_uid == os.getuid() and info.st_mode & 0o077 == 0,
+                        "Bootstrap configuration must be owned by the caller and private (chmod 600).")
+            return json.load(stream, object_pairs_hook=unique_object)
     except (OSError, ValueError, RuntimeError):
         raise ResetError("Cannot read valid JSON configuration. Use --config with an external JSON file.") from None
 
-    fields(data, "disposable_sandbox project_id environment services database public_url publication", "reset")
-    require(data["disposable_sandbox"] is True, "Set disposable_sandbox to true for a disposable installation.")
+
+def parse_target(data):
     project = data["project_id"]
     require(isinstance(project, str) and UUID.fullmatch(project), "The project ID must be a lowercase UUID.")
     environment, environment_name = target(data["environment"], "environment")
-    labels = set(re.split(r"[ ._-]+", environment_name.lower()))
-    require("sandbox" in labels and not labels.intersection({"prod", "production", "dev", "development"}),
-            "Use a disposable environment whose name includes sandbox and excludes development and production.")
     fields(data["services"], "backend frontend postgres", "services")
     services = {role: target(data["services"][role], f"{role} service") for role in SERVICE_ROLES}
     require(len({project, environment, *(value[0] for value in services.values())}) == 5
             and len({value[1].casefold() for value in services.values()}) == 3,
             "Target IDs and service names must be distinct.")
-
-    database = data["database"]
-    fields(database, "name maintenance_database username", "database")
-    require(all(isinstance(value, str) and re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", value)
-                for value in database.values()), "Database names and username must be lowercase SQL identifiers.")
-    require(database["name"] not in {database["maintenance_database"], "postgres", "template0", "template1"},
-            "The application database must be distinct from the maintenance and PostgreSQL system databases.")
 
     public_url = data["public_url"]
     require(isinstance(public_url, str) and re.fullmatch(
@@ -136,9 +133,27 @@ def load_config(path):
     ) for image in packages.values()) and packages["backend"] != packages["frontend"],
             "Configure two distinct, untagged GHCR image packages owned by the publication repository owner.")
 
+    return project, environment, environment_name, services, public_url.removeprefix("https://"), repository, packages
+
+
+def load_config(path):
+    data = read_config(path)
+    fields(data, "disposable_sandbox project_id environment services database public_url publication", "reset")
+    require(data["disposable_sandbox"] is True, "Set disposable_sandbox to true for a disposable installation.")
+    project, environment, environment_name, services, host, repository, packages = parse_target(data)
+    labels = set(re.split(r"[ ._-]+", environment_name.lower()))
+    require("sandbox" in labels and not labels.intersection({"prod", "production", "dev", "development"}),
+            "Use a disposable environment whose name includes sandbox and excludes development and production.")
+    database = data["database"]
+    fields(database, "name maintenance_database username", "database")
+    require(all(isinstance(value, str) and re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", value)
+                for value in database.values()), "Database names and username must be lowercase SQL identifiers.")
+    require(database["name"] not in {database["maintenance_database"], "postgres", "template0", "template1"},
+            "The application database must be distinct from the maintenance and PostgreSQL system databases.")
+
     return SandboxConfig(
         project, environment, environment_name, services, database["name"], database["maintenance_database"],
-        database["username"], public_url.removeprefix("https://"), repository, packages,
+        database["username"], host, repository, packages,
     )
 
 
@@ -147,7 +162,7 @@ def run(label, *command, payload="", timeout=30):
     # contain credential values. Secrets enter API calls via stdin only.
     try:
         result = subprocess.run(
-            command, input=payload, capture_output=True, text=True, timeout=timeout,
+            command, input=payload, capture_output=True, text=True, timeout=timeout, check=False,
             env={**os.environ, "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"},
         )
     except subprocess.TimeoutExpired:
@@ -347,7 +362,7 @@ def checked_deployment(config, row, role):
     require(
         UUID.fullmatch(row["id"]) and row["projectId"] == config.project
         and row["environmentId"] == config.environment and row["serviceId"] == config.services[role][0],
-        f"Railway returned a {role} deployment outside the exact sandbox target.",
+        f"Railway returned a {role} deployment outside the exact configured target.",
     )
     return row
 
@@ -357,7 +372,7 @@ def instance(config, role):
     if role == "frontend":
         fields += "domains { customDomains { domain projectId environmentId serviceId } }"
     row = railway(
-        f"Read {role} sandbox service",
+        f"Read {role} service",
         "query($env:String!, $service:String!) { serviceInstance(environmentId:$env, serviceId:$service) {"
         + fields + "} }",
         env=config.environment, service=config.services[role][0],
@@ -365,16 +380,16 @@ def instance(config, role):
     require(
         row is not None and row["environmentId"] == config.environment
         and (row["serviceId"], row["serviceName"]) == config.services[role],
-        f"The {role} service instance does not match the pinned sandbox identity.",
+        f"The {role} service instance does not match the pinned service identity.",
     )
     if role == "backend":
         require(row["preDeployCommand"] == PREDEPLOY and row["healthcheckPath"] == "/health/",
-                "Sandbox backend migration command or Railway health check differs from the expected settings.")
+                "Railway backend migration command or Railway health check differs from the expected settings.")
     if role == "frontend":
         require(
             {"domain": config.host, "projectId": config.project, "serviceId": row["serviceId"], "environmentId": config.environment}
             in row["domains"]["customDomains"],
-            "Sandbox public domain is not attached to the pinned frontend.",
+            "Railway public domain is not attached to the pinned frontend.",
         )
     for deployment in row["activeDeployments"]:
         checked_deployment(config, deployment, role)
@@ -383,14 +398,14 @@ def instance(config, role):
     return row
 
 
-def verify_bindings(config):
+def verify_bindings(config, *, check_invitation_origin=False):
     labels = SERVICE_ROLES
     fields = " ".join(
         f"{role}:variables(projectId:$project,environmentId:$env,serviceId:${role})" for role in labels
     )
     declaration = ", ".join(f"${role}:String!" for role in labels)
     values = railway(
-        "Verify resolved sandbox network and database bindings",
+        "Verify resolved network and database bindings",
         f"query($project:String!, $env:String!, {declaration}) {{ {fields} }}",
         project=config.project, env=config.environment, **{role: config.services[role][0] for role in labels},
     )
@@ -410,29 +425,40 @@ def verify_bindings(config):
         and bool(db["PGPASSWORD"]) and backend["DATABASE_PASSWORD"] == db["PGPASSWORD"]
         and frontend["BACKEND_HOST"] == backend["RAILWAY_PRIVATE_DOMAIN"]
         and str(frontend["BACKEND_PORT"]) == str(backend["PORT"]),
-        "Sandbox backend, frontend or PostgreSQL bindings differ from the expected private links.",
+        "Railway backend, frontend or PostgreSQL bindings differ from the expected private links.",
     )
 
+    if check_invitation_origin:
+        require(all(isinstance(domain, str) and re.fullmatch(r"[a-z0-9-]+\.railway\.internal", domain)
+                    for domain in (backend["RAILWAY_PRIVATE_DOMAIN"], db["RAILWAY_PRIVATE_DOMAIN"]))
+                and backend["RAILWAY_PRIVATE_DOMAIN"] != db["RAILWAY_PRIVATE_DOMAIN"]
+                and all(re.fullmatch(r"[0-9]{1,5}", str(port)) and 0 < int(port) <= 65535
+                        for port in (backend["PORT"], db["PGPORT"])),
+                "Railway private domain or service port is missing or invalid.")
+        require(backend["AUTH_FRONTEND_BASE_URL"].rstrip("/") == f"https://{config.host}",
+                "Backend invitation origin differs from the expected frontend URL.")
 
-def verify_targets(config):
+
+def verify_targets(config, *, project_name=None):
     project = railway(
-        "Verify sandbox project and environment",
+        "Verify project and environment",
         """query($id: String!) {
-          project(id:$id) { id environments {edges {node {id name}}}
+          project(id:$id) { id name environments {edges {node {id name}}}
             services {edges {node {id name}}} }
         }""", id=config.project,
     )["project"]
-    require(project is not None and project["id"] == config.project, "Railway project identity did not match.")
+    require(project is not None and project["id"] == config.project
+            and (project_name is None or project["name"] == project_name), "Railway project identity did not match.")
     require(
         [edge["node"]["id"] for edge in project["environments"]["edges"]
          if edge["node"]["name"] == config.environment_name] == [config.environment],
-        "Railway sandbox environment name or ID did not match.",
+        "Railway environment name or ID did not match.",
     )
     for service_id, name in config.services.values():
         require(
             [edge["node"]["id"] for edge in project["services"]["edges"]
              if edge["node"]["name"] == name] == [service_id],
-            "A Railway sandbox service name or ID did not match.",
+            "A Railway service name or ID did not match.",
         )
     rows = {role: instance(config, role) for role in config.services}
     for role, row in rows.items():
@@ -441,13 +467,13 @@ def verify_targets(config):
                 f"A {role} deployment is in flight. Allow it to settle and rerun preflight.")
     db = rows["postgres"]["activeDeployments"]
     require(len(db) == 1 and db[0]["status"] == "SUCCESS",
-            "Expected one running sandbox PostgreSQL deployment.")
+            "Expected one running PostgreSQL deployment.")
     for role, package in config.packages.items():
         source = rows[role]["source"]
         require(source is not None and source["repo"] is None
                 and source["image"].startswith((package + "@", package + ":")),
-                f"Sandbox {role} is not connected to its expected GHCR image package.")
-    verify_bindings(config)
+                f"Railway {role} is not connected to its expected GHCR image package.")
+    verify_bindings(config, check_invitation_origin=project_name is not None)
     return rows
 
 

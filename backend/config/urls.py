@@ -18,7 +18,7 @@ from django.contrib import admin
 from django.urls import path, include
 from django.http import HttpResponse
 from health.views import health
-from storefront.views import StorefrontDescriptionView
+from storefront.views import InstallationDescriptionView
 from django.conf import settings
 
 if settings.COMMERCE_ENV == "development" and settings.MEDIA_STORAGE_BACKEND == "local":
@@ -33,7 +33,8 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/auth/", include("accounts.urls")),
     path("api/operator/", include("organizations.urls")),
-    path("api/storefront/description/", StorefrontDescriptionView.as_view(), name="storefront-description"),
+    path("api/installation/description/", InstallationDescriptionView.as_view(), name="installation-description"),
+    path("api/storefront/description/", InstallationDescriptionView.as_view(), name="storefront-description"),
     path("api/", include("catalog.urls")),
 ]
 

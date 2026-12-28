@@ -4,12 +4,13 @@ import type { MockInstance } from "vitest";
 import App from "../App";
 import { PublicStorefront } from "./PublicStorefront";
 
-const descriptionPath = "/api/storefront/description/";
+const descriptionPath = "/api/installation/description/";
 const productsPath = "/api/products/";
 const productSection = { type: "product_commerce", data_url: productsPath };
 const eligible = { sections: [productSection] };
 const hidden = { sections: [] };
 const unavailable = { code: "storefront_section_unavailable", detail: "This storefront section is unavailable." };
+const installationUninitialized = { code: "installation_uninitialized", detail: "The installation has not been initialized." };
 const catalogUnavailable = { code: "catalog_not_configured", detail: "The storefront catalog is not configured." };
 const storefrontError = "Unable to load the storefront right now.";
 const productError = "Unable to load products right now. Please try again later.";
@@ -118,10 +119,50 @@ it.each([
 });
 
 it.each([
+  ["uninitialized", 503, installationUninitialized],
+  ["awaiting first Owner acceptance", 200, { sections: [], setup_pending: true }],
+])("shows the neutral public page when %s", async (_label, status, description) => {
+  const pending = deferredResponse();
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => (
+    path === descriptionPath ? pending.promise : reply({}, 401)
+  ));
+  window.history.replaceState({}, "", "/login");
+  render(<App />);
+  expect(screen.queryByText("Sign in | Register")).not.toBeInTheDocument();
+  pending.resolve(reply(description, status));
+  expect(await screen.findByRole("heading", { name: "Coming soon" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Commerce Architect" })).toBeVisible();
+  expect(screen.getByText("This site is currently being prepared.")).toBeVisible();
+  expect(screen.queryByText("Authentication and catalog development surface")).not.toBeInTheDocument();
+  expect(screen.queryByText("Sign in | Register")).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Welcome back" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  expectNoProducts();
+  expect(publicPaths(fetch)).toEqual([descriptionPath]);
+});
+
+it("shows the normal public controls after ownership is accepted and the page is revalidated", async () => {
+  let ready = false;
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => (
+    path === descriptionPath ? reply(ready ? hidden : { sections: [], setup_pending: true }) : reply({}, 401)
+  ));
+  render(<App />);
+  expect(await screen.findByText("Coming soon")).toBeVisible();
+  ready = true;
+  fireEvent(window, new PageTransitionEvent("pageshow", { persisted: true }));
+  expect(await screen.findByRole("button", { name: "Sign in | Register" })).toBeVisible();
+  expect(screen.queryByText("Coming soon")).not.toBeInTheDocument();
+  expectNoProducts();
+  expect(publicPaths(fetch)).toEqual([descriptionPath, descriptionPath]);
+});
+
+it.each([
   ["network failure", () => Promise.reject(new Error("offline"))],
   ["invalid JSON", async () => new Response("<html>")],
   ["generic failure", async () => reply({}, 500)],
-  ["unavailable scope", async () => reply(catalogUnavailable, 503)],
+  ["inactive scope", async () => reply(catalogUnavailable, 503)],
+  ["uninitialized code with the wrong status", async () => reply(installationUninitialized, 500)],
   ["successful status other than 200", async () => reply(eligible, 201)],
 ])("shows the generic storefront error for %s and retries the description", async (_label, first) => {
   const fetch = vi.spyOn(globalThis, "fetch")
@@ -139,6 +180,8 @@ it.each([
 
 it.each<[string, unknown]>([
   ["null root", null], ["array root", []], ["missing sections", {}], ["invalid sections", { sections: null }],
+  ["malformed readiness", { sections: [], setup_pending: "true" }],
+  ["pending with sections", { ...eligible, setup_pending: true }],
   ["null item", { sections: [productSection, null] }],
   ["duplicate Product Commerce", { sections: [productSection, productSection] }],
   ["missing type", { sections: [{ data_url: productsPath }] }],
@@ -242,7 +285,8 @@ it.each([
   let descriptions = 0;
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => {
     if (path === descriptionPath) {
-      if (descriptions++ > 0) return fresh.promise;
+      if (descriptions === 2) return fresh.promise;
+      if (descriptions++ === 1) return reply(hidden);
       return stage === descriptionPath ? old.promise : reply(eligible);
     }
     if (path === productsPath) return old.promise;
@@ -269,7 +313,8 @@ it.each([
   fresh.resolve(reply(hidden));
   await waitFor(() => expect(screen.queryByText("Loading storefront…")).not.toBeInTheDocument());
   expect(publicPaths(fetch)).toEqual(stage === descriptionPath
-    ? [descriptionPath, descriptionPath] : [descriptionPath, productsPath, descriptionPath]);
+    ? [descriptionPath, descriptionPath, descriptionPath]
+    : [descriptionPath, productsPath, descriptionPath, descriptionPath]);
 });
 
 it("revalidates a BFCache-restored public document and clears its prior Products", async () => {
@@ -295,7 +340,7 @@ it("revalidates a BFCache-restored public document and clears its prior Products
   expect(publicPaths(fetch)).toEqual([descriptionPath, productsPath, descriptionPath]);
 });
 
-it.each(["/manage", "/verify-email", "/reset-password"])("makes no public reads from %s", async (route) => {
+it.each(["/verify-email", "/reset-password", "/accept-organization-ownership"])("makes no public reads from %s", async (route) => {
   window.history.replaceState({}, "", route);
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => reply({}, 401));
   render(<App />);

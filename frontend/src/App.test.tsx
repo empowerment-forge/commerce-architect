@@ -21,7 +21,7 @@ const verifiedUser = {
 function mockApi(routes: Record<string, () => Response>) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const path = String(input);
-    if (path === "/api/storefront/description/") return response({ sections: [] });
+    if (path === "/api/installation/description/") return routes[path]?.() ?? response({ sections: [] });
     return routes[path]?.() ?? response([], true);
   });
 }
@@ -284,7 +284,7 @@ describe("App authentication flow", () => {
   it("uses a generic global registration error for a network failure", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       if (String(input) === "/api/auth/refresh/") return response({}, false, 401);
-      if (String(input) === "/api/storefront/description/") return response({ sections: [] });
+      if (String(input) === "/api/installation/description/") return response({ sections: [] });
       throw new TypeError("network unavailable");
     });
     render(<App />);
@@ -808,5 +808,54 @@ describe("App authentication flow", () => {
     expect(screen.getByText("Legacy")).toBeInTheDocument();
     expect(screen.getByText("Not set")).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("undefined");
+  });
+});
+
+describe("Management installation readiness", () => {
+  const description = "/api/installation/description/";
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.history.replaceState({}, "", "/manage/");
+  });
+
+  it("keeps sign-in hidden while checking and on an uninitialized installation", async () => {
+    let settle!: (reply: Response) => void;
+    const pending = new Promise<Response>((resolve) => { settle = resolve; });
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input) === description ? pending : response({}, false, 401),
+    );
+
+    render(<App />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Checking installation readiness");
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+    settle(response({ code: "installation_uninitialized" }, false, 503));
+    expect(await screen.findByText("This site is currently being prepared.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/products/");
+  });
+
+  it.each(["network", "service"])("shows a retry for %s failure and allows sign-in and recovery while ownership is pending", async (failure) => {
+    const result = vi.fn()
+      .mockImplementationOnce(() => {
+        if (failure === "network") throw new Error("disconnected");
+        return response({ code: "service_unavailable" }, false, 503);
+      })
+      .mockReturnValue(response({ sections: [], setup_pending: true }));
+    mockApi({
+      [description]: result,
+      "/api/auth/refresh/": () => response({}, false, 401),
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Management is temporarily unavailable.");
+    expect(screen.queryByText("This site is currently being prepared.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: "Operator sign-in" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Forgot password?" }));
+    expect(screen.getByRole("heading", { name: "Reset your password" })).toBeVisible();
   });
 });

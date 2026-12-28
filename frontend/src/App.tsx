@@ -14,12 +14,14 @@ import {
 } from "./api/auth";
 import type { AuthUser } from "./api/auth";
 import { getOperatorAccessContext } from "./api/operator";
+import { getInstallationDescription } from "./api/storefront";
 import { ApiError, createAuthenticatedRequester, SessionExpiredError, SESSION_EXPIRED_MESSAGE } from "./api/client";
 import type { AuthenticatedRequester } from "./api/client";
 import { KnownEmailResend } from "./components/KnownEmailResend";
 import { PasswordInput } from "./components/PasswordInput";
 import { PasswordRecoveryRequestForm } from "./components/PasswordRecoveryRequestForm";
 import { ResendVerificationForm } from "./components/ResendVerificationForm";
+import { FirstOwnerAcceptancePage } from "./pages/FirstOwnerAcceptancePage";
 import { OperatorWorkspace } from "./pages/OperatorWorkspace";
 import { PublicStorefront } from "./pages/PublicStorefront";
 import { PasswordResetPage } from "./pages/PasswordResetPage";
@@ -41,6 +43,7 @@ function errorMessage(error: unknown, fallback: string): string {
 type AuthPanelProps = {
   onClose?: () => void;
   operator?: boolean;
+  signInOnly?: boolean;
   onLogin: (access: string) => Promise<void>;
 };
 
@@ -80,7 +83,7 @@ function FieldErrors({ field, errors }: { field: RegistrationField; errors?: str
   );
 }
 
-function AuthPanel({ onClose, onLogin, operator = false }: AuthPanelProps) {
+function AuthPanel({ onClose, onLogin, operator = false, signInOnly = false }: AuthPanelProps) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -153,7 +156,7 @@ function AuthPanel({ onClose, onLogin, operator = false }: AuthPanelProps) {
       {onClose && <div className="flex justify-end">
         <button className="text-sm font-medium text-slate-600 underline" onClick={onClose} type="button">Close</button>
       </div>}
-      {!operator && <div className="flex gap-2" aria-label="Authentication mode">
+      {!operator && !signInOnly && <div className="flex gap-2" aria-label="Authentication mode">
         {(["login", "register"] as const).map((item) => (
           <button
             aria-label={item === "login" ? "Show sign in form" : "Show register form"}
@@ -503,6 +506,47 @@ function ManageBusinessLink({ request }: { request: AuthenticatedRequester }) {
   ) : null;
 }
 
+function ManagementReadiness({ children, renderPage }: {
+  children: ReactNode;
+  renderPage: (content: ReactNode) => ReactNode;
+}) {
+  const [readiness, setReadiness] = useState<"loading" | "uninitialized" | "ready" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getInstallationDescription(controller.signal)
+      .then((description) => {
+        if (!controller.signal.aborted) {
+          setReadiness(description.setupPending && description.uninitialized ? "uninitialized" : "ready");
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setReadiness("error");
+      });
+    return () => controller.abort();
+  }, [attempt]);
+
+  if (readiness === "ready") return children;
+  if (readiness === "loading") return renderPage(<p role="status">Checking installation readiness…</p>);
+  if (readiness === "uninitialized") return renderPage(<p>This site is currently being prepared.</p>);
+  return renderPage(
+    <div className="space-y-3">
+      <p role="alert">Management is temporarily unavailable. Try again.</p>
+      <button
+        className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
+        onClick={() => {
+          setReadiness("loading");
+          setAttempt((value) => value + 1);
+        }}
+        type="button"
+      >
+        Try again
+      </button>
+    </div>,
+  );
+}
+
 function App() {
   const [publicEntry, setPublicEntry] = useState(0);
   useLayoutEffect(() => {
@@ -519,6 +563,7 @@ function App() {
   }, []);
 
   const management = ["/manage", "/manage/"].includes(window.location.pathname);
+  const ownershipAcceptance = window.location.pathname === "/accept-organization-ownership";
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [restoring, setRestoring] = useState(true);
@@ -561,7 +606,7 @@ function App() {
   const [authenticatedRequest] = useState<AuthenticatedRequester>(() =>
     createAuthenticatedRequester({
       getAccessToken: () => accessTokenRef.current,
-      preserveSessionOnRefreshError: management,
+      preserveSessionOnRefreshError: management || ownershipAcceptance,
       getSessionSignal: () => {
         sessionController.current ??= new AbortController();
         return sessionController.current.signal;
@@ -642,7 +687,7 @@ function App() {
     try {
       setUser(await getCurrentUser(authenticatedRequest));
     } catch (error) {
-      if (management) clearSession();
+      if (management || ownershipAcceptance) clearSession();
       throw error;
     }
     setSessionMessage(null);
@@ -711,7 +756,29 @@ function App() {
     );
   }
 
-  if (management) {
+  if (ownershipAcceptance) {
+    return (
+      <FirstOwnerAcceptancePage
+        authPanel={
+          <>
+            {sessionMessage && <p role="alert">{sessionMessage}</p>}
+            <AuthPanel onLogin={completeLogin} signInOnly />
+          </>
+        }
+        onRegistered={completeLogin}
+        onAccepted={() => {
+          window.history.replaceState(null, "", "/manage");
+          setPublicEntry((entry) => entry + 1);
+        }}
+        onSignOut={logout}
+        request={authenticatedRequest}
+        restoring={restoring || signingOut}
+        user={user}
+      />
+    );
+  }
+
+  function managementContent() {
     if (restoring || signingOut) {
       return renderManagementPage(<p role="status">{restoring ? "Restoring your session…" : "Signing out…"}</p>);
     }
@@ -753,18 +820,22 @@ function App() {
     return renderManagementPage(<AuthPanel onLogin={completeLogin} operator />);
   }
 
+  if (management) {
+    return <ManagementReadiness renderPage={renderManagementPage}>{managementContent()}</ManagementReadiness>;
+  }
+
   const publicPanelVisible = !restoring && !signingOut && visiblePanel !== null;
   const authPanelOpen = publicPanelVisible && visiblePanel === "auth" && !user && !accessToken;
 
-  return (
+  const renderPublicShell = (showControls: boolean) => (
     <>
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-start justify-between gap-4 px-4 py-5 sm:px-6">
           <div>
             <h1 className="text-2xl font-bold">Commerce Architect</h1>
-            <p className="mt-1 text-sm text-slate-600">Authentication and catalog development surface</p>
+            {showControls && <p className="mt-1 text-sm text-slate-600">Authentication and catalog development surface</p>}
           </div>
-          {!restoring && !signingOut && (
+          {showControls && !restoring && !signingOut && (
             user && accessToken ? (
               <button
                 aria-expanded={visiblePanel === "account"}
@@ -795,7 +866,7 @@ function App() {
           )}
         </div>
       </header>
-      {managementDenied && (
+      {showControls && managementDenied && (
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 pt-5 sm:px-6">
           <p className="text-sm text-slate-700" role="alert">You do not have access to the management workspace.</p>
           <button
@@ -807,7 +878,7 @@ function App() {
           </button>
         </div>
       )}
-      <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6" hidden={!publicPanelVisible}>
+      {showControls && <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6" hidden={!publicPanelVisible}>
         {publicPanelVisible && sessionMessage && (
           <p
             className={`mb-4 text-sm ${sessionMessageSuccess ? "text-emerald-700" : "text-red-700"}`}
@@ -830,10 +901,11 @@ function App() {
         <div hidden={!authPanelOpen} id="public-auth-panel">
           {authPanelOpen && <AuthPanel onClose={closeAuthPanel} onLogin={completeLogin} />}
         </div>
-      </main>
-      <PublicStorefront key={publicEntry} />
+      </main>}
     </>
   );
+
+  return <PublicStorefront key={publicEntry} renderShell={renderPublicShell} />;
 }
 
 export default App;

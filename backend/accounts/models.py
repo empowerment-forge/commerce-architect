@@ -32,6 +32,7 @@ class AccountSecurityState(models.Model):
     )
     session_generation = models.PositiveBigIntegerField(default=0)
     operator_reauthentication_attempts = models.JSONField(default=list, blank=True)
+    first_owner_acceptance_attempts = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

@@ -4,6 +4,8 @@ from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.utils import timezone
+from django.views.decorators.debug import sensitive_variables
 from rest_framework import serializers
 from rest_framework_simplejwt.exceptions import InvalidToken
 from rest_framework_simplejwt.serializers import (
@@ -105,6 +107,33 @@ class RegisterSerializer(serializers.ModelSerializer):
             normalized_email=user.email,
         )
         self.issued_verification = issue_verification(verification)
+        return user
+
+
+class FirstOwnerRegistrationSerializer(RegisterSerializer):
+    """Create an already verified identity within a validated invitation transaction."""
+
+    password_confirmation = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    class Meta(RegisterSerializer.Meta):
+        fields = ("username", "email", "password", "password_confirmation")
+
+    def validate_email(self, value):
+        if User.objects.filter(email__iexact=normalize_email(value)).exists():
+            raise serializers.ValidationError("An account already uses the invited email. Sign in to continue.")
+        return super().validate_email(value)
+
+    @sensitive_variables()
+    def validate(self, attrs):
+        if attrs.pop("password_confirmation") != attrs["password"]:
+            raise serializers.ValidationError({"password_confirmation": ["The passwords do not match."]})
+        return super().validate(attrs)
+
+    @sensitive_variables()
+    def create(self, validated_data):
+        user = User.objects.create_user(**validated_data)
+        EmailVerification.objects.create(user=user, normalized_email=user.email, verified_at=timezone.now())
+        AccountSecurityState.objects.create(user=user)
         return user
 
 

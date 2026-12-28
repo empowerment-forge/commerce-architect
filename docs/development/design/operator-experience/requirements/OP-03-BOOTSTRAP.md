@@ -1,11 +1,18 @@
 # OP-03 — Permanent installation bootstrap
 
-**Status:** Approved requirements and technical design. Independent sandbox
-acceptance is pending. Production baseline is
-`v0.3.8` at `b849ae7779aa67335b630b3706f77a81d1641336`. Reviewed
-`develop` at `c22dfb1c18153a44496c062c8d1cf46886c23a63`, which has the same
-file tree. The [installation configuration foundation](OP-03.md), hosted
-conversion and legacy cleanup are complete.
+**Status:** Revised requirements after the first independent sandbox pass on
+`feat/op-03-permanent-bootstrap`, PR #178. That pass demonstrated bootstrap,
+invitation delivery, Owner registration and verification, ownership acceptance,
+subsequent sign-in, Management access and clean public presentation with zero
+capabilities. Transient DNS and connectivity failures had no confirmed
+application cause. PR #178 includes the revised behavior below. Independent
+acceptance is pending for the revised candidate. The [installation configuration
+foundation](OP-03.md), hosted conversion and legacy cleanup are complete.
+
+Independent acceptance of candidate `f7e8aee` confirmed sandbox reset,
+deployment, HTTP 200 health and the uninitialized 503 contract. The follow-up
+promotes `/api/installation/description/` and adds an intentional public
+setup page before the first Owner accepts.
 
 ## Required outcome
 
@@ -18,7 +25,9 @@ The supervisor supplies the initial Organization name and the intended first
 Owner's email. Bootstrap creates a dedicated technical superuser and an active
 Organization, persists the Organization as the installation's primary
 association, and issues a first-Owner invitation. Ownership requires explicit
-acceptance by the intended authenticated, active, email-verified account.
+acceptance by the invited recipient. Redemption creates and verifies the new
+account. An existing account continues
+through ordinary authentication and must have the verified matching email.
 That Owner can use Management with zero enabled or configured capabilities.
 Technical authority and Organization membership remain separate.
 
@@ -43,8 +52,8 @@ transfer and privileged account recovery remain outside this packet.
   credentials, keeps its existing validation and overrides.
 - Keep public account registration and other installation writers inaccessible
   until the initial database transaction completes. The command can then
-  report mail submission separately, and the intended Owner can use the
-  normal registration path.
+  report mail submission separately. The intended Owner uses the invitation
+  onboarding page.
 - The command interface uses an interactive default and Django-style
   `--no-input` for scripts. Collect Organization name, technical username and
   intended Owner email. Prompt twice without echo for a new technical password.
@@ -53,13 +62,46 @@ transfer and privileged account recovery remain outside this packet.
   identity and hash through Django's superuser creation path. Use no default or
   shared password. Keep secrets out of arguments, persistent service variables,
   images and output. Read a password only when creating the account.
-- Include a read-only status operation and an explicit same-recipient reissue
-  operation in the command. Include a separate pre-acceptance recipient
-  correction operation. Status and retry diagnostics identify the next
-  action without exposing configuration, email addresses, credentials or links.
-  Define stable script outcomes for completed or no-op execution, pending
-  delivery requiring action, input or target conflict, and operational failure.
-  Distinguish mail submission from acceptance and inbox delivery.
+- Preserve read-only JSON `--status`, including existing state names, delivery,
+  expiry and `invitation_version` where applicable. Keep contacts out of JSON
+  and operational logs. Preserve established exit outcomes for conflict,
+  operational failure and invitation attention. Report mail submission
+  separately from inbox receipt and ownership.
+- After schema and option checks, resolve state before reading stdin, opening
+  a mail connection or asking for input. A fresh migrated database retains
+  the current interactive workflow. Recheck eligibility and competing
+  initialization inside the existing transaction.
+- For an initialized installation with an outstanding invitation, ordinary
+  invocation prints the live Organization name and technical username,
+  recorded invitation recipient, invitation state, submission state and
+  applicable expiry. For expiry or failed delivery, direct the supervisor
+  to `--status` and `--reissue --invitation-version VERSION` after resolving
+  delivery issues and observing the cooldown. For unknown delivery, check
+  the inbox first. If the recipient is wrong, use
+  `--correct-recipient --invitation-version VERSION --owner-email NEW_ADDRESS`.
+  For ineligibility, report the blocking condition and require authorized
+  review before recovery.
+- With ownership established, print the live Organization name, technical
+  username and current contact information from active Owner memberships.
+  Use live account email, identifying it as unavailable where missing. If multiple current
+  Owners exist, report each. A consumed invitation is historical evidence.
+  If it has no corresponding current ownership state, report acceptance
+  history and missing current ownership for review.
+- Keep human contact output in the trusted interactive runtime. Initialized
+  ordinary invocation performs no writes or mail submissions. For explicit
+  unattended initialization inputs, compare supplied normalized values to the
+  original bootstrap inputs, even after a rename or recipient correction.
+  A conflicting or malformed invocation fails before reading a password.
+  Preserve JSON output with `--no-input` for unattended scripts. Keep both
+  recovery operations explicitly version-protected.
+- For a primary association without permanent bootstrap provenance, report
+  an existing installation and halt. For partial state, such as application
+  data without an association, missing or multiple current invitations, or
+  unexpected memberships before acceptance, report the inconsistency for
+  trusted review. Avoid attributing ownership to a recipient or guessing a
+  technical account. Keep database and schema errors distinct from these
+  states. Derive human status from a coherent committed view so concurrent
+  initialization, replacement or redemption does not mix different versions.
 
 ## Persistence, authorization and audit
 
@@ -132,52 +174,73 @@ for exact retry comparison and the current recipient for delivery. Invitation
 history and audits do not carry copies of recipient addresses. Correction
 ends at acceptance.
 
-### Owner acceptance
+### First Owner onboarding and acceptance
 
-Provide an SPA landing route and an authenticated, non-cacheable POST under the
-existing operator API. Opening the link performs no mutation. Put the
-credential in a URL fragment, strip it promptly and retain it only in memory.
-Use explicit confirmation and the existing login, registration and
-verification flows. If verification opens a separate tab or the user reloads,
-the Owner can sign in and reopen the original invitation. Keep secrets out of
-request URLs, referrers, browser storage, telemetry, proxy or request-body logs
-and error reports. Return bounded errors that avoid disclosing recipient or
-Organization details to unauthorized callers. Apply bounded acceptance limiting consistent with existing account security
-conventions.
+Keep existing invitation links usable through the current SPA landing route
+and fragment format. Strip the fragment promptly and keep the credential in
+memory. Opening a link, including in a scanner that runs JavaScript, has
+no account, verification, membership or invitation effects. Use a read-only
+preview via a non-cacheable POST with the credential in the body. Only a
+valid current credential may reveal the Organization name and invited
+address. A separate non-cacheable submission requires explicit confirmation.
+Keep credentials and passwords out of URLs, referrers, browser storage,
+telemetry, request-body logs and error reports. Use the existing DRF scoped
+source throttling pattern for preview and new-account redemption, with the
+deployment's existing proxy
+configuration. Keep the durable per-account limit on signed-in acceptance.
+Require JSON for preview and new-account redemption. For session issuance,
+check any browser Origin against the configured frontend origin. The SPA
+restores any existing session before offering new-account creation. Use
+bounded inputs and generic invalid-invitation responses.
 
-Use the live identity and access-token generation checks from
-[operator authorization](../../../../../backend/organizations/authorization.py)
-without requiring an existing membership for this endpoint. Reuse
-`normalize_email()` and `is_verified()` for the current email. In one
-transaction follow the existing lock order for the accepting User and
-`AccountSecurityState`, then the Organization, membership and invitation.
-Coordinate rechecks of current email verification and issuer
-eligibility with their existing writers, including email change, to avoid
-stale authorization or lock inversions. Under lock, recheck that the
-Organization is active and remains the associated primary, the account is
-eligible and has neither staff nor superuser authority, the token and recipient
-match, and the offer is current, unused and unexpired. Reject any existing
-membership for that Organization, including inactive or revoked membership.
-Serialize acceptance, correction and reissue on the Organization row.
-Require the issuing technical User to still be active, staff and superuser.
+- **New account.** Show the Organization and fixed invited email. Ask for
+  username, password and confirmation, and label the action as creating the
+  account and accepting ownership. Resolve the email server-side from the
+  current invitation. Apply existing username, normalized identity and password
+  rules. Leave optional profile fields for later completion. If an identity
+  already exists or wins a concurrent registration or email-change race,
+  refuse creation and guide the recipient to sign in. Check existing User
+  identities as well as verification records, including accounts with missing
+  verification metadata. Keep account discovery behind the invitation proof.
+- **Existing account.** Offer sign-in within onboarding and resume explicit
+  acceptance with the existing authenticated, active account whose verified
+  current email matches the invitation. Reuse existing recovery and email
+  verification if needed. A recipient completing those flows in another tab
+  can reopen the original link. Keep credentials and verification policy for
+  existing accounts intact. A wrong signed-in account can sign out and switch
+  accounts without transferring the invitation to that identity.
+- **Atomic redemption.** Share invitation and membership eligibility checks
+  across both paths. Preserve User and security-state locking before
+  Organization and invitation locking, and serialize with reissue and
+  correction on the Organization row. Recheck issuer authority, active
+  primary Organization, absence of memberships, current invitation version,
+  expiry, token digest and recipient binding under lock. For existing accounts
+  recheck live identity, session generation and verification under lock.
+  Create new Users without staff or superuser privileges, and create their
+  security state and verified email record in the same transaction. Set the
+  verified timestamp from redemption and create no standalone verification
+  credential or mail. Rely on database uniqueness at write time and resolve
+  recognized collisions after rollback. Preserve the existing cross-field
+  identity checks used by ordinary registration and email change.
+- **Audit and session.** In the same transaction create one active Owner
+  membership, consume the invitation, clear its digest and append acceptance
+  and membership audit events with the Owner as actor via
+  [OP-02](OP-02.md). Acceptance is the provenance of invitation-based email
+  proof. Keep tokens, passwords and email addresses out of audit state.
+  Preserve technical-actor audit for bootstrap and invitation issuance,
+  reissue and correction. After commit, mint the platform's normal access
+  token and HttpOnly refresh cookie for the new Owner, with current session
+  generation and session ID. Initialize the existing frontend authentication
+  state and navigate directly to `/manage`. Retain the authenticated session
+  for existing-account acceptance. If session issuance or response delivery
+  fails after commit, the Owner can sign in normally. Replays never issue
+  another session or ownership mutation.
 
-Insert the single active Owner membership, consume the invitation and clear
-its digest, and append the successful membership audit event in the same
-transaction. The existing `organization.membership.created` action records
-the accepting User as actor and the new membership as target. Use the
-[OP-02 audit service](../../../../../backend/organizations/audit.py) and its
-allowlists for successful Organization mutations. Record creation, issuance, reissue and correction with the dedicated
-technical superuser as actor and an explicit bootstrap origin. Attribute
-acceptance and membership creation to the accepting Owner. Keep tokens, email
-addresses and credential material out of audit state. Denials and delivery
-failures use bounded security or operational diagnostics.
-
-After acceptance, open `/manage` through the existing OP-05 access-context
-flow. Expect Organization and Capabilities with Product Commerce **Not
-configured**. OP-06 keeps its existing permissions and recent-authentication
-requirements for later capability mutations. OP-07 public eligibility stays
-unchanged. See [OP-01](OP-01.md), [OP-02](OP-02.md), [OP-05](OP-05.md),
-[OP-06](OP-06.md) and [OP-07](OP-07.md).
+Management loads the existing OP-05 access context and shows Product Commerce
+**Not configured**. OP-06 retains its permissions and recent-authentication
+requirements. After ownership acceptance, the public page resumes its normal
+shell with no Products section when zero capabilities are configured. See
+[OP-05](OP-05.md), [OP-06](OP-06.md) and [OP-07](OP-07.md).
 
 ## Failure and retry contract
 
@@ -187,108 +250,98 @@ unchanged. See [OP-01](OP-01.md), [OP-02](OP-02.md), [OP-05](OP-05.md),
 | Concurrent initializations | Only one transaction can establish the association. Equivalent requests converge on that installation. Conflicting inputs fail without side effects. |
 | Process interrupted after commit or mail submission fails | Status reports the committed installation and recorded delivery outcome, or uncertainty. Use the original link if received and still valid, or reissue explicitly after correcting delivery. |
 | Identical rerun after submission or acceptance | Report persisted state without sending mail, changing credentials or issuing membership again. A retry remains safe after ordinary changes to the business or its users. |
-| Acceptance write or audit fails | Roll back membership and consumption together. The still-current, unexpired invitation remains usable. |
+| Acceptance write or audit fails | Roll back new identity and verification, membership, audit and consumption together. The still-current, unexpired invitation remains usable. |
 | Acceptance response lost, link replayed or concurrent acceptance | At most one successful membership mutation and audit event. A consumed link grants nothing further. The successful Owner can sign in normally and enter Management. |
 | Existing installation, changed bootstrap inputs or conflicting membership | Preserve credentials, association, memberships and business data. Surface a conflict or existing-installation status for authorized review. |
 
 ## Implementation and automated verification
 
-1. Add schema and domain services first. Test
-   fresh and populated PostgreSQL migrations, with no data seeding, and prove
-   database constraints, rollback, same-input and conflicting concurrency,
-   retry after loss of the commit response, and preexisting-installation
-   preservation.
-2. Add the command, status and reissue and correction flows. Test both input modes,
-   password validation and hashing, configured target and mail prerequisites,
-   stable outcomes, log/output redaction, failure before commit, failure and
-   interruption before mail or after submission, explicit reissue races, and
-   preservation of existing passwords, memberships and capability state. Run
-   the command from source and from an exact backend image on separate clean
-   PostgreSQL targets.
-3. Add acceptance API and SPA integration. Test invalid, expired, superseded
-   and replayed tokens, wrong account/email, unverified or inactive identity,
-   stale session generation, inactive Organization, changed email, preexisting
-   membership, concurrent acceptance/reissue and audit rollback. Test landing,
-   URL cleanup, login and verification continuation, explicit confirmation,
-   and transition to Management. Run existing OP-01–OP-07, account and
-   exact-image storefront regressions, including technical-account denial.
-4. Document the supported command and recovery procedures for both
-   distributions. Run independent sandbox acceptance before requesting merge
-   of the implementation into the auto-deploying `develop` branch.
+| Sequence | Affected components and verification |
+| --- | --- |
+| 1. Inspect state before input | `backend/organizations/management/commands/bootstrap_installation.py`, `organizations/bootstrap.py` and `test_installation_bootstrap.py`. Assert no input, password read, mail setup or mutation for initialized interactive pending, accepted, expired, failed or unknown-delivery states. Assert current versus original contact/name reporting, existing installation and inconsistent state, JSON/version/exit compatibility, conflicting unattended inputs, stale recovery versions and initialization races. |
+| 2. Add preview and transactional redemption | `organizations/{bootstrap,views,urls,audit}.py`, `accounts/{services,serializers,views,throttling}.py` and throttling settings. Cover valid preview and fixed recipient, anonymous scanner/GET/preview safety, missing confirmation, malformed and invalid credentials, expiry, supersession, replay, wrong identity, revoked session, issuer ineligibility and changed email. Inject write and audit failures and assert full rollback and no authenticated response. Race redemption with itself, recovery, and identity creation or email change. Test the existing scoped and per-account limits and replay after a lost success response. |
+| 3. Wire the onboarding page and session | `frontend/src/pages/FirstOwnerAcceptancePage.tsx`, `App.tsx`, `api/operator.ts` and auth API/session integration. Verify fragment cleanup, no automatic submission, fixed email, password validation, existing-account continuation and direct Management navigation. Verify normal login, refresh, logout and session revocation behavior. Keep public registration fields, separate verification mail, sign-in enforcement, resend and recovery regression coverage. |
+| 4. Describe installation readiness | [OP-03 foundation](OP-03.md#public-site-and-installation-boundary) tracks public endpoints, frontend and smoke consumers. Verify canonical routing and the compatibility alias, both intentional setup states, genuine errors, and normal zero-capability rendering after acceptance. |
+| 5. Validate and publish the candidate | Run PostgreSQL, frontend, OP-01–OP-07 and exact-image regression checks through the existing feature workflow. Publish the verified immutable backend/frontend pair for the pinned source SHA through existing CI, then use the recorded digests for independently authorized sandbox acceptance. Update the supported source/container procedure in [Build and Deploy](../../../../BUILD_DEPLOY.md). |
+
+Retain the existing singleton, bootstrap, invitation and email verification
+schema and data where possible. Current pending invites retain their expiry,
+version and digest, so no resend or token migration is required. Keep the
+authenticated acceptance endpoint and its response contract. Preview and
+new-account redemption use separate invitation-specific endpoints. These
+changes require no schema migration.
 
 ## Independent Railway acceptance
 
-**Status:** NOT RUN. Provisioning and execution belong to a separately
-authorized implementation acceptance. The platform owner
-uses the candidate's recorded source SHA and coordinated backend/frontend
-image digests, following the written procedure.
+**Status:** Revised scenarios pending. The platform owner runs these against
+a separately authorized disposable sandbox using the exact candidate digests
+and source SHA. Railway is the reference environment.
 
-1. Verify the target project, environment, services, database binding and
-   frontend origin before executing commands. Use a new isolated Railway
-   sandbox and empty compatible PostgreSQL database. Provision sandbox-only
-   credentials and mail delivery to controlled test inboxes.
-   Keep shared development and production data, credentials, domains and
-   deployment hooks out of the sandbox. Apply migrations and check technical
-   health. Verify with read-only database evidence that no bootstrap User,
-   Organization, association, invitation, membership or capability rows
-   exist. Confirm uninitialized storefront responses independently of health.
-2. Run interactive bootstrap from the candidate backend image. Verify one
-   technical superuser, one active Organization, its singleton association,
-   and one issued invitation with zero memberships or configured capabilities.
-   Confirm receipt in the intended inbox. Run an identical retry and a
-   conflicting-input retry. Compare row identities, audit counts and mail
-   counts. Use an isolated browser to exercise wrong-account and unverified
-   denial, then use normal registration, verification and sign-in as the
-   intended Owner. Confirm that opening the link grants nothing, explicit
-   acceptance creates exactly one membership with audit, and a replay creates
-   nothing. Verify the Owner reaches `/manage`, reports **Not configured**,
-   and has no technical privileges. Verify the technical account has no
-   operator context. Check the public description returns `200` with
-   `{"sections":[]}` and direct Products returns `404`
-   `storefront_section_unavailable`.
-3. Repeat from an empty database for interruption cases. Use a documented
-   test-controlled process or mail transport boundary to interrupt before
-   commit, after commit before mail submission, and after submission before
-   recording it. Verify rollback or the committed state through read-only
-   checks, use status and retries, exercise reissue and correction, and confirm
-   superseded links fail. Run simultaneous requests for one fresh target and
-   verify a single installation. Repeat bootstrap and acceptance after a
-   successful run and verify credentials, ownership, audit counts and business
-   state are preserved.
-4. Record the sandbox's disposable resources and verify their identity before
-   each reset. Stop candidate processes, replace the sandbox database with an
-   empty one, reset disposable media if configured and clear test inbox state, and use fresh
-   sandbox-only secrets for a clean rebuild. Reapply migrations, start the
-   same candidate digests, and repeat the onboarding proof in unattended mode
-   with no TTY. Exercise the same unattended contract from pinned source in a
-   separate disposable PostgreSQL target. Confirm reproducible initial state
-   and final results. Reset is an infrastructure operation outside the
-   bootstrap command.
-5. Record operator, candidate SHA/digests, target identifiers, check results,
-   sanitized status and row counts, and the reset/rebuild result. Keep
-   passwords, tokens, raw mail links and connection values out of artifacts.
-   Record each acceptance step as pass, fail or not run. Independent
-   acceptance requires passing evidence for all cases and no unresolved
-   security or state-preservation failures.
+1. Verify the isolated service, PostgreSQL binding, mail inbox and frontend
+   origin. Apply migrations, prove empty application state, and verify public
+   DNS and HTTPS and technical health independently. Both description and
+   Products must return the exact uninitialized 503 body before bootstrap.
+   Visit the public root and verify **Commerce Architect**, **Coming soon**,
+   and **This site is currently being prepared.** Verify there are no ordinary
+   account links, development subtitle, storefront error or retry button.
+2. Bootstrap interactively from the backend image. Verify one technical
+   administrator, one primary Organization, one outstanding invitation, one
+   delivered email and no memberships or capability state. Verify the
+   canonical description returns 200 with `{"sections":[],"setup_pending":true}`,
+   the compatibility alias matches, and the public page still shows the
+   neutral setup view without a Products request. Repeat ordinary
+   interactive invocation with no input and compare stored state, mail and
+   audit counts. Check read-only JSON with version and conflicting unattended
+   inputs. Verify correct guidance against expired, failed and unknown
+   delivery cases and exercise explicit versioned reissue and correction.
+3. Open or prefetch the link in an isolated browser and simulate link
+   scanning, including preview. Compare identity, verification, invitation,
+   membership and audit records before submission. Confirm the page identifies
+   the Organization and fixed invited email, then establish the new account
+   with explicit acceptance. Verify one email total, verified identity, one
+   Owner membership, consumed invitation, expected audit and direct
+   authenticated `/manage` access. Refresh, sign out and sign in normally.
+   Verify the Owner lacks technical privileges and the technical account lacks
+   Management access. Expect **Not configured**, public description 200 with
+   `{"sections":[]}`, no browser Products fetch and direct Products 404
+   `storefront_section_unavailable`. Reopen the public site and confirm normal
+   presentation returns and the setup copy disappears. Verify that a genuine
+   description failure still shows the error and retry. Rerun interactive bootstrap after
+   acceptance and verify current Owner contact and zero changes.
+4. On a separate clean run, use an existing account with the invited address.
+   Verify ordinary authentication and verified-email enforcement, wrong-account
+   refusal, and explicit acceptance without changing credentials or creating
+   a second account. Verify ordinary public registration still sends its
+   separate verification email.
+5. Exercise sandboxes or controlled PostgreSQL test harnesses for pre-commit
+   failure, interruption after commit before mail and after submission before
+   recording it, audit rollback, concurrent redemption
+   and competing recovery. Verify only the committed winner receives
+   ownership, prior and replayed links fail, and any rolled-back current offer
+   remains usable. Repeat the unattended proof with no TTY from the candidate
+   image and pinned source on separate fresh migrated databases. Use only
+   authorized disposable targets for any reset.
+6. Record operator, candidate SHA and both digests, sanitized target and
+   evidence, mail and row counts, and pass/fail/not-run per check. Track DNS or
+   connectivity separately with evidence and rerun affected checks. Keep
+   passwords, raw links, contacts and connection values out of artifacts.
+   Require passing independent acceptance before merge consideration.
 
-## Platform owner decisions
+## Review decisions and scope boundaries
 
-- Trusted backend runtime access authorizes the installation supervisor.
-  Initialization is restricted to fresh, migrated application databases.
-  Existing-installation adoption is outside bootstrap.
-- The installation supervisor holds the technical credential. Use hidden
-  interactive entry or protected stdin. A technical recovery email is optional.
-- Invitations expire after seven days. Explicit reissue has a 60-second
-  cooldown and acceptance has bounded rate limiting. The supervisor can
-  explicitly correct an incorrect recipient before acceptance. Correction
-  invalidates the previous invitation and is audited. Pending invitations
-  require active issuing technical authority.
-- Acceptance requires the active, authenticated account with verified matching
-  email, a valid invitation token and an explicit confirmation. No additional
-  password challenge or MFA is required.
-- Bootstrap mutations record the dedicated technical superuser as actor and
-  record the bootstrap origin. Owner acceptance and membership creation record
-  the accepting Owner as actor.
-- The platform owner performs independent acceptance. Destructive reset
-  authority covers only explicitly identified sandbox resources. Retain
-  sanitized acceptance evidence without credentials or tokens.
+- Repeat independent sandbox acceptance on the revised candidate. Anonymous
+  endpoints follow the existing cache-backed throttling and proxy settings.
+  A rate-limiting architecture change and an account uniqueness redesign
+  require separate scope. Preserve the existing database uniqueness checks
+  and fail-closed handling of ambiguous login identities.
+- New-account redemption is the single-email path. Existing unverified
+  accounts use normal verification before sign-in and acceptance. An
+  invitation alone never authenticates an existing account.
+- Existing-installation adoption, ownership transfer, general invitations,
+  privileged account recovery and automatic capability enablement remain
+  outside this packet. The bootstrap provenance and expiry/cooldown policy
+  remain in force.
+- Observability and installation automation are
+  [separate roadmap work](../../../../ROADMAP.md#deferred-installation-work).
+  Merge, deployment, sandbox reset and other infrastructure operations require
+  separate authorization.

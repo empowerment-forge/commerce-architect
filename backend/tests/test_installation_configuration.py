@@ -65,7 +65,8 @@ def test_schema_migration_keeps_existing_rows_and_leaves_installation_uninitiali
         with pytest.raises(InstallationUninitialized):
             get_primary_organization()
     finally:
-        MigrationExecutor(connection).migrate([current])
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
 
 
 @pytest.mark.parametrize("violation,sqlstate", [
