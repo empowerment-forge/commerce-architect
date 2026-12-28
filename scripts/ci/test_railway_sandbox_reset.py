@@ -114,7 +114,8 @@ class Artifacts(unittest.TestCase):
                         reset.publication_evidence(SHA)
 
     def test_legacy_archives_must_belong_to_one_run_and_contain_exact_images(self):
-        def download(_run, name, directory):
+        def download(_run, name, directory, *, timeout):
+            self.assertEqual(timeout, 600)
             role = name.split("-")[0]
             path = Path(directory, f"{role}-image.tar.gz")
             with tarfile.open(path, "w:gz") as archive:
@@ -132,6 +133,7 @@ class Artifacts(unittest.TestCase):
                 patch.object(reset, "artifacts_named", side_effect=[[], [backend], [frontend]]),
                 patch.object(reset, "publication_run", return_value=(10, 1)),
                 patch.object(reset, "download_artifact", side_effect=download) as fetch,
+                patch("sys.stdout", new_callable=io.StringIO),
             ):
                 if frontend_run == 10:
                     self.assertEqual(set(reset.publication_evidence(SHA)), set(PINS))

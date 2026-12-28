@@ -114,10 +114,10 @@ def publication_run(artifact):
     return run_id, attempt
 
 
-def download_artifact(run_id, name, directory):
+def download_artifact(run_id, name, directory, *, timeout=30):
     run(
         "Download GitHub validation evidence", "gh", "run", "download", str(run_id),
-        "--repo", REPOSITORY, "--name", name, "--dir", directory, timeout=180,
+        "--repo", REPOSITORY, "--name", name, "--dir", directory, timeout=timeout,
     )
 
 
@@ -176,7 +176,8 @@ def publication_evidence(sha):
         evidence = {}
         for role, package in PACKAGES.items():
             with TemporaryDirectory(prefix="commerce-validated-image-") as directory:
-                download_artifact(run_id, f"{role}-image-{sha}", directory)
+                print(f"Downloading the retained {role} validation archive.", flush=True)
+                download_artifact(run_id, f"{role}-image-{sha}", directory, timeout=600)
                 evidence[role] = {"config_digest": archive_config_digest(
                     Path(directory) / f"{role}-image.tar.gz", f"{package}:{sha}",
                 )}
