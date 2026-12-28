@@ -248,20 +248,20 @@ API shape were checked with Railway CLI 5.91.2. Register and verify a Railway
 SSH key that can reach the sandbox PostgreSQL service. Use an authenticated
 Railway account with access to the pinned sandbox, its variables, and its
 deployments. The utility uses the PostgreSQL client already in that service.
-It needs local temporary disk space for GitHub Actions artifacts and sufficient
-space for both validated image archives if using the pre-receipt workflow.
+It uses local temporary space for the publication receipt.
 [Railway public API](https://docs.railway.com/integrations/api) · [Railway SSH](https://docs.railway.com/cli/ssh)
 
 The feature publication job writes a compact Actions receipt after verifying
 both commit-specific GHCR tags. The utility requires a successful publication
 job from the manually dispatched `develop` workflow and checks the receipt's
-SHA, digest pins and validated image config digests against both GHCR
-manifests. For a candidate published before receipts, both validated archives
-must still be available from the same successful publication run. Those
-archives expire after three days. The utility allows up to ten minutes per
-archive download and reports which archive it is checking. Receipts follow repository artifact
-retention. If evidence has expired, revalidate and republish through the
-feature workflow. The utility rejects an unverified tag or a partial pair.
+SHA, digest pins and validated image IDs against both GHCR manifests. For a
+Buildx index, it verifies the single Linux/AMD64 runtime manifest and keeps
+the top-level digest for deployment. For a candidate published before receipts,
+the validation artifact metadata must identify the same successful run and
+the trusted publication step log must identify both exact GHCR digests. If
+the record has expired or lacks digest evidence, revalidate and republish
+through the feature workflow. The utility rejects an unverified tag or a
+partial pair.
 
 Dry run reads GitHub, GHCR, Railway settings and database identity using
 SSH. It performs no mutations. The destructive run repeats preflight and

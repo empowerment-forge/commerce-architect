@@ -36,8 +36,8 @@ publish_candidate_pair() {
       '{
         schema: "commerce-architect-feature-candidate/v1",
         source_sha: $sha, run_id: ($run | tonumber), run_attempt: ($attempt | tonumber),
-        backend: {image: $backend, config_digest: $backend_id},
-        frontend: {image: $frontend, config_digest: $frontend_id}
+        backend: {image: $backend, image_id: $backend_id},
+        frontend: {image: $frontend, image_id: $frontend_id}
       }' > "$FEATURE_CANDIDATE_RECEIPT"
   fi
 

@@ -529,7 +529,7 @@ class Workflow(unittest.TestCase):
                     self.assertEqual((evidence["source_sha"], evidence["run_id"], evidence["run_attempt"]), (SHA, 42, 2))
                     for role in ("backend", "frontend"):
                         self.assertEqual(evidence[role], {
-                            "image": f"{role}@sha256:{1:064d}", "config_digest": config_digest,
+                            "image": f"{role}@sha256:{1:064d}", "image_id": config_digest,
                         })
                 else:
                     self.assertNotEqual(run.returncode, 0)

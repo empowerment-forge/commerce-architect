@@ -1,7 +1,6 @@
 """Reset only the existing Commerce Architect Railway sandbox."""
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,7 +9,6 @@ import secrets
 import shlex
 import subprocess
 import sys
-import tarfile
 from tempfile import TemporaryDirectory
 import time
 
@@ -108,37 +106,44 @@ def publication_run(artifact):
     attempt = workflow["run_attempt"]
     require(type(attempt) is int and attempt > 0, "Invalid publication run attempt.")
     pages = github(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", paginated=True)
-    if not any(job["name"] == "publish-feature-candidate" and job["conclusion"] == "success"
-               for page in pages for job in page["jobs"]):
+    publishers = [
+        job["id"] for page in pages for job in page["jobs"]
+        if job["name"] == "publish-feature-candidate" and job["conclusion"] == "success"
+    ]
+    if len(publishers) != 1:
         return None
-    return run_id, attempt
+    job_id = publishers[0]
+    require(type(job_id) is int and job_id > 0, "Invalid publication job identity.")
+    return run_id, attempt, job_id
 
 
-def download_artifact(run_id, name, directory, *, timeout=30):
+def download_receipt(run_id, name, directory):
     run(
-        "Download GitHub validation evidence", "gh", "run", "download", str(run_id),
-        "--repo", REPOSITORY, "--name", name, "--dir", directory, timeout=timeout,
+        "Download GitHub publication receipt", "gh", "run", "download", str(run_id),
+        "--repo", REPOSITORY, "--name", name, "--dir", directory,
     )
 
 
-def archive_config_digest(path, expected_tag):
-    # Read Docker's save manifest and config as data; never extract archive
-    # paths into the filesystem or load images into a local container engine.
-    def read_member(archive, name):
-        member = archive.getmember(name)
-        require(member.isfile() and member.size <= 1024 * 1024, "Invalid image archive metadata.")
-        with archive.extractfile(member) as stream:
-            return stream.read()
-
-    try:
-        with tarfile.open(path, "r:gz") as archive:
-            manifest = json.loads(read_member(archive, "manifest.json"))
-            require(len(manifest) == 1 and manifest[0]["RepoTags"] == [expected_tag],
-                    "Validated archive does not identify the requested image and SHA.")
-            config = read_member(archive, manifest[0]["Config"])
-    except (tarfile.TarError, EOFError, KeyError, OSError):
-        raise ResetError("Cannot read validated image archive evidence.") from None
-    return "sha256:" + hashlib.sha256(config).hexdigest()
+def legacy_publication_evidence(job_id, sha):
+    log = run(
+        "Read successful publication job evidence", "gh", "api",
+        f"repos/{REPOSITORY}/actions/jobs/{job_id}/logs",
+    )
+    marker = "##[group]Run bash scripts/ci/publish-feature-candidate.sh publish"
+    sections = log.split(marker)
+    require(len(sections) == 2 and "##[endgroup]" in sections[1],
+            "Cannot identify the trusted publication step in the historical job log.")
+    step = sections[1].split("##[endgroup]", 1)[0]
+    fields = {}
+    for key in ("IMAGE_SHA", "BACKEND_ID", "FRONTEND_ID"):
+        matches = re.findall(rf"^[0-9T:.Z-]+ +{key}: ([^\s]+)$", step, re.MULTILINE)
+        require(len(matches) == 1, f"Missing or ambiguous {key} in the historical publication step.")
+        fields[key] = matches[0]
+    require(fields["IMAGE_SHA"] == sha, "The historical publication step identifies a different source SHA.")
+    return {
+        role: {"image": f"{package}@{fields[role.upper() + '_ID']}"}
+        for role, package in PACKAGES.items()
+    }
 
 
 def publication_evidence(sha):
@@ -148,9 +153,9 @@ def publication_evidence(sha):
         published = publication_run(artifact)
         if published is None:
             continue
-        run_id, attempt = published
+        run_id, attempt, _ = published
         with TemporaryDirectory(prefix="commerce-candidate-") as directory:
-            download_artifact(run_id, name, directory)
+            download_receipt(run_id, name, directory)
             record = Path(directory) / "receipt.json"
             require(record.is_file() and record.stat().st_size <= 8192, "Missing or oversized publication receipt.")
             receipt = json.loads(record.read_text())
@@ -160,33 +165,59 @@ def publication_evidence(sha):
             and receipt["run_attempt"] == attempt,
             "Publication receipt does not identify the requested SHA and successful workflow attempt.",
         )
+        for role in PACKAGES:
+            require(DIGEST.fullmatch(receipt[role]["image_id"]), f"Missing or invalid {role} image ID in the receipt.")
         return {role: receipt[role] for role in PACKAGES}
 
-    # Pre-receipt candidates can still be verified while both exact validation
-    # archives are retained from the same successful candidate publication run.
+    # Legacy run discovery uses the two existing validation artifacts' names.
+    # For containerd builds the trusted publication step recorded both exact
+    # index digests as validated image IDs. Require those IDs to match GHCR.
     archives = {role: artifacts_named(f"{role}-image-{sha}") for role in PACKAGES}
     frontend_runs = {artifact["workflow_run"]["id"] for artifact in archives["frontend"]}
     for artifact in sorted(archives["backend"], key=lambda row: row["id"], reverse=True):
         if artifact["workflow_run"]["id"] not in frontend_runs:
             continue
         published = publication_run(artifact)
-        if published is None:
-            continue
-        run_id, _ = published
-        evidence = {}
-        for role, package in PACKAGES.items():
-            with TemporaryDirectory(prefix="commerce-validated-image-") as directory:
-                print(f"Downloading the retained {role} validation archive.", flush=True)
-                download_artifact(run_id, f"{role}-image-{sha}", directory, timeout=600)
-                evidence[role] = {"config_digest": archive_config_digest(
-                    Path(directory) / f"{role}-image.tar.gz", f"{package}:{sha}",
-                )}
-        return evidence
+        if published is not None:
+            return legacy_publication_evidence(published[2], sha)
 
     raise ResetError(
-        "No verified publication receipt or retained pair of image archives. "
+        "No verified publication receipt or historical publication evidence. "
         "Publish the SHA through the develop feature workflow before retrying."
     )
+
+
+
+def registry_config_digest(role, pin):
+    def manifest(ref):
+        return json.loads(run(
+            f"Inspect digest-pinned {role} GHCR manifest", "oras", "manifest", "fetch", ref,
+        ))
+
+    image = manifest(pin)
+    if "manifests" in image:
+        attestation_key = "vnd.docker.reference.type"
+        runnable = [
+            entry for entry in image["manifests"]
+            if entry.get("annotations", {}).get(attestation_key) != "attestation-manifest"
+        ]
+        require(len(runnable) == 1, f"Expected one CI-validated platform in the {role} registry index.")
+        platform = runnable[0].get("platform", {})
+        digest = runnable[0]["digest"]
+        require(
+            platform.get("os") == "linux" and platform.get("architecture") == "amd64"
+            and DIGEST.fullmatch(digest),
+            f"Unexpected {role} runtime platform or digest in the registry index.",
+        )
+        require(
+            all(entry == runnable[0] or (
+                entry.get("platform") == {"os": "unknown", "architecture": "unknown"}
+                and entry["annotations"].get("vnd.docker.reference.digest") == digest
+            ) for entry in image["manifests"]),
+            f"Unexpected descriptors alongside the validated {role} runtime manifest.",
+        )
+        image = manifest(f"{pin.partition('@')[0]}@{digest}")
+    return image.get("config", {}).get("digest")
 
 
 def resolve_artifacts(sha):
@@ -200,15 +231,13 @@ def resolve_artifacts(sha):
             f"{package}:feature-candidate-{sha}",
         ))
         digest = descriptor["digest"]
-        require(DIGEST.fullmatch(digest) and DIGEST.fullmatch(record["config_digest"]),
-                f"Invalid {role} image digest in publication evidence or GHCR.")
+        require(DIGEST.fullmatch(digest), f"Invalid {role} GHCR manifest digest.")
         pin = f"{package}@{digest}"
-        require(record.get("image", pin) == pin, f"{role} candidate tag differs from the verified receipt.")
-        manifest = json.loads(run(
-            f"Inspect digest-pinned {role} GHCR manifest", "oras", "manifest", "fetch", pin,
-        ))
+        require(record["image"] == pin, f"{role} candidate tag differs from the verified publication evidence.")
+        config_digest = registry_config_digest(role, pin)
+        require(DIGEST.fullmatch(config_digest or ""), f"Missing config digest for the {role} runtime image.")
         require(
-            manifest.get("config", {}).get("digest") == record["config_digest"],
+            record.get("image_id", digest) in {digest, config_digest},
             f"{role} registry image differs from the CI-validated image.",
         )
         images[role] = pin

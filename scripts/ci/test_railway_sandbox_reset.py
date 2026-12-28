@@ -3,8 +3,6 @@ import io
 import json
 from pathlib import Path
 import subprocess
-import tarfile
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -18,7 +16,7 @@ SHA = "1" * 40
 DIGESTS = {role: "sha256:" + digit * 64 for role, digit in zip(reset.PACKAGES, "ab")}
 CONFIG = {role: "sha256:" + digit * 64 for role, digit in zip(reset.PACKAGES, "cd")}
 PINS = {role: f"{package}@{DIGESTS[role]}" for role, package in reset.PACKAGES.items()}
-EVIDENCE = {role: {"image": PINS[role], "config_digest": CONFIG[role]} for role in PINS}
+EVIDENCE = {role: {"image": PINS[role], "image_id": CONFIG[role]} for role in PINS}
 DEPLOYMENT_ID = "e41c3cab-c8a7-4d2c-969e-63d4e2b53555"
 
 
@@ -74,6 +72,27 @@ class Artifacts(unittest.TestCase):
                     for role in PINS:
                         self.assertIn(PINS[role], [call.args[-1] for call in command.call_args_list])
 
+    def test_oci_index_checks_runnable_manifest_and_keeps_top_level_pin(self):
+        runtime_digest = "sha256:" + "e" * 64
+        runtime = {"digest": runtime_digest, "platform": {"os": "linux", "architecture": "amd64"}}
+        attestation = {
+            "platform": {"os": "unknown", "architecture": "unknown"},
+            "annotations": {
+                "vnd.docker.reference.type": "attestation-manifest",
+                "vnd.docker.reference.digest": runtime_digest,
+            },
+        }
+        with patch.object(reset, "run", side_effect=[
+            json.dumps({"manifests": [runtime, attestation]}),
+            json.dumps({"config": {"digest": CONFIG["backend"]}}),
+        ]) as command:
+            self.assertEqual(reset.registry_config_digest("backend", PINS["backend"]), CONFIG["backend"])
+            self.assertEqual(command.call_args_list[0].args[-1], PINS["backend"])
+            self.assertEqual(command.call_args_list[1].args[-1], reset.PACKAGES["backend"] + "@" + runtime_digest)
+        with patch.object(reset, "run", return_value=json.dumps({"manifests": [runtime, runtime]})):
+            with self.assertRaisesRegex(reset.ResetError, "Expected one"):
+                reset.registry_config_digest("backend", PINS["backend"])
+
     def test_publication_job_must_have_succeeded_on_develop(self):
         workflow = {
             "id": 10, "event": "workflow_dispatch", "head_branch": "develop",
@@ -81,13 +100,13 @@ class Artifacts(unittest.TestCase):
             "conclusion": "success", "run_attempt": 2,
         }
         artifact = {"workflow_run": {"id": 10}}
-        for branch, status, outcome in (("develop", "success", (10, 2)), ("develop", "skipped", None),
+        for branch, status, outcome in (("develop", "success", (10, 2, 11)), ("develop", "skipped", None),
                                         ("main", "success", None)):
             with (
                 self.subTest(branch=branch, status=status),
                 patch.object(reset, "github", side_effect=[
                     {**workflow, "head_branch": branch},
-                    [{"jobs": [{"name": "publish-feature-candidate", "conclusion": status}]}],
+                    [{"jobs": [{"name": "publish-feature-candidate", "conclusion": status, "id": 11}]}],
                 ]),
             ):
                 self.assertEqual(reset.publication_run(artifact), outcome)
@@ -104,8 +123,8 @@ class Artifacts(unittest.TestCase):
             with (
                 self.subTest(sha=sha, attempt=attempt),
                 patch.object(reset, "artifacts_named", return_value=[artifact]),
-                patch.object(reset, "publication_run", return_value=(10, 2)),
-                patch.object(reset, "download_artifact", side_effect=download),
+                patch.object(reset, "publication_run", return_value=(10, 2, 11)),
+                patch.object(reset, "download_receipt", side_effect=download),
             ):
                 if sha == SHA and attempt == 2:
                     self.assertEqual(reset.publication_evidence(SHA), EVIDENCE)
@@ -113,35 +132,38 @@ class Artifacts(unittest.TestCase):
                     with self.assertRaisesRegex(reset.ResetError, "does not identify"):
                         reset.publication_evidence(SHA)
 
-    def test_legacy_archives_must_belong_to_one_run_and_contain_exact_images(self):
-        def download(_run, name, directory, *, timeout):
-            self.assertEqual(timeout, 600)
-            role = name.split("-")[0]
-            path = Path(directory, f"{role}-image.tar.gz")
-            with tarfile.open(path, "w:gz") as archive:
-                manifest = [{"Config": "config.json", "RepoTags": [f"{reset.PACKAGES[role]}:{SHA}"]}]
-                for filename, raw in (("manifest.json", json.dumps(manifest).encode()), ("config.json", b"{}")):
-                    member = tarfile.TarInfo(filename)
-                    member.size = len(raw)
-                    archive.addfile(member, io.BytesIO(raw))
-
+    def test_legacy_artifacts_must_belong_to_one_successful_publication_run(self):
         backend = {"id": 1, "workflow_run": {"id": 10}}
         for frontend_run in (10, 20):
             frontend = {"id": 2, "workflow_run": {"id": frontend_run}}
             with (
                 self.subTest(frontend_run=frontend_run),
                 patch.object(reset, "artifacts_named", side_effect=[[], [backend], [frontend]]),
-                patch.object(reset, "publication_run", return_value=(10, 1)),
-                patch.object(reset, "download_artifact", side_effect=download) as fetch,
-                patch("sys.stdout", new_callable=io.StringIO),
+                patch.object(reset, "publication_run", return_value=(10, 1, 11)),
+                patch.object(reset, "legacy_publication_evidence", return_value=EVIDENCE) as logs,
             ):
                 if frontend_run == 10:
-                    self.assertEqual(set(reset.publication_evidence(SHA)), set(PINS))
-                    self.assertEqual(fetch.call_count, 2)
+                    self.assertEqual(reset.publication_evidence(SHA), EVIDENCE)
+                    logs.assert_called_once_with(11, SHA)
                 else:
                     with self.assertRaisesRegex(reset.ResetError, "No verified publication"):
                         reset.publication_evidence(SHA)
-                    fetch.assert_not_called()
+                    logs.assert_not_called()
+
+    def test_legacy_logs_require_exact_trusted_step_sha_and_paired_ids(self):
+        timestamp = "2026-12-28T04:02:42.4383033Z"
+        log = "\n".join([
+            f"{timestamp} ##[group]Run bash scripts/ci/publish-feature-candidate.sh publish",
+            f"{timestamp}   IMAGE_SHA: {SHA}", f"{timestamp}   BACKEND_ID: {DIGESTS['backend']}",
+            f"{timestamp}   FRONTEND_ID: {DIGESTS['frontend']}", f"{timestamp} ##[endgroup]",
+        ])
+        with patch.object(reset, "run", return_value=log):
+            self.assertEqual(reset.legacy_publication_evidence(11, SHA),
+                             {role: {"image": pin} for role, pin in PINS.items()})
+        for malformed in (log.replace(SHA, "2" * 40), log.replace("FRONTEND_ID", "UNEXPECTED")):
+            with patch.object(reset, "run", return_value=malformed):
+                with self.assertRaises(reset.ResetError):
+                    reset.legacy_publication_evidence(11, SHA)
 
 
 class RailwaySafety(unittest.TestCase):
