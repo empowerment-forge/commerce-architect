@@ -231,6 +231,69 @@ Feature candidates are for pre-merge sandbox acceptance. Integrated release
 candidates come from `develop` and require the coordinated development
 deployment, smoke checks, and promotion record described below.
 
+### Reset the existing Railway acceptance sandbox
+
+From the repository root, run the reset utility with the full source SHA of an
+OP-03 candidate that serves `/api/installation/description/`.
+
+```sh
+./scripts/railway-sandbox-reset.sh --dry-run <full-commit-sha>
+./scripts/railway-sandbox-reset.sh <full-commit-sha>
+```
+
+Use Python 3, curl, the GitHub CLI with read access to the repository's Actions
+artifacts, ORAS authenticated to the two GHCR packages if required, and an
+authenticated Railway CLI with `railway api` and SSH support. The CLI and live
+API shape were checked with Railway CLI 5.91.2. Register and verify a Railway
+SSH key that can reach the sandbox PostgreSQL service. Use an authenticated
+Railway account with access to the pinned sandbox, its variables, and its
+deployments. The utility uses the PostgreSQL client already in that service.
+It needs local temporary disk space for GitHub Actions artifacts and sufficient
+space for both validated image archives if using the pre-receipt workflow.
+[Railway public API](https://docs.railway.com/integrations/api) · [Railway SSH](https://docs.railway.com/cli/ssh)
+
+The feature publication job writes a compact Actions receipt after verifying
+both commit-specific GHCR tags. The utility requires a successful publication
+job from the manually dispatched `develop` workflow and checks the receipt's
+SHA, digest pins and validated image config digests against both GHCR
+manifests. For a candidate published before receipts, both validated archives
+must still be available from the same successful publication run. Those
+archives expire after three days. Receipts follow repository artifact
+retention. If evidence has expired, revalidate and republish through the
+feature workflow. The utility rejects an unverified tag or a partial pair.
+
+Dry run reads GitHub, GHCR, Railway settings and database identity using
+SSH. It performs no mutations. The destructive run repeats preflight and
+requires typing `RESET SANDBOX` at a terminal. It checks pinned project,
+environment and service IDs, service names, the public domain association,
+private service bindings, and the backend migration hook and health check.
+The utility removes the frontend deployment first and then the backend. It
+verifies both are offline before recreating only the `railway` application
+database as `postgres`. PostgreSQL refuses the drop if a connection remains.
+The script verifies an empty database, rotates only the sandbox backend Django
+secret, deploys the backend by digest, and waits for Railway's `/health/` check
+before deploying the frontend by digest. Final checks use the public HTTPS
+origin and require a healthy database and the explicit uninitialized API
+responses. Keep service definitions, the PostgreSQL server and volume,
+credentials, unrelated variables, domain associations, networking and DNS
+in place. Bootstrap and Owner onboarding are separate acceptance steps.
+
+**Recover from an interrupted reset.** Use the last printed result and
+Railway's deployment state to establish what completed. Avoid concurrent
+resets or other sandbox changes during the reset. If a deployment is still
+transitioning, wait for it to settle. Resolve active database connections,
+permissions, or failed deployments before retrying. Ask all clients and
+operators to disconnect from the application database before attempting the
+drop. A fresh `--dry-run` verifies the target again. The destructive command
+always repeats the reset after a new confirmation, even if a previous run
+created the database or started an application deployment. A missing
+application database is recoverable when the pinned PostgreSQL service is
+healthy and both application services are offline. Rerunning after any
+bootstrap or data entry erases that new data. Secrets are generated again on
+each confirmed reset. Deployments and database DDL are separate operations, so
+a stopped run may leave application services offline. Inspect the exact stage
+in Railway before retrying an operation with an uncertain outcome.
+
 ### Development coordination and recovery
 
 Application pushes and preparation share one non-cancelling development

@@ -600,4 +600,14 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish and verify the candidate pair
+        env:
+          FEATURE_CANDIDATE_RECEIPT: ${{ runner.temp }}/receipt.json
         run: bash scripts/ci/publish-feature-candidate.sh publish
+
+      - name: Upload verified pair receipt
+        uses: actions/upload-artifact@v7
+        with:
+          name: feature-candidate-receipt-${{ env.IMAGE_SHA }}
+          path: ${{ runner.temp }}/receipt.json
+          if-no-files-found: error
+          overwrite: true

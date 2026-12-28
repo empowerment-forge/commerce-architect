@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 from itertools import takewhile
 import os
 from pathlib import Path
@@ -512,17 +513,28 @@ class Workflow(unittest.TestCase):
         for scenario in ("ready", "conflict", "partial", "changed"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
                 summary = Path(directory) / "summary"
+                receipt = Path(directory) / "receipt.json"
+                config_digest = "sha256:" + "a" * 64
                 run = self.run_bash(script, {
                     "SCENARIO": scenario, "STATE": directory, "GITHUB_STEP_SUMMARY": str(summary),
                     "IMAGE_SHA": SHA, "BACKEND_IMAGE": "backend", "FRONTEND_IMAGE": "frontend",
+                    "FEATURE_CANDIDATE_RECEIPT": str(receipt), "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "2",
+                    "BACKEND_ID": config_digest, "FRONTEND_ID": config_digest,
                 })
                 if scenario == "ready":
                     self.assertEqual(run.returncode, 0, run.stderr)
                     self.assertIn("backend@sha256:", summary.read_text())
                     self.assertIn("frontend@sha256:", summary.read_text())
+                    evidence = json.loads(receipt.read_text())
+                    self.assertEqual((evidence["source_sha"], evidence["run_id"], evidence["run_attempt"]), (SHA, 42, 2))
+                    for role in ("backend", "frontend"):
+                        self.assertEqual(evidence[role], {
+                            "image": f"{role}@sha256:{1:064d}", "config_digest": config_digest,
+                        })
                 else:
                     self.assertNotEqual(run.returncode, 0)
                     self.assertFalse(summary.exists())
+                    self.assertFalse(receipt.exists())
                 self.assertEqual((Path(directory) / "backend").exists(), scenario != "conflict")
 
     def test_coordinated_deployment_and_record_retry(self):
