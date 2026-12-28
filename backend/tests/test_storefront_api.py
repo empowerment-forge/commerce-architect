@@ -27,6 +27,10 @@ CATALOG_UNAVAILABLE = {
     "code": "catalog_not_configured",
     "detail": "The storefront catalog is not configured.",
 }
+INSTALLATION_UNINITIALIZED = {
+    "code": "installation_uninitialized",
+    "detail": "The installation has not been initialized.",
+}
 SECTION_UNAVAILABLE = {
     "code": "storefront_section_unavailable",
     "detail": "This storefront section is unavailable.",
@@ -63,7 +67,7 @@ def make_product(organization, name, **overrides):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("scope,state,installed,description,products", [
-    ("uninitialized", SHOWN, True, (503, CATALOG_UNAVAILABLE), (503, CATALOG_UNAVAILABLE)),
+    ("uninitialized", SHOWN, True, (503, INSTALLATION_UNINITIALIZED), (503, INSTALLATION_UNINITIALIZED)),
     ("inactive", ABSENT, True, (200, EMPTY), (503, CATALOG_UNAVAILABLE)),
     ("inactive", SHOWN, True, (200, EMPTY), (503, CATALOG_UNAVAILABLE)),
     ("active", SHOWN, False, (200, EMPTY), (404, SECTION_UNAVAILABLE)),

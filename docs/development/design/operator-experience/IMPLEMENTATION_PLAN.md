@@ -327,7 +327,11 @@ packet for interactive and unattended installation, secure technical account
 initialization and first-Owner invitation and acceptance. It uses the existing
 atomic association service and gives the new Owner the existing Management
 workspace with zero capabilities configured. The packet records the approved
-policies, implementation order and independent Railway acceptance.
+policies, implementation order and revised independent Railway acceptance
+after the first hosted sandbox pass on PR #178. The [foundation
+packet](requirements/OP-03.md#public-site-and-installation-boundary) defines
+the narrow uninitialized error correction and the separate public-site
+terminology migration.
 The prior Django Admin bootstrap proposal is superseded by this packet.
 
 ### OP-04 — Product Commerce state and explicit storefront initialization
@@ -543,9 +547,10 @@ it to the JWT token-family session ID closes the current gap where account-wide
 generation alone cannot distinguish concurrent browser sessions. MFA remains
 deferred and is not simulated with a password prompt.
 
-First-Owner acceptance uses an active verified identity and token possession.
-The [bootstrap packet](requirements/OP-03-BOOTSTRAP.md#platform-owner-decisions)
-requires explicit acceptance with no additional credential challenge. Capability
+First-Owner acceptance requires invitation proof and explicit submission. The
+[bootstrap packet](requirements/OP-03-BOOTSTRAP.md#first-owner-onboarding-and-acceptance)
+defines atomic verification for new accounts and authenticated acceptance
+with an already verified address for existing accounts. Capability
 state mutations retain their existing recent proof. Public reads require no
 membership and see only public state.
 
@@ -676,11 +681,13 @@ prepared development membership and have their own acceptance gates.
    initializes the technical account, creates and associates the active
    Organization atomically, and issues a first-Owner invitation. Capability
    configuration and Owner membership are absent at this point.
-2. The intended active verified User explicitly accepts, producing exactly one
-   active Owner membership and transactional audit.
-3. Normal login and live operator checks resolve only that User's Organization,
-   role, and exact permissions.
-4. The User opens `/manage`, establishes the new Organization as the context,
+2. The recipient explicitly submits the invitation onboarding form. New
+   account creation and verification commit with exactly one active Owner
+   membership, invitation consumption and audit. Existing accounts authenticate
+   and explicitly accept with a matching verified email.
+3. After commit, the new Owner receives the normal authenticated session. Live
+   operator checks resolve that User's Organization, role and permissions.
+4. Onboarding opens `/manage`, establishes the new Organization as the context,
    and sees Organization and Capabilities without receiving Django Admin/platform authority.
 5. The valid active storefront Organization has zero configured or enabled
    capabilities. Management reports **Not configured**. The browser serves the

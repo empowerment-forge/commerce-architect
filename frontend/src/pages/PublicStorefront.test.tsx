@@ -10,6 +10,7 @@ const productSection = { type: "product_commerce", data_url: productsPath };
 const eligible = { sections: [productSection] };
 const hidden = { sections: [] };
 const unavailable = { code: "storefront_section_unavailable", detail: "This storefront section is unavailable." };
+const installationUninitialized = { code: "installation_uninitialized", detail: "The installation has not been initialized." };
 const catalogUnavailable = { code: "catalog_not_configured", detail: "The storefront catalog is not configured." };
 const storefrontError = "Unable to load the storefront right now.";
 const productError = "Unable to load products right now. Please try again later.";
@@ -121,7 +122,8 @@ it.each([
   ["network failure", () => Promise.reject(new Error("offline"))],
   ["invalid JSON", async () => new Response("<html>")],
   ["generic failure", async () => reply({}, 500)],
-  ["unavailable scope", async () => reply(catalogUnavailable, 503)],
+  ["inactive scope", async () => reply(catalogUnavailable, 503)],
+  ["uninitialized installation", async () => reply(installationUninitialized, 503)],
   ["successful status other than 200", async () => reply(eligible, 201)],
 ])("shows the generic storefront error for %s and retries the description", async (_label, first) => {
   const fetch = vi.spyOn(globalThis, "fetch")

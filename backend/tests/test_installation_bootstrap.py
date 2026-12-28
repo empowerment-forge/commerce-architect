@@ -412,3 +412,219 @@ def test_concurrent_acceptance_and_correction_never_grants_superseded_link(issue
     result = concurrent(race, ["accept", "correct"])
     assert result in ([204, "conflict"], [403, "corrected"])
     assert OrganizationMembership.objects.count() == (result[0] == 204)
+
+
+@pytest.mark.parametrize("state", ["pending", "expired", "failed", "accepted"])
+def test_initialized_command_reports_state_without_prompting_or_writing(issued, monkeypatch, state):
+    invitation = FirstOwnerInvitation.objects.get()
+    invitation.delivery = "failed" if state == "failed" else "submitted"
+    if state == "expired":
+        invitation.expires_at = timezone.now() - timedelta(seconds=1)
+    invitation.save()
+    if state == "accepted":
+        user = owner()
+        assert post(client_for(user), issued).status_code == 204
+        user.email = "new-contact@example.test"
+        user.save(update_fields=["email"])
+    organization = get_primary_organization()
+    organization.name = "Current name"
+    organization.save(update_fields=["name"])
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Initialized bootstrap must not prompt, read passwords or open mail")
+
+    monkeypatch.setattr("builtins.input", unexpected)
+    monkeypatch.setattr("getpass.getpass", unexpected)
+    monkeypatch.setattr("organizations.management.commands.bootstrap_installation.mail_connection", unexpected)
+    tracked = (User, InstallationBootstrap, FirstOwnerInvitation, OrganizationMembership, OrganizationAuditEvent)
+    before = [list(model.objects.values()) for model in tracked]
+    out = io.StringIO()
+    if state in {"failed", "expired"}:
+        with pytest.raises(CommandError, match="--reissue --invitation-version") as error:
+            call_command("bootstrap_installation", stdout=out)
+        assert error.value.returncode == 4
+    else:
+        call_command("bootstrap_installation", stdout=out)
+    output = out.getvalue()
+    assert "Current name" in output and "technical-op" in output
+    if state == "accepted":
+        assert "ownership are already established" in output
+        assert "new-contact@example.test" in output
+        assert RECIPIENT not in output
+    else:
+        assert RECIPIENT in output and invitation.expires_at.isoformat() in output
+        assert ("Invitation status: expired" if state == "expired" else "Invitation status: pending") in output
+        assert f"Delivery status: {invitation.delivery}" in output
+    assert status()["invitation_version"] == str(invitation.pk)
+    assert [list(model.objects.values()) for model in tracked] == before
+
+
+def test_ordinary_bootstrap_refuses_missing_provenance_or_invitation(issued, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("Inconsistent installation must not prompt")
+
+    monkeypatch.setattr("builtins.input", unexpected)
+    FirstOwnerInvitation.objects.all().delete()
+    assert status()["state"] == "inconsistent"
+    with pytest.raises(CommandError, match="inconsistent state"):
+        call_command("bootstrap_installation")
+    InstallationBootstrap.objects.all().delete()
+    assert status()["state"] == "existing_installation"
+    with pytest.raises(CommandError, match="without bootstrap provenance"):
+        call_command("bootstrap_installation")
+
+
+ONBOARDING_ROOT = "/api/operator/first-owner-invitations/"
+
+
+def invitation_payload(issued, **fields):
+    return {"invitation": str(issued.invitation_id), "token": issued.token, **fields}
+
+
+def register_owner(client, issued, **fields):
+    return client.post(ONBOARDING_ROOT + "register/", invitation_payload(issued, **{
+        "username": "new-owner", "password": PASSWORD, "password_confirmation": PASSWORD,
+        "confirmed": True, **fields,
+    }), format="json", REMOTE_ADDR="192.0.2.10")
+
+
+@pytest.fixture
+def onboarding_cache():
+    from django.core.cache import cache
+
+    cache.clear()
+    yield
+    cache.clear()
+
+
+def test_invitation_preview_and_new_owner_registration(onboarding_cache):
+    issued = bootstrap.initialize(inputs(), PASSWORD)
+    bootstrap.submit_invitation(issued, bootstrap.mail_connection())
+    assert len(mail.outbox) == 1
+    client = APIClient()
+    preview_url = ONBOARDING_ROOT + "preview/"
+    assert client.get(preview_url).status_code == 405
+    assert client.post(preview_url, invitation_payload(issued, token="A" * 43), format="json").status_code == 403
+    preview = client.post(preview_url, invitation_payload(issued), format="json")
+    assert preview.json() == {"organization_name": "Test Shop", "email": RECIPIENT}
+    assert "no-store" in preview["Cache-Control"]
+    assert register_owner(client, issued, confirmed=False).status_code == 400
+    assert register_owner(client, issued, password_confirmation="different").status_code == 400
+    assert User.objects.count() == 1
+    assert not EmailVerification.objects.exists()
+    assert not OrganizationMembership.objects.exists()
+    assert OrganizationAuditEvent.objects.count() == 2
+    assert FirstOwnerInvitation.objects.get().consumed_at is None
+    response = register_owner(client, issued, email="other@example.test")
+    assert response.status_code == 201, response.json()
+    assert "no-store" in response["Cache-Control"]
+    assert response.cookies["refresh_token"]["httponly"]
+    assert len(mail.outbox) == 1
+    user = User.objects.get(username="new-owner")
+    assert user.check_password(PASSWORD)
+    assert not user.is_staff and not user.is_superuser
+    verification = EmailVerification.objects.get(user=user)
+    assert user.email == verification.normalized_email == RECIPIENT
+    assert verification.verified_at and not verification.token_digest
+    assert OrganizationMembership.objects.get(user=user).role == "owner"
+    invitation = FirstOwnerInvitation.objects.get()
+    assert invitation.consumed_at and not invitation.token_digest
+    assert OrganizationAuditEvent.objects.filter(actor=user).count() == 2
+    assert not ProductCommerceConfiguration.objects.exists()
+
+    assert client.get("/api/operator/access-context/", HTTP_AUTHORIZATION=f"Bearer {response.json()['access']}").status_code == 200
+    assert client.post("/api/auth/refresh/").status_code == 200
+    assert client.post("/api/auth/token/", {"username": RECIPIENT, "password": PASSWORD}).status_code == 200
+    replay = register_owner(client, issued, username="replay")
+    assert replay.status_code == 403 and "refresh_token" not in replay.cookies
+    assert not User.objects.filter(username="replay").exists()
+
+
+@pytest.mark.parametrize("verified", [True, False])
+def test_invitation_cannot_register_over_existing_account(issued, onboarding_cache, verified):
+    existing = owner(verified=verified)
+    response = register_owner(APIClient(), issued)
+    assert response.status_code == 400 and "refresh_token" not in response.cookies
+    assert User.objects.count() == 2
+    assert not OrganizationMembership.objects.exists()
+    accepted = post(client_for(existing), issued)
+    assert accepted.status_code == (204 if verified else 403)
+    assert User.objects.get(pk=existing.pk).password == existing.password
+
+
+def test_new_owner_rollback_preserves_invitation(issued, onboarding_cache, monkeypatch):
+    def fail_audit(*args, **kwargs):
+        raise RuntimeError("simulated audit failure")
+
+    client = APIClient()
+    with monkeypatch.context() as patch:
+        patch.setattr(bootstrap, "append_audit_event", fail_audit)
+        with pytest.raises(RuntimeError, match="simulated audit failure"):
+            register_owner(client, issued)
+    assert "refresh_token" not in client.cookies
+    assert User.objects.count() == 1
+    assert not AccountSecurityState.objects.exists()
+    assert not EmailVerification.objects.exists()
+    assert not OrganizationMembership.objects.exists()
+    assert OrganizationAuditEvent.objects.count() == 2
+    assert FirstOwnerInvitation.objects.get().consumed_at is None
+    assert register_owner(client, issued).status_code == 201
+
+
+def test_new_owner_concurrent_submissions_issue_only_one_session(issued, onboarding_cache):
+    results = concurrent(
+        lambda username: register_owner(APIClient(), issued, username=username),
+        ["first-candidate", "second-candidate"],
+    )
+    assert sorted(response.status_code for response in results) == [201, 403]
+    assert sum("refresh_token" in response.cookies for response in results) == 1
+    assert EmailVerification.objects.count() == OrganizationMembership.objects.count() == 1
+    assert OrganizationAuditEvent.objects.count() == 4
+
+
+def test_anonymous_redemption_keeps_existing_throttle_and_origin_controls(issued, onboarding_cache):
+    client = APIClient()
+    payload = invitation_payload(
+        issued, confirmed=True, username="new-owner", password=PASSWORD, password_confirmation=PASSWORD,
+    )
+    assert client.post(
+        ONBOARDING_ROOT + "register/", payload, format="json", HTTP_ORIGIN="https://other.example.test"
+    ).status_code == 403
+    for _ in range(5):
+        assert register_owner(client, issued, token="A" * 43).status_code == 403
+    assert register_owner(client, issued).status_code == 429
+    assert not EmailVerification.objects.exists()
+    assert FirstOwnerInvitation.objects.get().consumed_at is None
+
+
+@pytest.mark.parametrize("state", ["expired", "superseded"])
+def test_invalidated_link_cannot_preview_or_register(issued, onboarding_cache, state):
+    if state == "expired":
+        FirstOwnerInvitation.objects.filter(pk=issued.invitation_id).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+    else:
+        bootstrap.replace_invitation(issued.invitation_id, recipient="corrected@example.test")
+    client = APIClient()
+    assert client.post(
+        ONBOARDING_ROOT + "preview/", invitation_payload(issued), format="json"
+    ).status_code == 403
+    assert register_owner(client, issued).status_code == 403
+    assert User.objects.count() == 1
+    assert not OrganizationMembership.objects.exists()
+
+
+def test_new_owner_redemption_serializes_with_recipient_correction(issued, onboarding_cache):
+    def operation(action):
+        if action == "register":
+            return register_owner(APIClient(), issued).status_code
+        try:
+            bootstrap.replace_invitation(issued.invitation_id, recipient="corrected@example.test")
+            return 200
+        except bootstrap.BootstrapConflict:
+            return 409
+
+    assert concurrent(operation, ["register", "correct"]) in ([201, 409], [403, 200])
+    original = FirstOwnerInvitation.objects.get(pk=issued.invitation_id)
+    assert bool(original.consumed_at) != bool(original.superseded_at)
+    assert OrganizationMembership.objects.count() == int(bool(original.consumed_at))

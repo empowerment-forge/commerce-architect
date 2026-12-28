@@ -42,6 +42,7 @@ function errorMessage(error: unknown, fallback: string): string {
 type AuthPanelProps = {
   onClose?: () => void;
   operator?: boolean;
+  signInOnly?: boolean;
   onLogin: (access: string) => Promise<void>;
 };
 
@@ -81,7 +82,7 @@ function FieldErrors({ field, errors }: { field: RegistrationField; errors?: str
   );
 }
 
-function AuthPanel({ onClose, onLogin, operator = false }: AuthPanelProps) {
+function AuthPanel({ onClose, onLogin, operator = false, signInOnly = false }: AuthPanelProps) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -154,7 +155,7 @@ function AuthPanel({ onClose, onLogin, operator = false }: AuthPanelProps) {
       {onClose && <div className="flex justify-end">
         <button className="text-sm font-medium text-slate-600 underline" onClick={onClose} type="button">Close</button>
       </div>}
-      {!operator && <div className="flex gap-2" aria-label="Authentication mode">
+      {!operator && !signInOnly && <div className="flex gap-2" aria-label="Authentication mode">
         {(["login", "register"] as const).map((item) => (
           <button
             aria-label={item === "login" ? "Show sign in form" : "Show register form"}
@@ -719,9 +720,10 @@ function App() {
         authPanel={
           <>
             {sessionMessage && <p role="alert">{sessionMessage}</p>}
-            <AuthPanel onLogin={completeLogin} />
+            <AuthPanel onLogin={completeLogin} signInOnly />
           </>
         }
+        onRegistered={completeLogin}
         onAccepted={() => {
           window.history.replaceState(null, "", "/manage");
           setPublicEntry((entry) => entry + 1);

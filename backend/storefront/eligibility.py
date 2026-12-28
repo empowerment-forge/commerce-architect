@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 
 from catalog import capabilities
-from catalog.services import CatalogNotConfigured, resolve_storefront_organization
+from organizations.installation import InstallationUninitialized, get_primary_organization
 from organizations.models import Organization
 
 logger = logging.getLogger(__name__)
@@ -26,8 +26,8 @@ class StorefrontEligibility:
 
 def evaluate_storefront() -> StorefrontEligibility:
     try:
-        organization = resolve_storefront_organization()
-    except CatalogNotConfigured:
+        organization = get_primary_organization()
+    except InstallationUninitialized:
         logger.warning("Installation configuration is uninitialized.")
         return StorefrontEligibility(StorefrontState.UNAVAILABLE)
 

@@ -8,6 +8,8 @@ const route = "/accept-organization-ownership";
 const invite = "019fbaff-b803-701b-9310-87c30caee234";
 const token = "disposable-test-token";
 const endpoint = "/api/operator/first-owner-invitations/accept/";
+const preview = "/api/operator/first-owner-invitations/preview/";
+const registration = "/api/operator/first-owner-invitations/register/";
 
 const identity = {
   id: 17, username: "first-owner", first_name: "First", last_name: "Owner",
@@ -24,6 +26,8 @@ function mockRequests({ restored = false, acceptStatus = 204 } = {}) {
       case "/api/auth/refresh/": return restored ? reply({ access: "restored" }) : reply({}, 401);
       case "/api/auth/token/": return reply({ access: "signed-in" });
       case "/api/auth/me/": return reply(identity);
+      case preview: return reply({ organization_name: "First Shop", email: identity.email });
+      case registration: return reply({ access: "new-owner" }, 201);
       case endpoint: return acceptStatus === 204 ? new Response(null, { status: 204 }) : reply({}, acceptStatus);
       case "/api/operator/access-context/": return reply({ organizations: [{
         id: 1, name: "First Shop", status: "active", role: "owner",
@@ -47,16 +51,16 @@ beforeEach(() => {
   window.history.replaceState({}, "", `${route}#invitation=${invite}&token=${token}`);
 });
 
-it("removes the link fragment, reuses sign-up and sign-in, and waits for explicit acceptance", async () => {
+it("removes the link fragment and waits for explicit acceptance after existing-account sign-in", async () => {
   const fetch = mockRequests();
   const user = userEvent.setup();
   render(<StrictMode><App /></StrictMode>);
   expect(window.location.hash).toBe("");
-  const registration = await screen.findByRole("button", { name: "Show register form" });
-  expect(fetch.mock.calls.every(([url]) => url !== endpoint)).toBe(true);
-  await user.click(registration);
-  expect(screen.getByRole("heading", { name: "Create account" })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Show sign in form" }));
+  const existing = await screen.findByRole("button", { name: "Sign in to an existing account" });
+  expect(screen.getByText(identity.email)).toBeVisible();
+  expect(fetch.mock.calls.every(([url]) => url !== endpoint && url !== registration)).toBe(true);
+  await user.click(existing);
+  expect(screen.queryByRole("button", { name: "Show register form" })).toBeNull();
   await user.type(screen.getByLabelText("Username or Email"), "owner@example.test");
   await user.type(screen.getByLabelText("Password"), "disposable-password");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
@@ -72,6 +76,32 @@ it("removes the link fragment, reuses sign-up and sign-in, and waits for explici
   expect(JSON.parse(String(call?.[1]?.body))).toEqual({ invitation: invite, token, confirmed: true });
   expect(fetch.mock.calls.every(([url]) => !String(url).includes(token))).toBe(true);
   expect(window.sessionStorage.getItem("token")).toBeNull();
+});
+
+it("creates and signs in a new Owner only after submitting the invitation form", async () => {
+  const fetch = mockRequests();
+  const user = userEvent.setup();
+  render(<StrictMode><App /></StrictMode>);
+  const submit = await screen.findByRole("button", { name: "Create account and accept ownership" });
+  expect(screen.getByText(identity.email)).toBeVisible();
+  expect(screen.queryByLabelText("Email")).toBeNull();
+  expect(fetch.mock.calls.every(([url]) => url !== registration && url !== endpoint)).toBe(true);
+  await user.type(screen.getByLabelText("Username"), "first-owner");
+  await user.type(screen.getByLabelText(/^Password$/), "disposable-password");
+  await user.type(screen.getByLabelText("Confirm password"), "disposable-password");
+  await user.click(submit);
+  expect(await screen.findByText("Not configured")).toBeVisible();
+  expect(window.location.pathname).toBe("/manage");
+  const call = fetch.mock.calls.find(([url]) => url === registration);
+  expect(call?.[1]?.credentials).toBe("include");
+  expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+    invitation: invite, token, confirmed: true, username: "first-owner",
+    password: "disposable-password", password_confirmation: "disposable-password",
+  });
+  expect(fetch.mock.calls.find(([url]) => url === "/api/auth/me/")?.[1]?.headers)
+    .toMatchObject({ Authorization: "Bearer new-owner" });
+  expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/auth/register/");
+  expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/auth/token/");
 });
 
 it("restores a signed-in session after the invitation is reopened and handles a rejected link", async () => {

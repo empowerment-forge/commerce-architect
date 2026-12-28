@@ -7,6 +7,13 @@ from rest_framework.views import APIView
 from .eligibility import StorefrontState, evaluate_storefront
 
 
+def installation_uninitialized():
+    return Response(
+        {"code": "installation_uninitialized", "detail": "The installation has not been initialized."},
+        status=503,
+    )
+
+
 def catalog_unavailable():
     return Response(
         {"code": "catalog_not_configured", "detail": "The storefront catalog is not configured."},
@@ -37,7 +44,7 @@ class StorefrontDescriptionView(PublicStorefrontView):
     def get(self, request):
         eligibility = evaluate_storefront()
         if eligibility.state is StorefrontState.UNAVAILABLE:
-            return catalog_unavailable()
+            return installation_uninitialized()
         sections = []
         if eligibility.state is StorefrontState.ELIGIBLE:
             sections.append({"type": "product_commerce", "data_url": "/api/products/"})

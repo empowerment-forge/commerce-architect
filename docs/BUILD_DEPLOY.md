@@ -163,13 +163,18 @@ a TTY for other container runners too. Keep the password out of arguments,
 service variables, files that are not protected as secrets and shell tracing.
 A matching retry reads no password and does not send another invitation.
 
-The command reports JSON status. Check it separately with
-`python manage.py bootstrap_installation --status`. A submitted message still
-requires the intended person to receive it, register or sign in, verify their
-current email, and explicitly accept the invitation. Reopen the original email
-after verification if the acceptance page lost its in-memory link. After
-accepting, open `/manage` and verify the Organization is available and Product
-Commerce is **Not configured**.
+An ordinary rerun reports the current Organization, technical administrator
+and pending invitation or current ownership without prompting or sending mail.
+Keep that output private. For machine-readable status, use
+`python manage.py bootstrap_installation --status`.
+
+The invited recipient opens the email link, chooses a username and password
+and explicitly accepts ownership. The link verifies the invited address when the
+new account and Owner membership are created. The authenticated Owner goes
+directly to `/manage`. An existing account signs in with its verified matching
+email before accepting. Reopen the original email if a reload or separate
+verification tab loses the in-memory link. Verify the Organization is available
+in Management and Product Commerce is **Not configured**.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -440,7 +445,7 @@ From an authorized client, verify:
 | --- | --- |
 | `GET /` | 200 frontend |
 | `GET /a-client-route` | 200 SPA fallback |
-| `GET /api/storefront/description/` and `GET /api/products/` | Verify the approved public state through the frontend proxy. An active primary returns 200/200 when shown and 200/404 when hidden. An inactive primary returns 200/503. An uninitialized installation returns 503/503. |
+| `GET /api/storefront/description/` and `GET /api/products/` | Verify the approved public state through the frontend proxy. An active primary returns 200/200 when shown and 200/404 when hidden. An inactive primary returns 200/503. An uninitialized installation returns 503/503 with `installation_uninitialized`. |
 | `GET /api/auth/me/` without credentials | 401 |
 | `GET /api/` | 404; no API index exists |
 | `GET /admin/` | redirect to login |

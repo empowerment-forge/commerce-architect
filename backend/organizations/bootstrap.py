@@ -17,8 +17,10 @@ from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
+from rest_framework.exceptions import ValidationError as APIValidationError
 
 from accounts.models import AccountSecurityState
+from accounts.serializers import FirstOwnerRegistrationSerializer
 from accounts.services import normalize_email, token_digest
 
 from .audit import append_audit_event
@@ -221,18 +223,24 @@ def _current_invitation(record):
     return record.invitations.filter(superseded_at__isnull=True)
 
 
-def bootstrap_status():
+def bootstrap_status(*, include_contacts=False):
     record = _bootstrap_record()
     if record is None:
-        try:
-            _require_fresh_installation()
-        except BootstrapConflict:
-            if _bootstrap_record() is None:
-                return {"state": "existing_installation"}
-            return bootstrap_status()
+        associated = InstallationConfiguration.objects.exists()
+        partial = not associated and (Organization.objects.exists() or User.objects.exists())
+        if associated or partial:
+            if _bootstrap_record() is not None:
+                return bootstrap_status(include_contacts=include_contacts)
+            return {"state": "existing_installation" if associated or not include_contacts else "inconsistent"}
         return {"state": "uninitialized"}
 
-    invitation = _current_invitation(record).get()
+    try:
+        invitation = _current_invitation(record).select_related(
+            "bootstrap__installation__primary_organization", "bootstrap__technical_user"
+        ).get()
+    except (FirstOwnerInvitation.DoesNotExist, FirstOwnerInvitation.MultipleObjectsReturned):
+        return {"state": "inconsistent"}
+    record = invitation.bootstrap
     organization = record.installation.primary_organization
     if invitation.consumed_at:
         state = "accepted"
@@ -242,12 +250,28 @@ def bootstrap_status():
         state = "expired"
     else:
         state = "pending"
-    return {
+
+    result = {
         "state": state,
         "invitation_version": str(invitation.pk),
         "delivery": invitation.delivery,
         "expires_at": invitation.expires_at.isoformat(),
     }
+    if include_contacts:
+        result.update(organization_name=organization.name, technical_username=record.technical_user.username)
+        if state == "accepted":
+            result["owners"] = list(organization.memberships.filter(
+                role=OrganizationMembership.ROLE_OWNER, status=OrganizationMembership.STATUS_ACTIVE,
+                user__is_active=True,
+            ).order_by("user__username").values_list("user__username", "user__email"))
+        else:
+            result["recipient"] = record.recipient
+            if organization.memberships.exists():
+                # A redemption may have committed since the invitation read.
+                if FirstOwnerInvitation.objects.filter(pk=invitation.pk, consumed_at__isnull=False).exists():
+                    return bootstrap_status(include_contacts=True)
+                result["state"] = "inconsistent"
+    return result
 
 
 @sensitive_variables()
@@ -258,8 +282,8 @@ def submit_invitation(issued, connection):
     try:
         message = EmailMessage(
             "Commerce Architect Organization ownership invitation",
-            "You were invited to become the first Owner. Open this link, sign in "
-            "using the invited email address after verifying it, and confirm:\n\n"
+            "You were invited to become the first Owner. Open this link to set up "
+            "your account or sign in, then explicitly accept ownership:\n\n"
             f"{url}\n\nThis invitation expires in seven days.",
             settings.DEFAULT_FROM_EMAIL,
             [issued.recipient],
@@ -282,7 +306,10 @@ def replace_invitation(version, *, recipient=None):
     technical = User.objects.select_for_update().get(pk=record.technical_user_id)
     organization = Organization.objects.select_for_update().get(pk=record.installation.primary_organization_id)
     record.refresh_from_db(fields=["recipient"])
-    invitation = _current_invitation(record).select_for_update().get()
+    try:
+        invitation = _current_invitation(record).select_for_update().get()
+    except (FirstOwnerInvitation.DoesNotExist, FirstOwnerInvitation.MultipleObjectsReturned):
+        raise BootstrapConflict("The invitation state is inconsistent. Check bootstrap status.") from None
     if (
         not _technical_authority(technical)
         or organization.status != Organization.STATUS_ACTIVE
@@ -336,29 +363,92 @@ def accept_invitation(request, invitation_id, token):
     if user.is_staff or user.is_superuser:
         raise OperatorAuthorizationDenied
 
+    organization, invitation = _lock_redeemable_invitation(record, invitation_id, token)
+    if normalize_email(user.email) != record.recipient:
+        raise OperatorAuthorizationDenied
+    _grant_first_ownership(organization, invitation, user)
+
+
+@sensitive_variables()
+def _require_valid_invitation(invitation, token):
+    if (
+        invitation is None or invitation.superseded_at is not None
+        or invitation.consumed_at is not None or invitation.expires_at <= timezone.now()
+        or not secrets.compare_digest(invitation.token_digest, token_digest(token))
+    ):
+        raise OperatorAuthorizationDenied
+
+
+@sensitive_variables()
+def preview_invitation(invitation_id, token):
+    invitation = FirstOwnerInvitation.objects.select_related(
+        "bootstrap__installation__primary_organization", "bootstrap__technical_user"
+    ).filter(pk=invitation_id, bootstrap_id=InstallationConfiguration.SINGLETON_ID).first()
+    _require_valid_invitation(invitation, token)
+    record = invitation.bootstrap
+    organization = record.installation.primary_organization
+    if (
+        organization.status != Organization.STATUS_ACTIVE
+        or not _technical_authority(record.technical_user)
+        or organization.memberships.exists()
+    ):
+        raise OperatorAuthorizationDenied
+    return {"organization_name": organization.name, "email": record.recipient}
+
+
+@sensitive_variables()
+def _lock_redeemable_invitation(record, invitation_id, token):
     organization = Organization.objects.select_for_update().get(pk=record.installation.primary_organization_id)
     record.refresh_from_db(fields=["recipient"])
     if (
         organization.status != Organization.STATUS_ACTIVE
         or not InstallationConfiguration.objects.filter(pk=record.pk, primary_organization=organization).exists()
-        or normalize_email(user.email) != record.recipient
         or organization.memberships.exists()
     ):
         raise OperatorAuthorizationDenied
-
     invitation = _current_invitation(record).select_for_update().filter(pk=invitation_id).first()
-    now = timezone.now()
-    if (
-        invitation is None or invitation.consumed_at is not None or invitation.expires_at <= now
-        or not secrets.compare_digest(invitation.token_digest, token_digest(token))
-    ):
-        raise OperatorAuthorizationDenied
+    _require_valid_invitation(invitation, token)
+    return organization, invitation
 
+
+@sensitive_variables()
+def register_first_owner(invitation_id, token, credentials):
+    try:
+        with transaction.atomic(durable=True):
+            record = _bootstrap_record()
+            if record is None:
+                raise OperatorAuthorizationDenied
+            technical = User.objects.select_for_update().get(pk=record.technical_user_id)
+            if not _technical_authority(technical):
+                raise OperatorAuthorizationDenied
+            organization, invitation = _lock_redeemable_invitation(record, invitation_id, token)
+            serializer = FirstOwnerRegistrationSerializer(data={
+                **credentials,
+                "username": User.normalize_username(credentials["username"]),
+                "email": record.recipient,
+            })
+            serializer.is_valid(raise_exception=True)
+            user = serializer.save()
+            _grant_first_ownership(organization, invitation, user)
+            return user
+    except IntegrityError as exc:
+        cause = exc.__cause__
+        constraint = getattr(getattr(cause, "diag", None), "constraint_name", None)
+        if getattr(cause, "pgcode", None) == "23505" and constraint in {
+            "auth_user_username_key", "accounts_emailverification_normalized_email_key",
+        }:
+            raise APIValidationError({
+                "detail": "An account already uses this identity. Sign in or choose a different username."
+            }) from None
+        raise
+
+
+def _grant_first_ownership(organization, invitation, user):
     membership = OrganizationMembership.objects.create(
         organization=organization, user=user, role=OrganizationMembership.ROLE_OWNER,
         status=OrganizationMembership.STATUS_ACTIVE,
     )
-    invitation.consumed_at = now
+    invitation.consumed_at = timezone.now()
     invitation.token_digest = ""
     invitation.save(update_fields=["consumed_at", "token_digest"])
     _audit(organization, user, "organization.first_owner_invitation.accepted", "first_owner_invitation", invitation.pk)

@@ -1,16 +1,18 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
 
 import { ApiError, SessionExpiredError } from "../api/client";
 import type { AuthenticatedRequester } from "../api/client";
 import type { AuthUser } from "../api/auth";
-import { acceptFirstOwnerInvitation } from "../api/operator";
+import { acceptFirstOwnerInvitation, previewFirstOwnerInvitation, registerFirstOwner } from "../api/operator";
+import { PasswordInput } from "../components/PasswordInput";
 
 type Invitation = { invitation: string; token: string };
 
 type Props = {
   authPanel: ReactNode;
   onAccepted: () => void;
+  onRegistered: (access: string) => Promise<void>;
   onSignOut: () => Promise<void>;
   request: AuthenticatedRequester;
   restoring: boolean;
@@ -18,11 +20,14 @@ type Props = {
 };
 
 export function FirstOwnerAcceptancePage({
-  authPanel, onAccepted, onSignOut, request, restoring, user,
+  authPanel, onAccepted, onRegistered, onSignOut, request, restoring, user,
 }: Props) {
   const [invitation, setInvitation] = useState<Invitation | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<{ organization_name: string; email: string } | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [signIn, setSignIn] = useState(false);
   const initialized = useRef(false);
 
   useLayoutEffect(() => {
@@ -34,6 +39,53 @@ export function FirstOwnerAcceptancePage({
     const token = params.get("token");
     setInvitation(id && token ? { invitation: id, token } : null);
   }, []);
+
+  useEffect(() => {
+    if (!invitation) return;
+    const controller = new AbortController();
+    void previewFirstOwnerInvitation(invitation, controller.signal)
+      .then((details) => { if (!controller.signal.aborted) setPreview(details); })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        setPreviewError(cause instanceof ApiError && cause.status === 429
+          ? "Too many attempts. Wait a minute and reopen the invitation."
+          : "This invitation could not be opened. Reopen the email or ask your installation supervisor for help.");
+      });
+    return () => controller.abort();
+  }, [invitation]);
+
+  async function register(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!invitation || busy) return;
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    setError(null);
+    try {
+      const { access } = await registerFirstOwner(invitation, String(fields.get("username")),
+        String(fields.get("password")), String(fields.get("password_confirmation")));
+      setSignIn(true);
+      try {
+        await onRegistered(access);
+      } catch {
+        setError("Ownership was established. Sign in through Management to continue.");
+        return;
+      }
+      setInvitation(null);
+      onAccepted();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 429) {
+        setError("Too many attempts. Wait a minute and try again.");
+      } else if (cause instanceof ApiError && cause.status === 400) {
+        const fieldError = Object.values(cause.body).find(Array.isArray);
+        setError(cause.body.detail || (Array.isArray(fieldError) && typeof fieldError[0] === "string"
+          ? fieldError[0] : "Check your account details and try again."));
+      } else {
+        setError("This invitation could not be accepted. If you already completed onboarding, sign in through Management.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function accept() {
     if (!invitation || busy) return;
@@ -60,10 +112,13 @@ export function FirstOwnerAcceptancePage({
   return (
     <main className="mx-auto max-w-xl space-y-5 px-4 py-12">
       <h1 className="text-2xl font-bold">Accept Organization ownership</h1>
+      {preview && <p>You were invited to become the first Owner of <strong>{preview.organization_name}</strong> using <strong>{preview.email}</strong>.</p>}
       {invitation === null ? (
         <p role="alert">Reopen the invitation from your email to continue.</p>
-      ) : invitation && (restoring ? (
-        <p role="status">Restoring your session…</p>
+      ) : previewError ? (
+        <p role="alert">{previewError}</p>
+      ) : invitation && (restoring || !preview ? (
+        <p role="status">{restoring ? "Restoring your session…" : "Checking your invitation…"}</p>
       ) : user ? (
         <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
           <p>Signed in as {user.username}</p>
@@ -81,8 +136,31 @@ export function FirstOwnerAcceptancePage({
         </section>
       ) : (
         <>
-          <p>Sign in with the invited email address. If you need an account, register and verify your email first.</p>
-          {authPanel}
+          {signIn ? authPanel : (
+            <form className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm" onSubmit={register}>
+              <div>
+                <label className="block text-sm font-medium" htmlFor="owner-username">Username</label>
+                <input className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
+                  id="owner-username" name="username" required maxLength={150} autoComplete="username" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium" htmlFor="owner-password">Password</label>
+                <PasswordInput id="owner-password" name="password" required autoComplete="new-password"
+                  visibilityLabel="Hold to show password" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium" htmlFor="owner-confirmation">Confirm password</label>
+                <PasswordInput id="owner-confirmation" name="password_confirmation" required autoComplete="new-password"
+                  visibilityLabel="Hold to show password confirmation" />
+              </div>
+              <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60"
+                disabled={busy} type="submit">{busy ? "Creating account…" : "Create account and accept ownership"}</button>
+            </form>
+          )}
+          <button className="block font-medium text-blue-700 underline" disabled={busy} onClick={() => {
+            setError(null);
+            setSignIn(!signIn);
+          }} type="button">{signIn ? "Create a new account" : "Sign in to an existing account"}</button>
         </>
       ))}
       {error && <p className="text-red-700" role="alert">{error}</p>}

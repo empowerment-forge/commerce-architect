@@ -67,6 +67,26 @@ The guest-to-account journey belongs with checkout and orders design. See
 - Production adoption, rollback, and tested database recovery
 - Developer command shortcuts where they add value
 
+### Deferred installation work
+
+These two platform workstreams are scoped separately from the OP-03
+bootstrap and onboarding revision.
+
+- **Observability.** Define structured application and infrastructure logging,
+  frontend-to-backend request correlation, and diagnostics for authentication,
+  mail delivery, installation and bootstrap. Support configurable verbosity
+  with sensitive-data protection. Use hosting-provider-independent logging
+  conventions and keep operational logs separate from persistent business
+  audit events.
+- **Installation automation.** Provision the database, backend and frontend.
+  Establish private networking, configuration, credentials and migrations.
+  Establish public DNS and HTTPS and verify end-to-end infrastructure health
+  before initialization sends the first Owner invitation. Support repeatable
+  sandbox resets that reuse infrastructure, DNS records and external
+  credentials when appropriate. Aim for a five-minute installation experience.
+  Use Railway as the reference implementation within the platform's
+  [distribution, portability and lifecycle design](development/design/Distribution_And_Lifecycle.md).
+
 ## Details
 
 - [Architecture](ARCHITECTURE.md)

@@ -1,17 +1,24 @@
 import logging
+from urllib.parse import urlsplit
 
+from django.conf import settings
+from django.contrib.auth.models import update_last_login
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_variables
 from rest_framework import serializers, status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.parsers import JSONParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from accounts.serializers import SessionTokenObtainPairSerializer
 from accounts.throttling import FirstOwnerAcceptanceThrottle
+from accounts.views import set_refresh_cookie
 
 from .authorization import OperatorAuthorizationDenied, list_operator_contexts
-from .bootstrap import accept_invitation
+from .bootstrap import accept_invitation, preview_invitation, register_first_owner
 from .permissions import ORGANIZATION_CAPABILITIES_VIEW
 
 
@@ -53,9 +60,12 @@ class OperatorAccessContextView(APIView):
 logger = logging.getLogger(__name__)
 
 
-class FirstOwnerAcceptanceSerializer(serializers.Serializer):
+class FirstOwnerCredentialSerializer(serializers.Serializer):
     invitation = serializers.UUIDField()
     token = serializers.RegexField(r"\A[A-Za-z0-9_-]{43}\Z", trim_whitespace=False)
+
+
+class FirstOwnerAcceptanceSerializer(FirstOwnerCredentialSerializer):
     confirmed = serializers.BooleanField()
 
     def validate_confirmed(self, value):
@@ -78,9 +88,70 @@ class FirstOwnerAcceptanceView(APIView):
                 request, serializer.validated_data["invitation"], serializer.validated_data["token"]
             )
         except OperatorAuthorizationDenied:
-            logger.info("First-Owner invitation acceptance denied.")
-            return Response(
-                {"code": "invitation_unavailable", "detail": "This invitation cannot be accepted."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return unavailable_invitation()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def unavailable_invitation():
+    logger.info("First-Owner invitation unavailable.")
+    return Response(
+        {"code": "invitation_unavailable", "detail": "This invitation cannot be accepted."},
+        status=status.HTTP_403_FORBIDDEN,
+    )
+
+
+class FirstOwnerRegistrationRequest(FirstOwnerAcceptanceSerializer):
+    username = serializers.CharField(max_length=150)
+    password = serializers.CharField(max_length=4096, trim_whitespace=False, write_only=True)
+    password_confirmation = serializers.CharField(max_length=4096, trim_whitespace=False, write_only=True)
+
+
+@method_decorator(never_cache, name="dispatch")
+class FirstOwnerPreviewView(APIView):
+    permission_classes = [AllowAny]
+    parser_classes = [JSONParser]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "first_owner_preview"
+
+    @sensitive_variables()
+    def post(self, request):
+        serializer = FirstOwnerCredentialSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            details = preview_invitation(
+                serializer.validated_data["invitation"], serializer.validated_data["token"]
+            )
+        except OperatorAuthorizationDenied:
+            return unavailable_invitation()
+        return Response(details)
+
+
+@method_decorator(never_cache, name="dispatch")
+class FirstOwnerRegistrationView(APIView):
+    permission_classes = [AllowAny]
+    parser_classes = [JSONParser]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "first_owner_registration"
+
+    @sensitive_variables()
+    def post(self, request):
+        origin = request.headers.get("Origin")
+        frontend = urlsplit(settings.AUTH_FRONTEND_BASE_URL)
+        if request.user.is_authenticated or (origin and origin != f"{frontend.scheme}://{frontend.netloc}"):
+            return unavailable_invitation()
+        serializer = FirstOwnerRegistrationRequest(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        credentials = serializer.validated_data
+        invitation_id = credentials.pop("invitation")
+        token = credentials.pop("token")
+        credentials.pop("confirmed")
+        try:
+            user = register_first_owner(invitation_id, token, credentials)
+        except OperatorAuthorizationDenied:
+            return unavailable_invitation()
+        refresh = SessionTokenObtainPairSerializer.get_token(user)
+        if settings.SIMPLE_JWT["UPDATE_LAST_LOGIN"]:
+            update_last_login(None, user)
+        response = Response({"access": str(refresh.access_token)}, status=status.HTTP_201_CREATED)
+        set_refresh_cookie(response, str(refresh))
+        return response

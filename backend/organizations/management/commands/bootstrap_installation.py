@@ -79,6 +79,24 @@ class Command(BaseCommand):
             mailer = mail_connection()
             issued = replace_invitation(version, recipient=options["owner_email"])
         else:
+            explicit_inputs = any(options[key] is not None for key in (
+                "organization_name", "technical_username", "owner_email"
+            ))
+            current = bootstrap_status(include_contacts=not options["no_input"])
+            if current["state"] != "uninitialized":
+                if current["state"] in {"existing_installation", "inconsistent"}:
+                    raise BootstrapConflict(
+                        "Existing installation without bootstrap provenance or inconsistent state. "
+                        "Review the installation before proceeding."
+                    )
+                if explicit_inputs:
+                    self.require_all_inputs(options)
+                    needs_initialization(self.read_inputs(options))
+                if options["no_input"]:
+                    self.write_status(check_delivery=True)
+                else:
+                    self.write_installation(current)
+                return
             inputs = self.read_inputs(options)
             if not needs_initialization(inputs):
                 self.write_status(check_delivery=True)
@@ -104,6 +122,46 @@ class Command(BaseCommand):
                 raise BootstrapInputError("Specify --owner-email only when correcting the recipient.")
         elif options["invitation_version"] is not None:
             raise BootstrapInputError("Specify an invitation version only for reissue or correction.")
+
+    def require_all_inputs(self, options):
+        if any(options[key] is None for key in ("organization_name", "technical_username", "owner_email")):
+            raise BootstrapInputError("Supply the Organization name, technical username and Owner email.")
+
+    def write_installation(self, current):
+        self.stdout.write(f"Organization: {current['organization_name']}")
+        self.stdout.write(f"Technical administrator: {current['technical_username']}")
+        if current["state"] == "accepted":
+            if not current["owners"]:
+                raise CommandError(
+                    "Ownership was accepted, but no current active Owner was found. Review the installation.",
+                    returncode=4,
+                )
+            self.stdout.write("Installation and ownership are already established.")
+            for username, email in current["owners"]:
+                self.stdout.write(f"Owner: {username} ({email or 'email unavailable'})")
+            return
+
+        state, delivery = current["state"], current["delivery"]
+        self.stdout.write("Installation is initialized. Ownership is pending.")
+        self.stdout.write(f"Invited Owner email: {current['recipient']}")
+        self.stdout.write(f"Invitation status: {state}")
+        self.stdout.write(f"Delivery status: {delivery}")
+        self.stdout.write(f"Expiration: {current['expires_at']}")
+        if state == "ineligible":
+            advice = "Review the primary Organization and issuing technical administrator before recovery."
+        elif state == "expired" or delivery == "failed":
+            advice = (
+                "Check delivery settings and run --status for the invitation version. "
+                "Use --reissue --invitation-version VERSION after the cooldown."
+            )
+        elif delivery == "unknown":
+            advice = (
+                "Check the invited inbox first. If replacement is needed, get the version with --status "
+                "and use --reissue --invitation-version VERSION after the cooldown."
+            )
+        else:
+            return
+        raise CommandError(advice, returncode=4)
 
     def read_inputs(self, options):
         fields = (

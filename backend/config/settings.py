@@ -433,6 +433,8 @@ REST_FRAMEWORK = {
         "password_recovery_request": "5/minute",
         "operator_reauthentication": "5/minute",
         "first_owner_acceptance": "5/minute",
+        "first_owner_preview": "10/minute",
+        "first_owner_registration": "5/minute",
     },
     # Trust one forwarding hop only when the deployment explicitly trusts the
     # platform proxy for the original HTTPS scheme; local clients use REMOTE_ADDR.
