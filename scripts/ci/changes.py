@@ -9,6 +9,7 @@ import sys
 from urllib.parse import quote
 
 SHA = re.compile(r"[0-9a-f]{40}")
+SYNC_BRANCH = re.compile(r"release-sync/([0-9a-f]{40})/([0-9a-f]{40})")
 ASSETS = {".md", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif",
           ".svg", ".pdf", ".drawio", ".mmd", ".mermaid"}
 PROTECTED = {".github", "scripts"}
@@ -74,6 +75,38 @@ def ancestor(before, after):
     subprocess.run(["git", "merge-base", "--is-ancestor", before, after], check=True)
 
 
+def parents(sha):
+    return git("show", "-s", "--format=%P", sha).decode().split()
+
+
+def tree(sha):
+    return git("rev-parse", f"{sha}^{{tree}}").decode().strip()
+
+
+def sync_candidate(base, head, main):
+    """Prove this commit adds only production ancestry to develop."""
+    if parents(head) != [base, main] or tree(head) != tree(base):
+        raise ValueError("Synchronization candidate changes the develop tree or its parents")
+    release_parents = parents(main)
+    if len(release_parents) != 2 or tree(main) != tree(release_parents[1]):
+        raise ValueError("Expected a regular release merge with the reviewed develop tree")
+    ancestor(release_parents[0], release_parents[1])
+    ancestor(release_parents[1], base)
+    ancestor(main, "refs/remotes/origin/main")
+
+
+def ancestry_only_merge(base, merged):
+    merge_parents = parents(merged)
+    if len(merge_parents) != 2 or merge_parents[0] != base or tree(merged) != tree(base):
+        return False
+    head = merge_parents[1]
+    head_parents = parents(head)
+    if len(head_parents) != 2 or head_parents[0] != base:
+        return False
+    sync_candidate(base, head, head_parents[1])
+    return True
+
+
 def verify_feature_head(repository, branch, expected):
     if (branch in {"main", "develop"} or not SHA.fullmatch(expected)
             or subprocess.run(["git", "check-ref-format", f"refs/heads/{branch}"]).returncode):
@@ -122,9 +155,22 @@ def classify(event, payload, ref, source, expected, feature_branch, repository="
     if merged:
         if ref != "refs/heads/main" or pr.get("merged") is not True or pr.get("merge_commit_sha") != checked:
             raise ValueError("Event does not identify the checked-out production merge")
-        parents = git("show", "-s", "--format=%P", checked).decode().split()
-        if len(parents) != 2 or parents[1] != pr["head"].get("sha"):
+        release_parents = parents(checked)
+        if len(release_parents) != 2 or release_parents[1] != pr["head"].get("sha"):
             raise ValueError("Production merge must have the reviewed develop SHA as its second parent")
+
+    if ((pr.get("base") or {}).get("ref") == "develop" and repository
+            and (pr["head"].get("repo") or {}).get("full_name") == repository):
+        sync = SYNC_BRANCH.fullmatch(pr["head"].get("ref", ""))
+        if sync:
+            base = commit(pr["base"]["sha"])
+            head = commit(pr["head"]["sha"])
+            if sync[2] != base or parents(checked) != [base, head]:
+                raise ValueError("Develop advanced before synchronization CI. A new candidate is required.")
+            sync_candidate(base, head, sync[1])
+            if tree(checked) != tree(base):
+                raise ValueError("Synchronization PR changes the develop tree.")
+            return "ancestry", False, base, mode, "Verified production ancestry with identical develop tree"
 
     try:
         if event == "push":
@@ -133,6 +179,8 @@ def classify(event, payload, ref, source, expected, feature_branch, repository="
             base = commit(payload["before"])
             ancestor(base, checked)
             contributed = None
+            if ancestry_only_merge(base, checked):
+                return "ancestry", False, base, mode, "Verified production ancestry with identical develop tree"
         else:
             if pr["base"]["ref"] not in {"develop", "main"}:
                 raise ValueError("Unexpected pull request base")
@@ -140,7 +188,7 @@ def classify(event, payload, ref, source, expected, feature_branch, repository="
             if merged:
                 # The first parent is main immediately before this merge.
                 # The closed event's base ref may already have advanced.
-                base = commit(parents[0])
+                base = commit(release_parents[0])
             else:
                 base = commit(pr["base"]["sha"])
                 if git("show", "-s", "--format=%P", checked).decode().split() != [base, head]:
@@ -171,7 +219,14 @@ def freshness(source, exact):
     current = commit(git("rev-parse", "FETCH_HEAD").decode().strip())
     if source != current:
         ancestor(source, current)
-        if exact or not documentation_delta(source, current):
+        if exact:
+            raise ValueError(f"Candidate {source} is stale. Current develop is {current}.")
+        if not documentation_delta(source, current):
+            if tree(source) == tree(current):
+                git("fetch", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main")
+                if ancestry_only_merge(source, current):
+                    print(f"Deployment candidate {source}, current develop {current}", flush=True)
+                    return
             raise ValueError(f"Candidate {source} is stale. Current develop is {current}.")
     print(f"Deployment candidate {source}, current develop {current}", flush=True)
 

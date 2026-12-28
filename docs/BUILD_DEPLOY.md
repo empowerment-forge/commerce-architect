@@ -239,6 +239,7 @@ only for the identified sandbox resources.
 | --- | --- | --- |
 | Pull request to `develop` | Documentation checks or full application checks. Mixed changes also check affected documentation. | Validation only |
 | Documentation-only push to `develop` | Documentation checks | Repository HEAD advances independently of the deployed source SHA |
+| Verified production ancestry PR and merge into `develop` | Exact tree and merge-parent checks through required `test` | Repository history advances with the same application tree and deployed images |
 | Full-validation push to `develop` | Application checks and any affected documentation checks | Publish and deploy the paired images, verify development, and record the source SHA |
 | Dispatch CI without inputs | Full application checks | Validation only |
 | Dispatch CI for a feature artifact | Full application checks on the explicit SHA | Publish the feature backend digest |
@@ -638,7 +639,10 @@ from either a normal development push or explicit release preparation.
 CI refuses to replace a different record at the same tag.
 
 Production PRs must originate from this repository's `develop` branch and
-the owner merges them manually. The required `release-validation` check
+the owner merges them manually. Before opening a production PR or selecting
+its pin, confirm `git merge-base --is-ancestor origin/main origin/develop`
+after fetching both branches. The required `release-validation` check
+rejects a candidate missing the current `main` ancestry and
 compares the complete contribution since the merge base and the exact PR
 merge tree against `main`. A docs-only PR passes after classification and
 link validation succeed, without an artifact pin. A head update triggers
@@ -664,6 +668,59 @@ During rollout, the first PR that carries these workflow changes into
 as docs-only only if its entire cumulative change is eligible. A docs-only
 merge leaves any previous production deployment failure for the operator to
 resolve separately.
+
+### Synchronize production history back to development
+
+A regular production merge creates a new commit on `main` even when its
+tree is identical to the reviewed `develop` commit. After production's digest
+and route checks succeed, or after a verified docs-only release, the
+**Release synchronization** workflow opens a protected PR to `develop`.
+The PR includes the release merge as a parent and preserves the current
+`develop` tree. The required `test` check proves the tree and parent
+identities. A trusted completion workflow then requests a regular merge
+through GitHub using the checked PR head SHA. It runs with the ordinary
+branch protections and review requirements. A verified ancestry-only merge
+does not build, publish, or deploy images or create a promotion record.
+
+Keep subsequent production PRs closed until synchronization completes.
+The workflow blocks on an open same-repository `develop`-to-`main` PR and
+never edits an artifact pin. A production PR opened during synchronization
+also fails release validation if its head lacks current `main` ancestry or
+has moved away from its pin. If a new change reaches `develop` during the sync,
+GitHub's strict up-to-date rule prevents a stale candidate from merging. The
+workflow opens or reuses a replacement against the new tip and retires the
+stale PR. It exits successfully if the release is already in `develop`.
+
+Before the first production release using this lifecycle, an organization
+owner or GitHub App manager must install a private organization-owned GitHub
+App on this repository only. Grant repository **Contents** and **Pull
+requests** write access, with no bypass role. Set up the `release-sync`
+environment for `main` only, and set its `RELEASE_SYNC_APP_CLIENT_ID` variable.
+Configure [workload federation](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app)
+for `refs/heads/main` and the `release-sync` environment using these policies.
+
+- `.github/workflows/production-promotion.yml` with the `pull_request` event and
+  `job_workflow_ref` set to
+  `empowerment-forge/commerce-architect/.github/workflows/release-synchronization.yml@refs/heads/main`.
+- `.github/workflows/release-synchronization.yml` with the `workflow_run` event.
+
+The App uses short-lived installation tokens and needs no private key, PAT,
+workflow write permission, or production credentials. Keep `release-validation`
+required on `main`. To complete [issue #123](https://github.com/empowerment-forge/commerce-architect/issues/123),
+the repository owner must also make the base-branch `release-source-guard`
+required and verify the authorized and unauthorized release source cases live.
+
+If synchronization fails, inspect the failed job before preparing another
+release. Resolve the recorded blocker and rerun the failed synchronization job
+or the PR CI that triggered it, as appropriate. If a production deployment
+failed, rerun the failed jobs of the original merged promotion so successful
+verification can start synchronization. Where a conflict or missing App
+prevents automation, branch from current `develop`, merge current `main`
+with a regular merge commit, and open a PR to `develop` for the required
+checks and review. Integrate it using **Create a merge commit**. After either
+route, fetch both branches and verify `git merge-base --is-ancestor origin/main
+origin/develop` and `git rev-list --left-right --count origin/main...origin/develop`
+reports zero commits exclusive to `main`.
 
 The maintained Railway and GitHub implementation is operational automation for
 the project maintainers; the runtime contract in this document remains

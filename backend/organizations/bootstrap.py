@@ -60,7 +60,7 @@ class BootstrapInputs:
     @classmethod
     def validated(cls, organization_name, technical_username, recipient):
         name = organization_name.strip()
-        username = technical_username.strip()
+        username = User.normalize_username(technical_username.strip())
         email = validate_recipient(recipient)
         try:
             Organization._meta.get_field("name").clean(name, None)
@@ -127,7 +127,9 @@ def _require_fresh_installation():
 
 def _require_same_inputs(record, inputs):
     if inputs != BootstrapInputs(
-        record.original_organization_name, record.original_technical_username, record.original_recipient
+        record.original_organization_name,
+        User.normalize_username(record.original_technical_username),
+        record.original_recipient,
     ):
         raise BootstrapConflict("Inputs differ from the recorded installation bootstrap.")
 
