@@ -1,310 +1,180 @@
 # Build and Deployment Contract
 
-This is the canonical provider-neutral contract for building, configuring,
-deploying, and operating Commerce Architect. It defines what a deployment must
-provide; each adopter owns the provider-specific implementation and runbook.
+[Architecture](#architecture-at-a-glance) · [Branch protection and validation](#branch-protection-and-validation) ·
+[Git and artifact identity](#git-and-artifact-identity) · [Automation and authentication](#automation-and-authentication) ·
+[Release procedures](#release-procedures) · [Runtime and provisioning](#runtime-and-provisioning) ·
+[Deployment acceptance](#deployment-acceptance) · [Release completion](#release-completion-checklist)
 
-Commerce Architect can run on any platform that supports OCI containers,
-persistent PostgreSQL, private service networking, HTTPS ingress, runtime
-secrets, migrations, and health checks.
+**Release invariant. After every successful production release, `develop` must contain `main`'s ancestry without unnecessarily rebuilding or redeploying unchanged application code. A production release is operationally complete only after this invariant has been verified.**
 
-## Runtime topology
+GitHub Actions, GHCR and Railway implement this lifecycle for the maintained
+project. Adopters may use other providers that satisfy the runtime and
+deployment contract below.
 
-```text
-Browser
-  │ HTTPS
-  ▼
-Frontend: NGINX + built React assets
-  ├── /             SPA and fallback
-  ├── /api/         proxy to Django
-  ├── /admin/       proxy to Django
-  └── /static/      proxy to Django/WhiteNoise
-                          │
-                          ▼
-                   Backend: Gunicorn + Django/DRF
-                          │
-                          ▼
-                   Private persistent PostgreSQL
+## Architecture at a glance
+
+```mermaid
+flowchart TD
+    F["Feature branch"] --> P["PR to develop and required test check"]
+    F -. "Optional sandbox candidate" .-> FC["Dispatch CI from develop with feature SHA"]
+    FC --> FT["Build, test and Trivy-scan both feature images"]
+    FT --> FP["Publish verified digest pair and receipt to GHCR"]
+    FP --> SB["Install the pair in a disposable Railway sandbox"]
+    P --> M["Integrate reviewed change into develop"]
+    M --> C{"Classify the integrated change"}
+    C -->|"Application or operational"| B["Build or validate the exact-SHA images, test and scan"]
+    C -->|"Documentation only"| D["Check affected documentation"]
+    C -->|"Verified ancestry only"| A["Prove merge parents and identical develop tree"]
+    B --> I["Publish the validated backend and frontend digests to GHCR"]
+    I --> RD["Railway development: migrate, deploy and verify both digests"]
+    RD --> R["Write immutable promotion record to GHCR"]
+    R --> PF["Read-only production promotion preflight"]
+    D --> PF
+    PF --> PR["Review develop-to-main PR and artifact pin when required"]
+    PR --> PM["Owner creates regular merge commit on main"]
+    PM -->|"Application release"| PD["Deploy pinned digests to Railway production"]
+    PD --> V["Verify running digests, health and public routes"]
+    PM -->|"Docs-only release"| DV["Verify documentation and retain deployed digests"]
+    V --> S["Protected main-to-develop PR and regular merge"]
+    DV --> S
+    S --> A
+    A --> E["Verify main is an ancestor and zero commits are exclusive to main"]
+    E --> T["Complete release and annotate main for a versioned application release"]
 ```
 
-The browser-facing frontend and API are expected to share an HTTPS origin. A
-different-origin deployment requires a deliberate CORS, CSRF, cookie, and
-trusted-proxy review.
+## Branch protection and validation
 
-## Production artifacts
+| Branch | Active GitHub rulesets | Required GitHub Actions check | Permitted merges |
+| --- | --- | --- | --- |
+| `develop` | [Protect develop](https://github.com/empowerment-forge/commerce-architect/rules/20674005) | `test` | Merge, squash or rebase. Ancestry synchronization and PR #186 require a regular merge commit. |
+| `main` | [Protect main](https://github.com/empowerment-forge/commerce-architect/rules/20674004) and [Main release merge commits](https://github.com/empowerment-forge/commerce-architect/rules/30380928) | `release-validation` | Regular merge commit only. Owner reviews and merges the promotion PR manually. |
 
-### Frontend
+Both branches require PRs, strict up-to-date status checks, and resolved review
+conversations. The rulesets block deletion and force-pushes and have no bypass
+actors. The configured minimum approving review count is zero. Code-owner
+approval and last-push approval are disabled. The extra approval setting for
+unattributed Copilot changes has no effect with a zero approval minimum. The
+project requires owner review of production promotions as an operating procedure.
 
-`frontend/Dockerfile` uses Node 24 to install locked dependencies, run Vitest
-and ESLint, and build the TypeScript/Vite application. The runtime image contains
-only the built assets and reviewed NGINX configuration; it does not run Vite.
+**Administrator activation pending.** The trusted, base-branch
+`release-source-guard` already exists on `main`, and the ruleset must still
+require it alongside `release-validation`. Verify a same-repository `develop`
+PR succeeds with the applicable validation and that another branch or fork
+fails before closing [issue #123](https://github.com/empowerment-forge/commerce-architect/issues/123).
 
-NGINX serves the SPA and proxies `/api/`, `/admin/`, and `/static/` to the
-backend. Dotfile requests are rejected before SPA fallback. Bare proxy prefixes
-use relative redirects so internal hostnames, schemes, and ports do not appear
-in public `Location` headers.
+### Validation and effects
 
-The hosting platform must supply the listener port and a privately reachable
-backend host and port through runtime configuration.
+| Path | Required validation | Build, test and scan images | Publish | Deploy |
+| --- | --- | --- | --- | --- |
+| Application or operational change | Full `test` on the PR and integrated push. Check affected docs where selected. | Yes | Integrated push publishes both exact-SHA images and records successful development deployment | Railway development on integrated push |
+| Documentation-only change | Affected Markdown links and CI tooling tests | Skip | Skip | Skip |
+| Verified ancestry synchronization | `test` proves same-repository PR identity, production merge parents, and identical `develop` tree. Integrated push verifies merge topology and tree again. | Skip | Skip | Skip |
+| Feature candidate publication | Trusted `develop` dispatch verifies feature branch head, then validates both exact images | Yes | Both `feature-candidate-<sha>` image tags and a digest-pair receipt | Optional separate sandbox operation |
+| Application production promotion | `release-validation` checks source, current ancestry, exact head, immutable record digest and images | Skip | Skip | Exact validated digests to Railway production after merge |
+| Documentation-only production promotion | Verify cumulative PR contribution, merge tree and links | Skip | Skip | Skip. Retain the existing production images. |
 
-### Backend
+The aggregate `test` job succeeds only when classification succeeds and the
+observed outcomes match the selected path. Full validation requires both
+image jobs, plus docs checks when selected. The docs path requires docs checks
+and skipped image jobs. The ancestry path requires verified topology and tree
+identity with the other jobs skipped. Failed or unexpectedly skipped jobs block
+integration. Explicit validation dispatches run full checks. Only an exact-SHA
+dispatch on `develop` without a feature branch prepares a development release.
 
-`backend/Dockerfile` installs Python dependencies, runs `collectstatic`, switches
-to a non-root user, and launches Gunicorn. WhiteNoise serves compressed,
-manifest-versioned Django static assets.
+Full validation covers frontend tests, lint and compilation, NGINX and
+proxy routing, backend pytest against disposable PostgreSQL, Django checks,
+migrations, health and Trivy scanning of the deployable pair. See the
+[CI workflow](../.github/workflows/ci.yml), [Trivy policy](../trivy.yaml),
+[pinned scanner version](../scripts/ci/trivy-version) and
+[testing strategy](TESTING_STRATEGY.md).
 
-Every release must run `python manage.py migrate --noinput` before activating
-the new backend. Migration failure must prevent activation. `GET /health/`
-returns 503 when PostgreSQL is unavailable and should gate backend readiness.
+Only regular eligible Markdown and documentation assets qualify for the
+docs path. Documentation inputs include root Markdown, exact `README.md` and
+`AGENTS.md` names outside automation paths, and approved assets under `docs/`.
+Keep them out of build and runtime inputs. Automation, dependencies, Docker
+inputs, migrations, executable or non-regular files, and uncertain comparisons
+use full validation. See the [classifier](../scripts/ci/changes.py).
 
-Set the Railway backend pre-deploy command to `python manage.py migrate --noinput`
-in both development and production. Existing installations use the primary
-Organization stored in `InstallationConfiguration`. Fresh databases apply the
-schema and start uninitialized. The completed one-time conversion is recorded
-in the [OP-03 design](development/design/operator-experience/requirements/OP-03.md#railway-rollout).
+## Git and artifact identity
 
-### Database
+Arrows point from parent to child. `D′` may include development changes made
+while production was deploying. With no concurrent changes, `D′` is `D`.
+`S` and `M` both preserve the tree at `D′`.
 
-PostgreSQL 16 is required. Hosted data must use persistent storage and private
-network access; database credentials must be supplied at runtime. Local Compose
-state is separate and documented in [DOCKER_SETUP.md](DOCKER_SETUP.md).
-
-## Environment contract
-
-A production-mode backend uses `COMMERCE_ENV=production`, disables debug, and
-requires environment-specific values for:
-
-- Django secret, allowed hosts, and trusted HTTPS origins;
-- PostgreSQL host, port, name, user, and password;
-- frontend public base URL and authentication policy;
-- secure-proxy behavior appropriate to the actual ingress topology;
-- a delivery-capable email backend and non-local sender.
-
-When SMTP is selected, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`,
-`SMTP_PASSWORD`, TLS/SSL mode, timeout, and `DEFAULT_FROM_EMAIL`. The application
-uses Django's provider-neutral mail interface and has no provider SDK dependency.
-Provider credentials must never use a frontend-exposed `VITE_` variable.
-
-Secret values belong in the hosting platform's secret store or another approved
-secret manager. Do not bake them into images, commit them, print them in logs, or
-copy rendered values into documentation.
-
-### Catalog media
-
-Hosted backends that enable catalog media set `MEDIA_STORAGE_BACKEND=s3` and
-provide environment-specific values for `MEDIA_S3_ENDPOINT_URL`,
-`MEDIA_S3_BUCKET`, `MEDIA_S3_REGION`, `MEDIA_S3_ACCESS_KEY_ID`,
-`MEDIA_S3_SECRET_ACCESS_KEY`, `MEDIA_S3_STORAGE_CLASS`, and
-`MEDIA_PUBLIC_BASE_URL`. Credentials are backend-only, bucket-scoped object
-credentials; frontend builds and pull-request jobs receive none of them.
-
-The object store and public delivery layer must preserve immutable
-`sha256/<digest>` objects and their canonical content type, inline disposition,
-and `public, max-age=31536000, immutable` cache policy. Public delivery requires
-HTTPS with minimum TLS 1.2, `X-Content-Type-Options: nosniff`, explicit caching
-of successful extension-free objects, no negative caching, no content-changing
-transformation, no object listing, and no public mutation. Development and
-production use distinct buckets, credentials, and public origins.
-
-## Provisioning requirements
-
-A new environment must provide:
-
-1. One persistent PostgreSQL database with no unnecessary public exposure.
-2. One backend service and one frontend service built from the reviewed OCI
-   images.
-3. Private frontend-to-backend and backend-to-database connectivity.
-4. An HTTPS public domain for the frontend, with certificate and DNS ownership
-   recorded by the operator.
-5. Environment-unique secrets and explicit production security settings.
-6. Backend migration and database-aware health gates.
-7. Frontend health checking and backend proxy configuration.
-8. A controlled image registry and deployment identity, preferably immutable
-   image digests.
-9. An approved bootstrap-data policy. Migrations do not seed products or create
-   privileged users.
-
-Provisioning is reproducible only when another authorized operator can build the
-images, supply approved configuration, deploy the three runtime tiers, and pass
-the acceptance checks without undocumented provider knowledge.
-
-## Bootstrap a new installation
-
-Use the backend `bootstrap_installation` command after migrating a fresh
-PostgreSQL database. Run it once from the installed source checkout or from a
-one-off container using the exact backend image and the installation's runtime
-settings. Keep public registration and other writers inaccessible until the
-initial transaction commits. Confirm the database target, frontend base URL and
-private email delivery before initialization. Django Admin, persistent media
-storage, Stripe and business capabilities are optional for this workflow.
-
-From the source backend directory, run `python manage.py bootstrap_installation`.
-For Compose, run `docker compose exec web python manage.py bootstrap_installation`
-against the intended installation. A standalone container can run the same
-command with its normal database network and settings. In interactive mode,
-supply the Organization name, technical username and intended first Owner email.
-Enter the dedicated technical password twice at the hidden prompts. The
-installation supervisor holds that password.
-
-For unattended source execution, stream a single password line from the
-approved secret source to stdin. The following example assumes
-`read_bootstrap_secret` is the installation supervisor's approved private
-secret reader.
-
-```sh
-read_bootstrap_secret | python manage.py bootstrap_installation --no-input \
-  --organization-name 'Example Shop' --technical-username 'technical-admin' \
-  --owner-email 'owner@example.com'
+```mermaid
+flowchart LR
+    A["A · Previous main"] --> D["D · Approved develop SHA"]
+    A --> P["P · Production merge and release tag target"]
+    D --> P
+    D --> N["D′ · Current develop"]
+    N --> S["S · Synchronization candidate"]
+    P --> S
+    N --> M["M · Protected PR merge on develop"]
+    S --> M
 ```
 
-For Compose, replace `python manage.py` with
-`docker compose exec -T web python manage.py` in that pipeline. Use stdin without
-a TTY for other container runners too. Keep the password out of arguments,
-service variables, files that are not protected as secrets and shell tracing.
-A matching retry reads no password and does not send another invitation.
-
-An ordinary rerun reports the current Organization, technical administrator
-and pending invitation or current ownership without prompting or sending mail.
-Keep that output private. For machine-readable status, use
-`python manage.py bootstrap_installation --status`.
-
-The invited recipient opens the email link, chooses a username and password
-and explicitly accepts ownership. The link verifies the invited address when the
-new account and Owner membership are created. The authenticated Owner goes
-directly to `/manage`. An existing account signs in with its verified matching
-email before accepting. Reopen the original email if a reload or separate
-verification tab loses the in-memory link. Verify the Organization is available
-in Management and Product Commerce is **Not configured**.
-
-| Exit status | Meaning |
+| Identity | Purpose |
 | --- | --- |
-| `0` | Completed command or read-only status. A pending invitation with submitted mail still awaits Owner acceptance. |
-| `1` | Operational failure. Check the database, migrations or mail configuration and read status before retrying. |
-| `2` | Invalid or missing input. Correct the arguments or password source. |
-| `3` | Conflict, existing installation, or invitation cooldown. Use status to confirm the current state. |
-| `4` | The committed invitation requires attention. Check delivery, expiry and issuing authority. |
+| Git commit SHA | Identifies a tree, its parents and commit metadata. `D` and `P` have identical trees and different parents. The same distinction applies to `D′`, `S` and `M`. |
+| OCI image digest | Identifies the exact frontend or backend image tested and deployed. Production uses `image@sha256:…`. |
+| Immutable promotion record | GHCR tag `<develop-sha>` locates a `commerce-architect-promotion/v1` record. Its manifest digest pins the source SHA, both image digests and successful development deployment evidence. CI refuses to replace a different record under the same SHA. |
+| Annotated release tag | Marks the production merge `P` by version after release completion. The review record retains the source SHA, OCI record digest and two image digests. |
 
-The invitation expires after seven days. If mail delivery is failed or unknown,
-check the intended inbox and correct the mail setup. A still-valid link may
-have arrived. If reissue is needed, copy the current `invitation_version` from
-status and run `bootstrap_installation --reissue --invitation-version VERSION`
-through the same backend command. Wait at least 60 seconds from the last
-issuance. Reissue invalidates the prior link and sends to the same address.
-Before acceptance, a supervisor can instead use
-`bootstrap_installation --correct-recipient --invitation-version VERSION --owner-email NEW_ADDRESS`.
-Correction invalidates the previous link and records an audit event. An
-inactive or demoted issuing technical account cannot issue a replacement or
-authorize acceptance. Bootstrap offers no installation reset or ownership
-replacement operation.
+An ancestry-only merge changes history while preserving the complete tree.
+It produces no images, promotion record or deployment. `develop` may therefore
+point to a different SHA from the deployed development source. If concurrent
+development has added unreleased application changes by the time synchronization
+completes, explicitly prepare and validate the new `develop` tip when those
+changes are ready for promotion.
 
-The default local console mailer displays links and is rejected by this
-command. Use a private delivery backend or an isolated SMTP test inbox for
-disposable installations. Disable capture of the invitation POST body in
-proxy and application monitoring. Keep invitation links and mail bodies out
-of logs and acceptance evidence.
+## Automation and authentication
 
-See the [OP-03 bootstrap packet](development/design/operator-experience/requirements/OP-03-BOOTSTRAP.md)
-for the acceptance checklist and recovery boundaries.
+| Boundary | Identity and authority |
+| --- | --- |
+| Validation | PR and candidate checks use read-only repository or package access where needed. Feature PRs receive no deployment credentials. |
+| Publication and hosting | Trusted CI jobs publish to the exact GHCR packages. Separate Railway credentials control development and production. The production credential is used by the promotion job in the GitHub `production` environment, which currently has no additional environment protection rules. |
+| Ancestry synchronization | A private GitHub App creates a protected PR and requests a regular merge of its tested head. Existing checks and rules decide whether GitHub accepts the merge. |
+| Commerce Architect runtime | Railway runs NGINX, Django and PostgreSQL using application secrets and private service networking. The synchronization App has no Railway or runtime access. |
 
-### Verify interrupted bootstrap in a sandbox
+The synchronization identity must create a PR that starts normal CI and a
+merge that emits the normal `develop` push event. PRs created using the
+workflow's built-in `GITHUB_TOKEN` require workflow approval and pushes made
+with it suppress push-triggered workflows. A repository-scoped GitHub App
+lets the ordinary events run without a bypass role. OIDC limits authentication
+to named jobs on `main` and yields short-lived installation tokens without a
+stored private key or PAT. [GitHub workflow event behavior](https://docs.github.com/en/actions/concepts/security/github_token)
 
-Use an explicitly identified disposable PostgreSQL database and a private
-test relay that can pause SMTP submission. Start from a fresh migrated database
-for each interruption and run bootstrap as a one-off process.
+### Administrator setup for synchronization
 
-1. To interrupt before commit, hold a sandbox-only PostgreSQL `SHARE` table
-   lock on `auth_user` in a separate transaction. Start bootstrap and confirm the
-   intended connection is waiting to write. Cancel that blocked statement in
-   the sandbox, let the command exit, and release the lock. Verify an
-   uninitialized status and an empty inbox before retrying.
-2. To interrupt after commit and before submission, pause the relay before it
-   accepts the message. Confirm bootstrap status shows pending with unknown
-   delivery, then stop the one-off process. Verify retry leaves the installation
-   intact and use explicit reissue after the cooldown.
-3. To interrupt after submission and before its delivery record, pause the
-   relay before its final SMTP acknowledgement. After confirming that the
-   installation committed, hold a sandbox-only `SHARE` table lock on
-   `organizations_firstownerinvitation`. Release the SMTP acknowledgement,
-   confirm the delivery update is blocked, cancel that statement, and release
-   the lock. Verify the link reached the inbox and delivery status is
-   unknown. Accept that link, or reissue and confirm the old link is rejected.
+Before production uses the new lifecycle, an organization owner or App
+manager must complete these steps.
 
-Record redacted status and row counts for each case. Keep credentials and SMTP
-message bodies out of the evidence. Follow the packet's reset and rebuild steps
-only for the identified sandbox resources.
+1. Install a private organization-owned GitHub App on this repository only.
+   Grant repository **Contents** and **Pull requests** write access.
+2. Create the `release-sync` environment restricted to `main` and set its
+   `RELEASE_SYNC_APP_CLIENT_ID` variable.
+3. Configure workload federation for `refs/heads/main` and the `release-sync`
+   environment using the following trust policies.
+   [GitHub App workload federation](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app)
 
-## CI and artifact validation
-
-| Event | Validation | Publication and development |
+| Top-level workflow | Event | Additional claim |
 | --- | --- | --- |
-| Pull request to `develop` | Documentation checks or full application checks. Mixed changes also check affected documentation. | Validation only |
-| Documentation-only push to `develop` | Documentation checks | Repository HEAD advances independently of the deployed source SHA |
-| Verified production ancestry PR and merge into `develop` | Exact tree and merge-parent checks through required `test` | Repository history advances with the same application tree and deployed images |
-| Full-validation push to `develop` | Application checks and any affected documentation checks | Publish and deploy the paired images, verify development, and record the source SHA |
-| Dispatch CI without inputs | Full application checks | Validation only |
-| Dispatch CI for a feature artifact | Full application checks on the explicit SHA | Publish the feature backend digest |
-| Dispatch CI on `develop` with `expected_sha` | Full application checks on the explicit SHA | Prepare a release in development |
-| Documentation-only PR from `develop` to `main` | Classify the cumulative change and validate affected documentation | Manual owner merge advances repository history only |
-| Other PR from `develop` to `main` | Validate the exact-SHA artifact pin | Manual owner merge starts promotion of the pinned digests |
+| `.github/workflows/production-promotion.yml` | `pull_request` | `job_workflow_ref` = `empowerment-forge/commerce-architect/.github/workflows/release-synchronization.yml@refs/heads/main` |
+| `.github/workflows/release-synchronization.yml` | `workflow_run` | Trust the completion event for the named workflow on `main`. |
 
-Full validation builds the frontend for its image job and again for backend
-proxy integration. It runs frontend tests, lint and compilation in the build,
-checks NGINX and routing, runs pytest and Django migration and health checks
-against disposable PostgreSQL, and scans the deployable pair with Trivy for
-fixable HIGH and CRITICAL vulnerabilities. CI builds refresh the base images
-and bypass cached OS-upgrade layers. CI and the
-[local Podman refresh](DOCKER_SETUP.md#local-container-security-maintenance)
-use the same [Trivy policy](../trivy.yaml) and
-[scanner version](../scripts/ci/trivy-version). Deployment uses the validated
-images by digest.
+The App gets no workflow-write, package-write, deployment or branch bypass
+permissions. The synchronization job runs trusted `main` code. It verifies
+the App's PR, exact tested SHA and tree before requesting a protected merge.
+Complete independent operational acceptance of the App and synchronization
+workflow before relying on them for release completion.
 
-### Documentation convention
-
-Eligible paths are regular, non-executable root Markdown, exact `README.md` and
-`AGENTS.md` names outside protected automation paths, and Markdown, PNG,
-JPEG, GIF, WebP, AVIF, SVG, PDF, Draw.io and Mermaid files under `docs/`.
-Empty `.gitkeep` placeholders under `docs/` are also eligible. The backend
-and frontend Docker contexts exclude the exact README and AGENTS names at
-every depth. In particular, the frontend `LICENSE` remains a separate
-application input. Never consume eligible documentation as an image build
-input, runtime asset, or executable configuration. Move a file to an
-application or operational path if it needs to be consumed there.
-
-Changes under `.github/` or `scripts/`, Dockerfiles and ignore rules, dependency
-files, migrations, executable or non-regular entries, and unknown files
-select full validation. Git comparison uncertainty also selects full
-validation. The required `test` check enforces the selected job outcomes on
-PRs. See [Testing Strategy](TESTING_STRATEGY.md) for the link-check rules.
-
-### Prepare a release
-
-After fetching the intended `develop` head, review its full 40-character SHA.
-In GitHub Actions, open **CI → Run workflow**, select `develop`, leave feature
-publication disabled, and set `expected_sha` to that SHA. From an authenticated
-clone of the repository, the equivalent is:
-
-```bash
-git fetch origin develop
-sha=$(git rev-parse origin/develop)
-gh workflow run ci.yml --ref develop -f expected_sha="$sha"
-```
-
-The run is named **Prepare release** followed by the source SHA. The workflow
-checks that the input matches the dispatched commit and that the commit is
-still the current `develop` head before deployment. If `develop` advances,
-explicitly select the new head for a new run. Once the selected pair is
-published, deployed, and verified, use the source and record digest from the
-deployment summary as the release PR pin. A previously prepared SHA may
-reuse its exact images and record after validation. Verify the release PR
-still points to the intended SHA, and complete relevant human acceptance
-before authorizing production.
+## Release procedures
 
 ### Feature candidates for Railway sandbox acceptance
 
-Run the existing CI workflow from `develop` with a same-repository feature
-branch and its full commit SHA. The classifier checks that the SHA is the
-branch head. The workflow and security policy come from the dispatched
-`develop` commit. The image build contexts come from the pinned feature commit.
+From an authenticated clone, dispatch trusted CI on `develop` with the exact
+head SHA of a same-repository feature branch. The workflow validates that SHA
+and takes only the image build contexts from the feature commit.
 
 ```bash
 branch=feature/example
@@ -313,81 +183,222 @@ sha=$(git rev-parse FETCH_HEAD)
 gh workflow run ci.yml --ref develop -f feature_branch="$branch" -f expected_sha="$sha"
 ```
 
-CI exports each tested and scanned image as an archive retained for three days.
-The publication job checks the loaded image IDs and uses package-write access to
-publish to the backend and frontend GHCR packages under
-`feature-candidate-<full-commit-sha>`. After both registry digests are verified,
-the publication job summary lists two `image@sha256:…` references. Use those
-references together when configuring the backend and frontend in an existing
-Railway sandbox.
+Use both `image@sha256:…` references from a successful publication summary
+together in a disposable Railway sandbox. Validation failure prevents
+publication. A registry failure can leave one tag published. Retry while the
+validated archives remain available for three days. The publisher reuses a
+matching immutable tag and refuses a conflict. If archives expire and a new
+build conflicts, validate a new feature commit. [GitHub CI runs](https://github.com/empowerment-forge/commerce-architect/actions/workflows/ci.yml)
 
-A failed validation prevents publication. A registry failure can leave one tag
-published. Wait for a successful publication summary containing both digests
-before installing the pair. Use **Re-run failed jobs** while the original
-archives are retained. Existing tags are reused only when they resolve to the
-validated image content. A conflict fails publication and preserves the
-existing tag. If the archives have expired and a fresh build differs from a
-published image, dispatch a new feature commit.
+### Development validation
 
-Feature candidates are for pre-merge sandbox acceptance. Integrated release
-candidates come from `develop` and require the coordinated development
-deployment, smoke checks, and promotion record described below.
+- Integrated application changes automatically run full CI and publish the
+  validated pair. The development job deploys the backend before the frontend,
+  checks both Railway identities and public routes, and writes the promotion
+  record after both services succeed.
+- Automatic pushes and explicit preparation share a non-cancelling
+  development deployment queue. Before deployment, CI checks freshness and
+  newer published evidence. Docs or a verified ancestry-only update can
+  preserve an eligible queued candidate. A newer material change requires the
+  current eligible head.
+- For validation alone, dispatch `gh workflow run ci.yml --ref develop`.
+  For explicit preparation, use the preflight in the next section.
 
-### Railway utility prerequisites
+### Prepare and promote a release
 
-On Forge, put Bash, Python 3.10 or later, curl, GitHub CLI (`gh`), ORAS,
-Railway CLI and OpenSSH (`ssh`) on `PATH`. Install Bash, Python, curl and
-OpenSSH from your OS package manager. Install [GitHub CLI](https://cli.github.com/)
-and [Railway CLI](https://docs.railway.com/cli) using their platform instructions.
-The utilities list missing executables together. Authenticate `gh` for read
-access to the publication repository and its Actions artifacts. Authenticate
-ORAS for GHCR read access if the packages are private. Authenticate the
-Railway CLI with an account that can read the exact project, environment,
-variables and deployments and SSH to the relevant service. Register an SSH
-key with Railway, load it into your SSH agent if required, and establish
-trust in the Railway SSH host key before running unattended. The CLI and
-live piped SSH transport were verified with Railway CLI 5.91.2.
-[Railway SSH](https://docs.railway.com/cli/ssh)
+The existing preparation entry point is [CI → Run workflow](https://github.com/empowerment-forge/commerce-architect/actions/workflows/ci.yml)
+on `develop` with `expected_sha` and no `feature_branch`. The owner then
+selects the immutable pin and opens the production PR manually. Use Python 3.10+,
+Git and [ORAS](https://oras.land/docs/commands/use_oras_cli/) with read access
+to the release packages. The preflight reads canonical GitHub refs directly,
+ignores local tracking refs, and rechecks the remote tips before reporting
+success. It writes neither remote state nor local branch refs.
 
-Install ORAS 1.5.0 on Linux AMD64 with the exact published archive checksum.
+1. Run `python3 scripts/ci/promotion_preflight.py [FULL_DEVELOP_SHA]` before
+   selecting a record or opening a PR. The optional SHA must match current
+   `develop`. The command checks current `main` ancestry before querying GHCR.
+   Identical trees need no release. A docs-only contribution needs no pin.
+   For an application release, it validates the immutable record, completed
+   development deployment evidence, and both registry digests, then prints
+   the exact PR pin block. Only the trusted development job writes this
+   evidence after image validation and deployment verification.
+2. If the exact application candidate needs its own record, first check the
+   branches and dispatch explicit preparation. Run the normal preflight again
+   after the successful `Prepare release <sha>` run.
+
+   ```bash
+   sha=$(python3 scripts/ci/promotion_preflight.py --prepare) &&
+     gh workflow run ci.yml --ref develop -f expected_sha="$sha"
+   ```
+
+3. Complete relevant human acceptance. Open the PR with `base=main` and
+   `head=develop`. For an application release, include the output pin block
+   verbatim and review the source SHA, record digest and two image digests.
+   The owner selects **Create a merge commit** after the required check passes.
+   [New production PR comparison](https://github.com/empowerment-forge/commerce-architect/compare/main...develop?expand=1)
+4. The [production workflow](../.github/workflows/production-promotion.yml)
+   independently verifies ancestry, PR source, exact head and current record
+   digest. A head update or body edit triggers revalidation. If the pinned
+   candidate moves, close the PR, rerun preflight, and review a fresh pin in a
+   new PR. The closed event checks the merged commit's identity and parents.
+   Application promotion pulls the reviewed record by manifest digest and
+   deploys the exact backend and frontend digests without building. Docs-only
+   promotion verifies documentation and retains production's deployed images.
+
+`--prepare` checks the current branches and reports the exact application
+candidate SHA before dispatch. The normal preflight verifies deployment
+evidence and is the gate before selecting a pin or opening a PR. An
+ancestry-only CI run cannot satisfy that evidence check. The first PR that
+carries these workflow changes is operational and needs a full pin.
+
+### Synchronize production history back to development
+
+The [synchronization workflow](../.github/workflows/release-synchronization.yml)
+starts after successful production route and digest verification or a verified
+docs-only merge. Keep the next promotion PR closed until synchronization
+completes. The workflow blocks on an open promotion PR. If `develop` advances,
+GitHub's strict rule rejects the stale candidate and automation creates or
+reuses one against the new tip. A completed release already reachable from
+`develop` is a successful no-op.
+
+After the synchronization PR merges, verify using an authenticated clone of
+the canonical repository. The count must be `0 N` with zero on the left.
 
 ```bash
-(
-  set -eu
-  tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
-  cd "$tmp"
-  archive=oras_1.5.0_linux_amd64.tar.gz
-  curl -fsSLO "https://github.com/oras-project/oras/releases/download/v1.5.0/$archive"
-  printf '%s  %s\n' a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6 "$archive" |
-    sha256sum --check --strict
-  tar -xzf "$archive" oras
-  mkdir -p "$HOME/.local/bin"
-  install -m 0755 oras "$HOME/.local/bin/oras"
-)
-export PATH="$HOME/.local/bin:$PATH"
-oras version
+git fetch origin main develop &&
+  git merge-base --is-ancestor origin/main origin/develop &&
+  git rev-list --left-right --count origin/main...origin/develop
 ```
 
-[ORAS v1.5.0 release and published checksums](https://github.com/oras-project/oras/releases/tag/v1.5.0)
+### Failure recovery
 
-### Private Railway utility configuration
+| Failure | Recovery |
+| --- | --- |
+| Missing ancestry before promotion | Finish the protected synchronization and verify both refs before retrying preflight. If the automation is unavailable, branch from current `develop`, merge `main`, and open a reviewed PR to `develop`. Use **Create a merge commit** and wait for required CI. |
+| Synchronization blocked by a pin, configuration or checks | Resolve the blocker and rerun the failed job or the synchronization PR's CI. Leave the existing production pin under owner control. |
+| Development deployment interrupted | Inspect both Railway services and migration state. Resolve pending operations. Rerun failed jobs if the candidate and archives are eligible, or prepare current `develop`. If editing to the same digest leaves a failed deployment untouched, redeploy that exact digest in Railway development after checking migration state, then retry preparation. |
+| Production deployment failed | Resolve the Railway failure and rerun the failed jobs of the original merged promotion to verify the approved digests and start synchronization. A docs-only merge does not clear an earlier deployment failure. |
+| Rollback required | Check schema compatibility and use the recorded last known-good digests. An image rollback does not undo migrations. Prefer a forward fix when compatibility is uncertain. |
 
-Select the intended environment in the Railway dashboard and open each service
-there. Copy UUIDs from the URL
-`https://railway.com/project/PROJECT_UUID/service/SERVICE_UUID?environmentId=ENVIRONMENT_UUID`.
-Use **Copy Service ID** in the command palette if needed. **Copy Service
-Instance ID** returns a different ID. If the URL omits `environmentId`, list
-environment IDs and names for the project and use the ID for the exact name.
+The [OP-03 production release](https://github.com/empowerment-forge/commerce-architect/pull/174)
+records the cleanup rollback pair for source `7b4875fd57b70c880fc7e6d7e5c6280ad8140c77`.
+For that rollback, retain current runtime settings, the migration-only hook,
+and the existing database. Verify the persisted primary association and public
+storefront state after deployment.
+
+## Runtime and provisioning
+
+The maintained Railway project hosts development and production in separate
+environments. [Railway project](https://railway.com/project/3ee1b9eb-3197-4b93-9ddd-de9e3f09c433) ·
+[Development storefront](https://dev-commerce.empowerment-forge.com) ·
+[Production storefront](https://commerce.empowerment-forge.com)
+
+```mermaid
+flowchart LR
+    Browser -->|"HTTPS same origin"| Web["NGINX and React SPA"]
+    Web -->|"Private API, admin, static and health proxy"| API["Gunicorn and Django"]
+    API -->|"Private connection"| DB["Persistent PostgreSQL 16"]
+    API -. "Optional catalog media" .-> Media["Bucket-scoped S3 storage"]
+    API -. "Invitation and account mail" .-> Mail["Private delivery backend"]
+```
+
+| Tier | Contract |
+| --- | --- |
+| Frontend | [Dockerfile](../frontend/Dockerfile) builds locked dependencies under Node 24. NGINX serves compiled assets and SPA fallback. It rejects dotfile requests, uses relative redirects for bare proxy prefixes, and needs a listener port and privately reachable backend host and port. |
+| Backend | [Dockerfile](../backend/Dockerfile) collects static assets, runs as non-root and starts Gunicorn. WhiteNoise serves versioned static files. |
+| Database | Use privately networked, persistent PostgreSQL 16 with environment-specific runtime credentials. [Local Compose setup](DOCKER_SETUP.md) |
+
+### Backend
+
+Set Railway's backend pre-deploy command to `python manage.py migrate --noinput`
+in development and production. A migration failure must prevent activation.
+Use `/health/` as the backend gate. It returns 503 when PostgreSQL is
+unreachable. Fresh databases start uninitialized. Existing installations use
+the primary Organization stored in `InstallationConfiguration`.
+[OP-03 rollout](development/design/operator-experience/requirements/OP-03.md#railway-rollout)
+
+Set `COMMERCE_ENV=production`, disable debug, and configure Django secrets,
+allowed hosts, trusted HTTPS origins, database credentials, authentication
+policy, public frontend URL and trusted-proxy behavior. Share the browser
+origin for web and API. A different origin needs an explicit CORS, CSRF,
+cookie and ingress review. Configure a private email delivery backend and
+non-local sender. For SMTP use `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`,
+`SMTP_PASSWORD`, TLS/SSL mode, timeout and `DEFAULT_FROM_EMAIL`.
+[Environment configuration](development/design/Environment_Configuration.md)
+
+### Catalog media
+
+For hosted media, set `MEDIA_STORAGE_BACKEND=s3`. Supply
+`MEDIA_S3_ENDPOINT_URL`, `MEDIA_S3_BUCKET`, `MEDIA_S3_REGION`,
+`MEDIA_S3_ACCESS_KEY_ID`, `MEDIA_S3_SECRET_ACCESS_KEY`,
+`MEDIA_S3_STORAGE_CLASS` and `MEDIA_PUBLIC_BASE_URL`. Isolate buckets,
+credentials and origins per environment. Grant bucket-scoped object access
+to the backend only.
+
+Serve immutable `sha256/<digest>` objects with canonical content type, inline
+disposition, HTTPS with TLS 1.2 or newer, `nosniff`, and
+`public, max-age=31536000, immutable` for successful extension-free objects.
+Preserve bytes. Disable public mutation, listing and negative caching.
+
+### Deployment sequence
+
+Provision private backend and database routes, an HTTPS domain, distinct
+runtime secrets, a controlled OCI registry, readiness gates and a bootstrap
+policy. Build, validate and publish the approved images, record their digests,
+deploy the backend with migrations, verify database health, deploy the
+frontend and verify DNS, HTTPS, image identities and [acceptance](#deployment-acceptance).
+Development, sandbox and production use separate configuration, credentials,
+data, domains and approvals.
+
+### Bootstrap a new installation
+
+Run `python manage.py bootstrap_installation` from the installed backend
+after migrations against a verified fresh database. For Compose, run
+`docker compose exec web python manage.py bootstrap_installation`. Use the
+exact installed backend image and runtime settings. Keep registration and
+other database writers inaccessible until bootstrap commits. Confirm the
+frontend base URL and private delivery backend first. The console mailer is
+rejected. The installation supervisor holds the dedicated technical password.
+
+For unattended mode, stream one password line from an approved secret reader.
 
 ```sh
-railway api 'query($id: String!) { project(id:$id) { name environments { edges { node { id name } } } services { edges { node { id name } } } } }' \
-  --variables '{"id":"PROJECT_UUID"}'
+read_bootstrap_secret | python manage.py bootstrap_installation --no-input \
+  --organization-name 'Example Shop' --technical-username 'technical-admin' \
+  --owner-email 'owner@example.com'
 ```
 
-From the repository root, create the needed private file with restrictive
-permissions. Skip the corresponding `install` command if you already have
-that file.
+Use `docker compose exec -T web python manage.py` in the Compose pipeline.
+Keep passwords out of arguments, unprotected files, logs and tracing. A
+matching retry reads no password and sends no additional mail.
+
+The recipient follows the private email link, registers or signs in with the
+matching verified email, and explicitly accepts ownership. After acceptance,
+verify access to `/manage/` and **Not configured** for Product Commerce.
+
+- Use `bootstrap_installation --status` for private machine-readable status.
+  Exit `0` means success, `1` operational failure, `2` invalid input, `3`
+  conflict or cooldown, and `4` an invitation needing attention.
+- Invitations expire after seven days. When delivery is unknown, check the
+  inbox before reissuing. After the 60-second cooldown, use
+  `--reissue --invitation-version VERSION`. To correct the address before
+  acceptance, use `--correct-recipient --invitation-version VERSION --owner-email NEW_ADDRESS`.
+  Use the current version from status. Both operations invalidate the old link.
+- Disable capture of invitation POST bodies. Keep links and mail bodies
+  out of logs and acceptance evidence. Use a disposable database and private
+  pause-capable test relay for interruption scenarios.
+  [Bootstrap failure and sandbox verification](development/design/operator-experience/requirements/OP-03-BOOTSTRAP.md#independent-railway-acceptance)
+
+### Railway sandbox reset and verified bootstrap
+
+Tools on `PATH` include Bash, Python 3.10+, curl, GitHub CLI, ORAS, Railway CLI
+and SSH. Authenticate for read access to GitHub Actions artifacts, GHCR, exact
+Railway resources and SSH to the target services. Establish Railway host-key
+trust before unattended use. Use checksum-verified tooling.
+[GitHub CLI](https://cli.github.com/) · [Railway CLI and SSH](https://docs.railway.com/cli/ssh) · [ORAS releases](https://github.com/oras-project/oras/releases)
+
+From the repository root, create the private configuration only when the
+file does not already exist.
 
 ```sh
 config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/commerce-architect"
@@ -397,426 +408,88 @@ install -m 0600 scripts/railway-bootstrap.example.json "$config_dir/railway-boot
 "${EDITOR:-vi}" "$config_dir/railway-sandbox-reset.json" "$config_dir/railway-bootstrap.json"
 ```
 
-Replace every placeholder. Use absolute `XDG_CONFIG_HOME` or pass `--config`
-with the path to a different external JSON file. Keep real configuration,
-credentials and provider tokens outside the repository. Bootstrap requires
-the config to be owned by the caller with no group or other permissions.
+Use the [reset schema example](../scripts/railway-sandbox-reset.example.json)
+and [bootstrap schema example](../scripts/railway-bootstrap.example.json).
+Fill in exact project, environment and service UUIDs and names, database and
+owner fields, HTTPS public origin and trusted image packages. Copy the
+**Service ID** rather than the instance ID. Use an absolute
+`XDG_CONFIG_HOME` or `--config /path/to/private.json`. Keep files outside the
+repository with caller ownership and mode `0600`. Keep provider tokens and
+runtime secrets in their approved stores.
 
-### Reset a disposable Railway acceptance sandbox
-
-Copy the [generic JSON example](../scripts/railway-sandbox-reset.example.json)
-outside this repository and replace every placeholder with values for your
-installation. The default path is
-`${XDG_CONFIG_HOME:-$HOME/.config}/commerce-architect/railway-sandbox-reset.json`.
-Use `--config` for another external file. The format has these required fields.
-
-| Field | Value |
+| Action | Procedure |
 | --- | --- |
-| `disposable_sandbox` | JSON boolean `true` for a disposable installation. |
-| `project_id`, `environment` | Exact Railway project UUID and environment `id` and `name`. The name must include `sandbox` as a word and exclude development and production labels. |
-| `services` | Exact `id` and `name` for each `backend`, `frontend`, and `postgres` service. |
-| `database` | Application `name`, a different `maintenance_database`, and the `username` that owns the application database and can recreate it over Railway SSH. Use simple lowercase SQL identifiers. |
-| `public_url` | The HTTPS origin of the sandbox frontend's Railway custom domain, with no path or port. |
-| `publication` | `github_repository` in owner/repository form, plus the untagged `backend_image` and `frontend_image` GHCR package names. Use the repository and packages from the feature-pair publication workflow. |
+| Verify a disposable reset | `./scripts/railway-sandbox-reset.sh --dry-run "$sha"`. Use the full published feature SHA. Dry run checks the exact sandbox, private service bindings, migration hook, health and database identity. |
+| Reset a disposable sandbox | `./scripts/railway-sandbox-reset.sh "$sha"`. Authorize the destructive operation and type the terminal confirmation for the hostname and environment UUID. Reset stops frontend and backend, recreates only the chosen application database, rotates the sandbox backend Django secret and redeploys the verified digest pair. |
+| Verify bootstrap target | `./scripts/railway-bootstrap.sh --dry-run "$sha"`. For released images also pass `--promotion-record sha256:…` to every bootstrap invocation. Supply the source SHA and immutable record digest from the approved pin. |
+| Initialize verified target | `read_bootstrap_secret \| ./scripts/railway-bootstrap.sh "$sha"`. Use a private secret reader and keep shell tracing off. The utility verifies the remote target before reading stdin. |
+| Verify a matching retry | `./scripts/railway-bootstrap.sh "$sha" </dev/null`. Check pending and accepted ownership status and that only the original invitation was sent. |
 
-Keep tokens, database passwords, Django secret keys, and mail credentials in
-their existing authorized tools and secret stores. The configuration accepts
-only the fields above, including within nested objects.
+The reset utility accepts only an explicitly disposable sandbox with
+the exact private topology. It relies on successful trusted feature
+publication evidence for both registry digests. It accepts the publication
+receipt or qualifying historical evidence. A missing or partial pair requires
+revalidation. Bootstrap verifies the already-deployed images, runtime topology,
+public health, migrations and Django command state. It accepts feature
+publication evidence or the reviewed release record by digest.
 
-Run from the repository root with the full source SHA of a published feature
-candidate that serves `/api/installation/description/`.
-
-```sh
-./scripts/railway-sandbox-reset.sh --dry-run <full-commit-sha>
-./scripts/railway-sandbox-reset.sh <full-commit-sha>
-./scripts/railway-sandbox-reset.sh --config /path/to/sandbox.json --dry-run <full-commit-sha>
-```
-
-Reset also requires SSH access to the pinned PostgreSQL service. It uses the
-PostgreSQL client already installed there and local temporary space for the
-publication receipt.
-
-The feature publication job writes a compact Actions receipt after verifying
-both commit-specific GHCR tags. The utility requires a successful publication
-job from the manually dispatched `develop` workflow and checks the receipt's
-SHA, digest pins and validated image IDs against both GHCR manifests. For a
-Buildx index, it verifies the single Linux/AMD64 runtime manifest and keeps
-the top-level digest for deployment. For a candidate published before receipts,
-the validation artifact metadata must identify the same successful run and
-the trusted publication step log must identify both exact GHCR digests. If
-the record has expired or lacks digest evidence, revalidate and republish
-through the feature workflow. The utility rejects an unverified tag or a
-partial pair.
-
-Dry run reads GitHub, GHCR, Railway settings and database identity using
-SSH. It performs no mutations. The destructive run repeats preflight and
-requires typing the displayed confirmation at a terminal, including the
-configured public hostname and environment UUID. It verifies the configured
-project, environment and service identities, the public domain association,
-private bindings, and the backend migration hook and health check. The
-external file supplies every target, irrespective of the current Railway
-CLI link.
-The utility removes the frontend deployment first and then the backend. It
-verifies both are offline before recreating only the configured application
-database with its verified owner. PostgreSQL refuses the drop if a connection remains.
-The script verifies an empty database, rotates only the sandbox backend Django
-secret, deploys the backend by digest, and waits for Railway's `/health/` check
-before deploying the frontend by digest. Final checks use the public HTTPS
-origin and require a healthy database and the explicit uninitialized API
-responses. Keep service definitions, the PostgreSQL server and volume,
-credentials, unrelated variables, domain associations, networking and DNS
-in place. Bootstrap and Owner onboarding are separate acceptance steps.
-
-**Recover from an interrupted reset.** Use the last printed result and
-Railway's deployment state to establish what completed. Avoid concurrent
-resets or other sandbox changes during the reset. If a deployment is still
-transitioning, wait for it to settle. Resolve active database connections,
-permissions, or failed deployments before retrying. Ask all clients and
-operators to disconnect from the application database before attempting the
-drop. A fresh `--dry-run` verifies the target again. The destructive command
-always repeats the reset after a new confirmation, even if a previous run
-created the database or started an application deployment. A missing
-application database is recoverable when the pinned PostgreSQL service is
-healthy and both application services are offline. Rerunning after any
-bootstrap or data entry erases that new data. Secrets are generated again on
-each confirmed reset. Deployments and database DDL are separate operations, so
-a stopped run may leave application services offline. Inspect the exact stage
-in Railway before retrying an operation with an uncertain outcome.
-
-### Bootstrap the verified Railway installation
-
-Use [the bootstrap example](../scripts/railway-bootstrap.example.json) and the
-private configuration procedure above. Bootstrap accepts sandbox and production
-environments. Supply the exact Railway `project_id` and `project_name`, the
-environment and three service IDs and names, the database `name` and
-`username`, the HTTPS custom frontend `public_url`, and `publication` as for
-reset. Set `bootstrap.organization_name`, `bootstrap.technical_username` and
-`bootstrap.owner_email` to the original initialization inputs. Keep the technical
-administrator separate from the business Owner.
-
-The full source SHA identifies the already deployed software. Bootstrap verifies
-the exact Railway project, environment, services, private PostgreSQL and frontend
-bindings, public origin, successful active deployments, digest-pinned sources,
-public database health and the Django bootstrap state. It needs a migrated
-backend with `bootstrap_installation --check` and `--no-input`. It performs
-no reset, secret rotation, provisioning or deployment.
-
-- **Feature candidates.** Use the default publication mode. The utility requires
-  trusted `develop` workflow evidence for the exact candidate pair, with the same
-  receipt and historical log verification as reset. Expired receipts whose
-  qualifying artifacts and logs are also unavailable cannot establish provenance.
-- **Released images.** Pass `--promotion-record sha256:…` with the reviewed
-  digest from the release PR or authorized release preparation. The utility pulls
-  the `commerce-architect-promotion/v1` record by digest from
-  `ghcr.io/<owner>/<repository>-promotion-records`, the trusted package used by
-  the release workflow. It verifies the source SHA, completed development
-  deployment flag, exact image packages and digests, and the registry images.
-  Use only the release workflow's approved pin.
-- Mutable tags, direct Railway source builds, images from other registries,
-  missing publication evidence and deployments that use a different private
-  service topology are unsupported. Images built before the backend preflight
-  command was added need an updated verified deployment for this utility.
-
-Run acceptance commands against a separately authorized disposable sandbox.
-Set `sha` to the exact published and deployed candidate SHA. For a legitimate
-new released installation use the promoted SHA and pass `--promotion-record`
-to both bootstrap invocations.
-
-```bash
-sha=FULL_COMMIT_SHA
-./scripts/railway-sandbox-reset.sh --dry-run "$sha"
-./scripts/railway-sandbox-reset.sh "$sha"   # Disposable acceptance sandbox only. Review and type the confirmation.
-./scripts/railway-bootstrap.sh --dry-run "$sha"
-```
-
-After reset, check the public setup page and `/manage/`. Management should show
-the setup message without sign-in controls. The dry run checks SSH using a
-disposable nonce and verifies that the remote process has no TTY and returns
-its expected exit status. The same SSH path guards the remote service,
-deployment and database identity before the command reads stdin.
-
-For a first run, supply exactly one password line from an approved local
-secret provider with unattended access. For example, select the trusted
-fingerprint of the supervisor's encryption key using `gpg --list-keys`.
-Use a unique file for each installation and create it once.
-
-```bash
-config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/commerce-architect"
-credential="$config_dir/railway-bootstrap-password.gpg"
-fingerprint=SUPERVISOR_ENCRYPTION_KEY_FINGERPRINT
-(
-  set -euo pipefail
-  umask 077
-  test ! -e "$credential"
-  python3 -c 'import secrets; print(secrets.token_urlsafe(32))' |
-    gpg --batch --no-tty --recipient "$fingerprint" --output "$credential" --encrypt
-)
-```
-
-Use the authorized, already unlocked GPG agent in the unattended session.
-The decrypt command fails if the key requires an interactive prompt.
-
-```bash
-set -o pipefail
-gpg --batch --no-tty --pinentry-mode error --decrypt "$credential" |
-  ./scripts/railway-bootstrap.sh "$sha"
-```
-
-Keep shell tracing disabled. The utility reads the password only after the
-read-only checks find an uninitialized installation. It sends the line over
-SSH stdin, and suppresses child output that could contain private values.
-
-A successful first run reports initialization and submitted invitation. Verify
-that the intended recipient received one message. Repeat with no provider
-while ownership is pending and again after acceptance.
-
-```bash
-./scripts/railway-bootstrap.sh "$sha" </dev/null
-# The invited Owner opens the email link, registers or signs in, and explicitly accepts.
-./scripts/railway-bootstrap.sh "$sha" </dev/null
-```
-
-Verify the first repeat reports pending, the second reports established
-ownership, and the original invitation was the only message. Pending
-ownership permits normal Management sign-in, account recovery and invitation
-acceptance under the existing authorization rules. After acceptance, verify
-the Owner can sign in and enter Management. Check the public description at
-`/api/installation/description/` and the temporary compatibility alias
-`/api/storefront/description/` at each stage.
-
-Bootstrap exits 0 for a successful dry run, newly initialized installation,
-matching pending ownership or matching accepted ownership. The message
-identifies the outcome. Exit 1 indicates an operational or verification
-failure, 2 indicates invalid usage or rejected Django inputs, 3 indicates a
-conflict, and 4 means ownership or invitation delivery needs attention.
-Dry-run performs no initialization or email delivery. If SSH fails after
-invocation or delivery is uncertain, inspect Django `--status` in the verified
-backend, check the invited inbox, and follow the versioned [invitation recovery
-procedure](#bootstrap-a-new-installation). Resolve any mismatch before retrying.
-Matching initialized runs do not read a password or resend an invitation.
-
-### Development coordination and recovery
-
-Application pushes and preparation share one non-cancelling development
-deployment group with up to 100 pending jobs. Docs validation never joins
-that group. Jobs can finish validation out of commit order, so a queued
-candidate is checked against current `develop` and published descendant
-evidence before deployment. An intervening docs-only change normally lets
-the queued application candidate proceed. A newer material change or later
-published candidate requires using the current eligible head.
-
-The job checks for image and record conflicts, publishes both digests,
-deploys the backend before the frontend, and checks public smoke routes and
-both Railway deployment identities before recording success. The services
-activate separately. An interruption may leave one service updated or a
-Railway operation still running. Check the deployment job summary and the
-latest Railway deployments for both services, including migration status.
-Resolve any pending operations before retrying. A documentation-only run
-does not clear a failed application deployment or prove what is live.
-
-Use **Re-run failed jobs** when the original candidate remains eligible and
-its validated archives are available. Otherwise prepare the current
-`develop` SHA explicitly. An exact-SHA retry validates already published
-digests and will refuse a conflicting immutable reference. A same-digest
-configuration edit may leave a failed Railway deployment untouched. If this
-happens, verify the published digest and migration state, redeploy that exact
-digest in Railway development, then retry preparation for the record. Never
-derive a record from only one healthy service or assume an image rollback
-undoes a migration. See [Deployment sequence](#deployment-sequence).
-
-All application changes enter `develop` before `main`. Production releases use
-pull requests from `develop` to `main` and a regular merge commit that preserves
-the release branch's ancestry. Do not squash or rebase a release pull request.
-Feature pull requests targeting `develop` may use the repository's established
-merge conventions. The immutable artifact pin and production approval controls
-remain required for every release.
-
-After both development deployments and public smoke checks succeed, CI writes a
-small promotion record as an OCI artifact in GHCR. Its tag is the full develop
-source SHA, and its payload records that SHA plus the immutable frontend and
-backend digests. The v1 format allows production to consume the same record
-from either a normal development push or explicit release preparation.
-CI refuses to replace a different record at the same tag.
-
-Production PRs must originate from this repository's `develop` branch and
-the owner merges them manually. Before opening a production PR or selecting
-its pin, confirm `git merge-base --is-ancestor origin/main origin/develop`
-after fetching both branches. The required `release-validation` check
-rejects a candidate missing the current `main` ancestry and
-compares the complete contribution since the merge base and the exact PR
-merge tree against `main`. A docs-only PR passes after classification and
-link validation succeed, without an artifact pin. A head update triggers
-validation of the new cumulative change. The closed event checks the actual
-merge commit against its first parent and checks the merged `develop`
-contribution again. A verified docs-only merge leaves production at its
-previous application digests and creates no new release tag or record.
-Repository HEAD and deployed application source SHA may therefore differ.
-
-Every other release candidate, including an uncertain comparison, requires
-an artifact pin. Release validation resolves the promotion-record tag and
-requires the reviewed PR body to pin both the `develop` SHA and its OCI
-manifest digest. PR body edits retrigger validation. A head update
-invalidates an older pin if the new candidate requires application
-promotion. Prepare the selected SHA in development if it has no record.
-After merge, production retrieves the record by manifest digest, verifies
-both application digests still exist, and deploys backend before frontend
-without building images. A merge event whose commit or parent identities
-cannot be verified stops before deployment.
-
-During rollout, the first PR that carries these workflow changes into
-`main` is operational and requires a full release pin. A later PR qualifies
-as docs-only only if its entire cumulative change is eligible. A docs-only
-merge leaves any previous production deployment failure for the operator to
-resolve separately.
-
-### Synchronize production history back to development
-
-A regular production merge creates a new commit on `main` even when its
-tree is identical to the reviewed `develop` commit. After production's digest
-and route checks succeed, or after a verified docs-only release, the
-**Release synchronization** workflow opens a protected PR to `develop`.
-The PR includes the release merge as a parent and preserves the current
-`develop` tree. The required `test` check proves the tree and parent
-identities. A trusted completion workflow then requests a regular merge
-through GitHub using the checked PR head SHA. It runs with the ordinary
-branch protections and review requirements. A verified ancestry-only merge
-does not build, publish, or deploy images or create a promotion record.
-
-Keep subsequent production PRs closed until synchronization completes.
-The workflow blocks on an open same-repository `develop`-to-`main` PR and
-never edits an artifact pin. A production PR opened during synchronization
-also fails release validation if its head lacks current `main` ancestry or
-has moved away from its pin. If a new change reaches `develop` during the sync,
-GitHub's strict up-to-date rule prevents a stale candidate from merging. The
-workflow opens or reuses a replacement against the new tip and retires the
-stale PR. It exits successfully if the release is already in `develop`.
-
-Before the first production release using this lifecycle, an organization
-owner or GitHub App manager must install a private organization-owned GitHub
-App on this repository only. Grant repository **Contents** and **Pull
-requests** write access, with no bypass role. Set up the `release-sync`
-environment for `main` only, and set its `RELEASE_SYNC_APP_CLIENT_ID` variable.
-Configure [workload federation](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app)
-for `refs/heads/main` and the `release-sync` environment using these policies.
-
-- `.github/workflows/production-promotion.yml` with the `pull_request` event and
-  `job_workflow_ref` set to
-  `empowerment-forge/commerce-architect/.github/workflows/release-synchronization.yml@refs/heads/main`.
-- `.github/workflows/release-synchronization.yml` with the `workflow_run` event.
-
-The App uses short-lived installation tokens and needs no private key, PAT,
-workflow write permission, or production credentials. Keep `release-validation`
-required on `main`. To complete [issue #123](https://github.com/empowerment-forge/commerce-architect/issues/123),
-the repository owner must also make the base-branch `release-source-guard`
-required and verify the authorized and unauthorized release source cases live.
-
-If synchronization fails, inspect the failed job before preparing another
-release. Resolve the recorded blocker and rerun the failed synchronization job
-or the PR CI that triggered it, as appropriate. If a production deployment
-failed, rerun the failed jobs of the original merged promotion so successful
-verification can start synchronization. Where a conflict or missing App
-prevents automation, branch from current `develop`, merge current `main`
-with a regular merge commit, and open a PR to `develop` for the required
-checks and review. Integrate it using **Create a merge commit**. After either
-route, fetch both branches and verify `git merge-base --is-ancestor origin/main
-origin/develop` and `git rev-list --left-right --count origin/main...origin/develop`
-reports zero commits exclusive to `main`.
-
-The maintained Railway and GitHub implementation is operational automation for
-the project maintainers; the runtime contract in this document remains
-provider-neutral for adopters.
-
-Feature branches and pull requests must not receive deployment credentials.
-Registry and deployment credentials must be narrowly scoped, separated by
-purpose, rotated by their owners, and available only to trusted deployment jobs.
-
-## Deployment sequence
-
-For any provider:
-
-1. Build and validate the frontend and backend production images.
-2. Publish the approved images to a controlled OCI registry.
-3. Resolve and record immutable image digests.
-4. Deploy the backend digest, running migrations before activation.
-5. Require the backend database health check to pass.
-6. Deploy the frontend digest with private backend routing configured.
-7. Require the frontend health check to pass.
-8. Verify DNS, HTTPS, service identity, and the acceptance endpoints.
-
-Never assume rolling back an application image reverses a database migration.
-Before rollback, confirm schema compatibility and identify the last known-good
-digests. Prefer a forward fix when compatibility is unknown.
-
-The accepted OP-03 artifact pair from commit `7b4875fd57b70c880fc7e6d7e5c6280ad8140c77`
-is the rollback baseline for the cleanup in development and production. Use the
-backend and frontend digests in the [OP-03 production release record](https://github.com/empowerment-forge/commerce-architect/pull/174).
-Redeploy those digests with current environment settings, the migration-only
-pre-deploy command and the existing database. Railway's historical deployment
-snapshots can restore the temporary conversion settings. For this rollback,
-deploy the pinned images under the current settings and verify the persisted
-primary association, health and expected public storefront state.
+If reset stops mid-operation, inspect both Railway deployments and database
+state, resolve pending operations and active PostgreSQL connections, and run
+another dry run. A confirmed retry recreates the application database again
+and erases data entered since the previous reset. For uncertain bootstrap
+delivery, check status and the inbox, then follow versioned invitation recovery.
 
 ## Deployment acceptance
 
-From an authorized client, verify:
-
 | Request | Expected result |
 | --- | --- |
-| `GET /` | 200 frontend |
-| `GET /a-client-route` | 200 SPA fallback |
-| `GET /api/installation/description/` and `GET /api/products/` | Verify the approved public state through the frontend proxy. An active primary returns 200/200 when shown and 200/404 when hidden. An inactive primary returns 200/503. An uninitialized installation returns 503/503 with `installation_uninitialized`. A pending first Owner returns 200 with `setup_pending: true` and empty sections. The old description path is a temporary alias. |
+| `GET /` and `GET /a-client-route` | 200 and React shell. Verify SPA routing. |
+| `GET /manage/` | 200 SPA shell. Uninitialized shows **This site is currently being prepared.** without sign-in. Initialized, including pending first Owner, presents operator sign-in when signed out. An eligible signed-in operator enters Management. |
+| `GET /api/installation/description/` and `GET /api/products/` | Active and visible `200/200`. Active and hidden `200/404`. Inactive `200/503`. Uninitialized `503/503` with `installation_uninitialized`. Pending first Owner `200/404` with `setup_pending: true` and empty description sections. Both endpoints send `Cache-Control: private, no-store`. `/api/storefront/description/` is the temporary description alias. |
 | `GET /api/auth/me/` without credentials | 401 |
-| `GET /api/` | 404; no API index exists |
-| `GET /admin/` | redirect to login |
-| representative `/static/admin/...` asset | 200 |
-| backend `GET /health/` | 200 with database status `ok` |
+| `GET /api/` | 404 |
+| `GET /admin/` | 302 to login |
+| `GET /static/admin/css/base.css` | 200 |
+| `GET /health/` through the proxy and direct backend readiness | 200 with database status `ok`. Unavailable PostgreSQL yields 503 and `unreachable`. |
+| Bare `/api`, `/admin`, `/static` and `/health` | 308 to the matching relative trailing-slash path. |
 
-For existing hosted storefronts, verify the primary association and expected public state
-privately during acceptance. The automated hosted storefront smoke checks the
-eligible and hidden response pairs for an active primary. Both public endpoints
-send `Cache-Control: private, no-store`.
-
-When catalog media is enabled, also verify authenticated origin readback and
-public GET/HEAD of a harmless valid image, exact bytes and MIME, immutable
-headers, `nosniff`, successful-object cache reuse, uncached 404 responses,
-nonlisting root behavior, and rejection of public PUT/POST/DELETE. Retain the
-known smoke object as part of the immutable corpus; do not use an existing
-catalog object for destructive guard probes.
-
-Also verify that bare `/api`, `/admin`, and `/static` redirects remain relative,
-that PostgreSQL has persistent private storage, and that running services match
-the intended image digests. Expected 401, 404, and redirect responses are not
-deployment failures.
-
-Authentication or email changes require feature-specific acceptance beyond
-these route checks. Distinguish CI validation, deployment success, and human UAT
-according to [VALIDATION_STANDARDS.md](VALIDATION_STANDARDS.md).
+With media enabled, verify authenticated origin readback and public GET/HEAD
+using a harmless known object. Check bytes, MIME, immutable headers and
+`nosniff`, successful cache reuse, uncached 404 responses, nonlisting root and
+blocked public PUT/POST/DELETE. Keep the smoke object in the immutable corpus.
+Verify relevant operator, authentication and email journeys independently of
+the route checks. [Validation standards](VALIDATION_STANDARDS.md)
 
 ## Operational requirements
 
-Operators must maintain provider-specific private procedures for:
+Keep runtime secrets out of images, repositories, logs and frontend-exposed
+`VITE_` variables. Scope and rotate secrets and deployment credentials
+separately. Maintain private procedures for access review, monitoring and
+incident ownership, migration and rollback, superuser administration, DNS
+and TLS, trusted proxy, CSP and HSTS, capacity and data retention. Set backup
+retention and RPO/RTO. Test recovery in an isolated restore before relying on
+hosted data for live commerce.
 
-- deployment status, logs, and sanitized diagnosis;
-- credential inventory, ownership, least scope, and rotation;
-- migration failure and rollback decisions;
-- interactive superuser administration;
-- monitoring, alerts, incident ownership, and service objectives;
-- backup retention, RPO/RTO, and isolated restoration tests;
-- DNS, certificate, trusted-proxy, CSP, and HSTS changes;
-- capacity, region, replicas, access review, and data policy.
+## Release completion checklist
 
-Do not treat hosted data as recoverable until an isolated restore has been
-successfully exercised. Do not claim a deployment is accepted until its health,
-identity, routing, and relevant user journeys have been verified.
+- [ ] Record the production merge SHA, reviewed develop source, promotion
+  record digest and both expected image digests. For a docs-only release,
+  record the retained production image identities.
+- [ ] Verify successful Railway deployments and matching running image digests
+  for both services. Confirm migrations, database health, proxy routes and
+  relevant user journeys.
+- [ ] Verify the protected synchronization PR merged successfully and the
+  ancestry-only check proved the develop tree was preserved.
+- [ ] Fetch current branches, confirm `git merge-base --is-ancestor origin/main origin/develop`
+  succeeds, and confirm zero commits exclusive to `main`. This is required
+  before declaring completion or tagging.
+- [ ] For a versioned application release, create an annotated tag on the
+  verified **production merge SHA**, then push only that tag. Docs-only
+  releases require synchronization and do not create application release tags.
 
-## Release and data boundaries
-
-The repository's release identity is the pinned tuple of develop source SHA,
-frontend digest, and backend digest. A later semantic version tag can be applied
-to the resulting main release commit without changing those artifact identities.
-Development, UAT, and production use separate configuration, credentials, data,
-domains, and approval policy.
-
-Commerce Architect is currently an early-stage platform. Backup/restore,
-rollback, monitoring, and incident-response maturity remain required before
-revenue-critical workloads or real customer commerce data depend on it.
+```bash
+version=vX.Y.Z
+release_sha=FULL_PRODUCTION_MERGE_SHA
+git tag -a "$version" "$release_sha" -m "Commerce Architect $version"
+git push origin "refs/tags/$version"
+```

@@ -223,7 +223,8 @@ def freshness(source, exact):
             raise ValueError(f"Candidate {source} is stale. Current develop is {current}.")
         if not documentation_delta(source, current):
             if tree(source) == tree(current):
-                git("fetch", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main")
+                git("fetch", "--no-tags", "--no-write-fetch-head", "origin",
+                    "refs/heads/main:refs/remotes/origin/main")
                 if ancestry_only_merge(source, current):
                     print(f"Deployment candidate {source}, current develop {current}", flush=True)
                     return
