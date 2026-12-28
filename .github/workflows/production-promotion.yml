@@ -1,4 +1,8 @@
 name: Production promotion
+run-name: >-
+  ${{ github.event_name == 'pull_request' && github.event.action == 'closed' &&
+      github.event.pull_request.merged == true &&
+      format('Merged production PR {0} at {1}', github.event.pull_request.number, github.sha) || '' }}
 
 on:
   pull_request:
@@ -66,6 +70,14 @@ jobs:
       - name: Classify the release changes
         id: changes
         run: python3 scripts/ci/changes.py
+      - name: Confirm merged production PR
+        if: github.event.action == 'closed'
+        env:
+          REVIEWED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse "$GITHUB_SHA^2")" = "$REVIEWED_SHA"
+          test "$(git rev-parse "$GITHUB_SHA^{tree}")" = "$(git rev-parse "$REVIEWED_SHA^{tree}")"
+          git merge-base --is-ancestor "$GITHUB_SHA^1" "$REVIEWED_SHA"
       - name: Validate documentation for a docs-only release
         id: links
         if: steps.changes.outputs.path == 'docs'
@@ -482,18 +494,3 @@ jobs:
                 ;;
             esac
           done
-
-  synchronize-develop:
-    needs: [release-policy, production-promotion]
-    if: >-
-      !cancelled() && github.event_name == 'pull_request' &&
-      github.event.action == 'closed' && github.event.pull_request.merged == true &&
-      github.ref == 'refs/heads/main' && needs.release-policy.result == 'success' &&
-      ((needs.release-policy.outputs.path == 'docs' && needs.release-policy.outputs.docs-result == 'success') ||
-       (needs.release-policy.outputs.path == 'full' && needs.production-promotion.result == 'success'))
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/release-synchronization.yml
-    with:
-      release-sha: ${{ github.sha }}
