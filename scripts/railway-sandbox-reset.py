@@ -1,6 +1,7 @@
-"""Reset only the existing Commerce Architect Railway sandbox."""
+"""Reset an explicitly configured disposable Commerce Architect Railway sandbox."""
 
 import argparse
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -13,16 +14,8 @@ from tempfile import TemporaryDirectory
 import time
 
 
-REPOSITORY = "empowerment-forge/commerce-architect"
-PACKAGES = {role: f"ghcr.io/{REPOSITORY}-{role}" for role in ("backend", "frontend")}
-PROJECT = "3ee1b9eb-3197-4b93-9ddd-de9e3f09c433"
-ENVIRONMENT = "c7660769-30c6-42ac-835b-ea7d5ebc38dc"
-SERVICES = {
-    "backend": ("a5757f60-f2ad-4acd-849c-466e67c6b1a0", "backend - sandbox"),
-    "frontend": ("343b5841-171e-4f3d-820c-f8aa9cb51da1", "frontend - sandbox"),
-    "postgres": ("160bede1-779b-4933-88f3-31198b53d6ff", "CA Sandbox Postgres"),
-}
-HOST = "sandbox.empowerment-forge.com"
+SERVICE_ROLES = ("backend", "frontend", "postgres")
+IMAGE_ROLES = ("backend", "frontend")
 PREDEPLOY = ["python manage.py migrate --noinput"]
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -52,6 +45,103 @@ def require(condition, message):
         raise ResetError(message)
 
 
+@dataclass(frozen=True)
+class SandboxConfig:
+    project: str
+    environment: str
+    environment_name: str
+    services: dict[str, tuple[str, str]]
+    database: str
+    maintenance_database: str
+    database_user: str
+    host: str
+    repository: str
+    packages: dict[str, str]
+
+    @property
+    def confirmation(self):
+        return f"RESET SANDBOX {self.host} {self.environment}"
+
+
+def default_config_path():
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+    require(base.is_absolute(), "XDG_CONFIG_HOME must be absolute. Use --config to specify an external file.")
+    return base / "commerce-architect" / "railway-sandbox-reset.json"
+
+
+def load_config(path):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, "The configuration contains duplicate JSON keys.")
+            result[key] = value
+        return result
+
+    def fields(value, expected, label):
+        require(isinstance(value, dict) and value.keys() == set(expected.split()),
+                f"The {label} configuration has missing or unexpected fields.")
+
+    def target(value, label):
+        fields(value, "id name", label)
+        require(isinstance(value["id"], str) and UUID.fullmatch(value["id"]),
+                f"The {label} ID must be a lowercase UUID.")
+        require(isinstance(value["name"], str)
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}", value["name"])
+                and value["name"] == value["name"].strip(), f"Invalid {label} name.")
+        return value["id"], value["name"]
+
+    try:
+        path = path.expanduser().resolve()
+        require(not path.is_relative_to(Path(__file__).resolve().parents[1]),
+                "The configuration must be outside the repository, including its resolved location.")
+        require(path.is_file() and path.stat().st_size <= 16384,
+                "Configuration file is missing, unreadable, or too large. Use --config with an external JSON file.")
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    except (OSError, ValueError, RuntimeError):
+        raise ResetError("Cannot read valid JSON configuration. Use --config with an external JSON file.") from None
+
+    fields(data, "disposable_sandbox project_id environment services database public_url publication", "reset")
+    require(data["disposable_sandbox"] is True, "Set disposable_sandbox to true for a disposable installation.")
+    project = data["project_id"]
+    require(isinstance(project, str) and UUID.fullmatch(project), "The project ID must be a lowercase UUID.")
+    environment, environment_name = target(data["environment"], "environment")
+    labels = set(re.split(r"[ ._-]+", environment_name.lower()))
+    require("sandbox" in labels and not labels.intersection({"prod", "production", "dev", "development"}),
+            "Use a disposable environment whose name includes sandbox and excludes development and production.")
+    fields(data["services"], "backend frontend postgres", "services")
+    services = {role: target(data["services"][role], f"{role} service") for role in SERVICE_ROLES}
+    require(len({project, environment, *(value[0] for value in services.values())}) == 5
+            and len({value[1].casefold() for value in services.values()}) == 3,
+            "Target IDs and service names must be distinct.")
+
+    database = data["database"]
+    fields(database, "name maintenance_database username", "database")
+    require(all(isinstance(value, str) and re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", value)
+                for value in database.values()), "Database names and username must be lowercase SQL identifiers.")
+    require(database["name"] not in {database["maintenance_database"], "postgres", "template0", "template1"},
+            "The application database must be distinct from the maintenance and PostgreSQL system databases.")
+
+    public_url = data["public_url"]
+    require(isinstance(public_url, str) and re.fullmatch(
+        r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]", public_url
+    ), "The public URL must be an HTTPS DNS origin without credentials, a path, or a port.")
+    publication = data["publication"]
+    fields(publication, "github_repository backend_image frontend_image", "publication")
+    repository = publication["github_repository"]
+    require(isinstance(repository, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9_.-]*", repository),
+            "The publication repository must be a lowercase GitHub owner/repository.")
+    packages = {role: publication[f"{role}_image"] for role in IMAGE_ROLES}
+    require(all(isinstance(image, str) and re.fullmatch(
+        rf"ghcr\.io/{re.escape(repository.split('/')[0])}/[a-z0-9]+(?:[._-][a-z0-9]+)*", image
+    ) for image in packages.values()) and packages["backend"] != packages["frontend"],
+            "Configure two distinct, untagged GHCR image packages owned by the publication repository owner.")
+
+    return SandboxConfig(
+        project, environment, environment_name, services, database["name"], database["maintenance_database"],
+        database["username"], public_url.removeprefix("https://"), repository, packages,
+    )
+
+
 def run(label, *command, payload="", timeout=30):
     # Never relay stdout/stderr on failure. Railway and SSH diagnostics can
     # contain credential values. Secrets enter API calls via stdin only.
@@ -68,9 +158,9 @@ def run(label, *command, payload="", timeout=30):
     return result.stdout
 
 
-def github(path, *, paginated=False):
+def github(config, path, *, paginated=False):
     flags = ("--paginate",) if paginated else ()
-    output = run("GitHub publication lookup", "gh", "api", *flags, f"repos/{REPOSITORY}/{path}")
+    output = run("GitHub publication lookup", "gh", "api", *flags, f"repos/{config.repository}/{path}")
     if not paginated:
         return json.loads(output)
     # gh versions without --slurp concatenate page objects without separators.
@@ -84,28 +174,28 @@ def github(path, *, paginated=False):
     return pages
 
 
-def artifacts_named(name):
-    pages = github(f"actions/artifacts?name={name}&per_page=100", paginated=True)
+def artifacts_named(config, name):
+    pages = github(config, f"actions/artifacts?name={name}&per_page=100", paginated=True)
     return [
         artifact for page in pages for artifact in page["artifacts"]
         if artifact["name"] == name and artifact["expired"] is False
     ]
 
 
-def publication_run(artifact):
+def publication_run(config, artifact):
     run_id = artifact["workflow_run"]["id"]
     require(type(run_id) is int and run_id > 0, "Invalid publication run identity.")
-    workflow = github(f"actions/runs/{run_id}")
+    workflow = github(config, f"actions/runs/{run_id}")
     if not (
         workflow["id"] == run_id and workflow["event"] == "workflow_dispatch"
         and workflow["head_branch"] == "develop" and workflow["path"] == ".github/workflows/ci.yml"
-        and workflow["head_repository"]["full_name"] == REPOSITORY
+        and workflow["head_repository"]["full_name"] == config.repository
         and workflow["conclusion"] == "success"
     ):
         return None
     attempt = workflow["run_attempt"]
     require(type(attempt) is int and attempt > 0, "Invalid publication run attempt.")
-    pages = github(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", paginated=True)
+    pages = github(config, f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", paginated=True)
     publishers = [
         job["id"] for page in pages for job in page["jobs"]
         if job["name"] == "publish-feature-candidate" and job["conclusion"] == "success"
@@ -117,17 +207,17 @@ def publication_run(artifact):
     return run_id, attempt, job_id
 
 
-def download_receipt(run_id, name, directory):
+def download_receipt(config, run_id, name, directory):
     run(
         "Download GitHub publication receipt", "gh", "run", "download", str(run_id),
-        "--repo", REPOSITORY, "--name", name, "--dir", directory,
+        "--repo", config.repository, "--name", name, "--dir", directory,
     )
 
 
-def legacy_publication_evidence(job_id, sha):
+def legacy_publication_evidence(config, job_id, sha):
     log = run(
         "Read successful publication job evidence", "gh", "api",
-        f"repos/{REPOSITORY}/actions/jobs/{job_id}/logs",
+        f"repos/{config.repository}/actions/jobs/{job_id}/logs",
     )
     marker = "##[group]Run bash scripts/ci/publish-feature-candidate.sh publish"
     sections = log.split(marker)
@@ -142,20 +232,20 @@ def legacy_publication_evidence(job_id, sha):
     require(fields["IMAGE_SHA"] == sha, "The historical publication step identifies a different source SHA.")
     return {
         role: {"image": f"{package}@{fields[role.upper() + '_ID']}"}
-        for role, package in PACKAGES.items()
+        for role, package in config.packages.items()
     }
 
 
-def publication_evidence(sha):
+def publication_evidence(config, sha):
     name = f"feature-candidate-receipt-{sha}"
-    receipts = artifacts_named(name)
+    receipts = artifacts_named(config, name)
     for artifact in sorted(receipts, key=lambda row: row["id"], reverse=True):
-        published = publication_run(artifact)
+        published = publication_run(config, artifact)
         if published is None:
             continue
         run_id, attempt, _ = published
         with TemporaryDirectory(prefix="commerce-candidate-") as directory:
-            download_receipt(run_id, name, directory)
+            download_receipt(config, run_id, name, directory)
             record = Path(directory) / "receipt.json"
             require(record.is_file() and record.stat().st_size <= 8192, "Missing or oversized publication receipt.")
             receipt = json.loads(record.read_text())
@@ -165,21 +255,21 @@ def publication_evidence(sha):
             and receipt["run_attempt"] == attempt,
             "Publication receipt does not identify the requested SHA and successful workflow attempt.",
         )
-        for role in PACKAGES:
+        for role in config.packages:
             require(DIGEST.fullmatch(receipt[role]["image_id"]), f"Missing or invalid {role} image ID in the receipt.")
-        return {role: receipt[role] for role in PACKAGES}
+        return {role: receipt[role] for role in config.packages}
 
     # Legacy run discovery uses the two existing validation artifacts' names.
     # For containerd builds the trusted publication step recorded both exact
     # index digests as validated image IDs. Require those IDs to match GHCR.
-    archives = {role: artifacts_named(f"{role}-image-{sha}") for role in PACKAGES}
+    archives = {role: artifacts_named(config, f"{role}-image-{sha}") for role in config.packages}
     frontend_runs = {artifact["workflow_run"]["id"] for artifact in archives["frontend"]}
     for artifact in sorted(archives["backend"], key=lambda row: row["id"], reverse=True):
         if artifact["workflow_run"]["id"] not in frontend_runs:
             continue
-        published = publication_run(artifact)
+        published = publication_run(config, artifact)
         if published is not None:
-            return legacy_publication_evidence(published[2], sha)
+            return legacy_publication_evidence(config, published[2], sha)
 
     raise ResetError(
         "No verified publication receipt or historical publication evidence. "
@@ -220,11 +310,11 @@ def registry_config_digest(role, pin):
     return image.get("config", {}).get("digest")
 
 
-def resolve_artifacts(sha):
+def resolve_artifacts(config, sha):
     require(re.fullmatch(r"[0-9a-f]{40}", sha), "Supply a full lowercase 40-character Git commit SHA.")
-    evidence = publication_evidence(sha)
+    evidence = publication_evidence(config, sha)
     images = {}
-    for role, package in PACKAGES.items():
+    for role, package in config.packages.items():
         record = evidence[role]
         descriptor = json.loads(run(
             f"Resolve {role} GHCR candidate tag", "oras", "manifest", "fetch", "--descriptor",
@@ -253,16 +343,16 @@ def railway(label, query, **variables):
     return response["data"]
 
 
-def checked_deployment(row, role):
+def checked_deployment(config, row, role):
     require(
-        UUID.fullmatch(row["id"]) and row["projectId"] == PROJECT
-        and row["environmentId"] == ENVIRONMENT and row["serviceId"] == SERVICES[role][0],
+        UUID.fullmatch(row["id"]) and row["projectId"] == config.project
+        and row["environmentId"] == config.environment and row["serviceId"] == config.services[role][0],
         f"Railway returned a {role} deployment outside the exact sandbox target.",
     )
     return row
 
 
-def instance(role):
+def instance(config, role):
     fields = INSTANCE_FIELDS
     if role == "frontend":
         fields += "domains { customDomains { domain projectId environmentId serviceId } }"
@@ -270,11 +360,11 @@ def instance(role):
         f"Read {role} sandbox service",
         "query($env:String!, $service:String!) { serviceInstance(environmentId:$env, serviceId:$service) {"
         + fields + "} }",
-        env=ENVIRONMENT, service=SERVICES[role][0],
+        env=config.environment, service=config.services[role][0],
     )["serviceInstance"]
     require(
-        row is not None and row["environmentId"] == ENVIRONMENT
-        and (row["serviceId"], row["serviceName"]) == SERVICES[role],
+        row is not None and row["environmentId"] == config.environment
+        and (row["serviceId"], row["serviceName"]) == config.services[role],
         f"The {role} service instance does not match the pinned sandbox identity.",
     )
     if role == "backend":
@@ -282,19 +372,19 @@ def instance(role):
                 "Sandbox backend migration command or Railway health check differs from the expected settings.")
     if role == "frontend":
         require(
-            {"domain": HOST, "projectId": PROJECT, "serviceId": row["serviceId"], "environmentId": ENVIRONMENT}
+            {"domain": config.host, "projectId": config.project, "serviceId": row["serviceId"], "environmentId": config.environment}
             in row["domains"]["customDomains"],
             "Sandbox public domain is not attached to the pinned frontend.",
         )
     for deployment in row["activeDeployments"]:
-        checked_deployment(deployment, role)
+        checked_deployment(config, deployment, role)
     if row["latestDeployment"] is not None:
-        checked_deployment(row["latestDeployment"], role)
+        checked_deployment(config, row["latestDeployment"], role)
     return row
 
 
-def verify_bindings():
-    labels = ("backend", "frontend", "postgres")
+def verify_bindings(config):
+    labels = SERVICE_ROLES
     fields = " ".join(
         f"{role}:variables(projectId:$project,environmentId:$env,serviceId:${role})" for role in labels
     )
@@ -302,20 +392,20 @@ def verify_bindings():
     values = railway(
         "Verify resolved sandbox network and database bindings",
         f"query($project:String!, $env:String!, {declaration}) {{ {fields} }}",
-        project=PROJECT, env=ENVIRONMENT, **{role: SERVICES[role][0] for role in labels},
+        project=config.project, env=config.environment, **{role: config.services[role][0] for role in labels},
     )
     backend, frontend, db = (values[role] for role in labels)
     for role in labels:
         require(
-            values[role]["RAILWAY_PROJECT_ID"] == PROJECT
-            and values[role]["RAILWAY_ENVIRONMENT_ID"] == ENVIRONMENT
-            and values[role]["RAILWAY_SERVICE_ID"] == SERVICES[role][0],
+            values[role]["RAILWAY_PROJECT_ID"] == config.project
+            and values[role]["RAILWAY_ENVIRONMENT_ID"] == config.environment
+            and values[role]["RAILWAY_SERVICE_ID"] == config.services[role][0],
             f"Resolved {role} variables do not belong to the pinned sandbox.",
         )
     require(
         backend["DATABASE_HOST"] == db["RAILWAY_PRIVATE_DOMAIN"]
-        and backend["DATABASE_NAME"] == db["PGDATABASE"] == "railway"
-        and backend["DATABASE_USER"] == db["PGUSER"] == "postgres"
+        and backend["DATABASE_NAME"] == db["PGDATABASE"] == config.database
+        and backend["DATABASE_USER"] == db["PGUSER"] == config.database_user
         and str(backend["DATABASE_PORT"]) == str(db["PGPORT"])
         and bool(db["PGPASSWORD"]) and backend["DATABASE_PASSWORD"] == db["PGPASSWORD"]
         and frontend["BACKEND_HOST"] == backend["RAILWAY_PRIVATE_DOMAIN"]
@@ -324,27 +414,27 @@ def verify_bindings():
     )
 
 
-def verify_targets():
+def verify_targets(config):
     project = railway(
         "Verify sandbox project and environment",
         """query($id: String!) {
           project(id:$id) { id environments {edges {node {id name}}}
             services {edges {node {id name}}} }
-        }""", id=PROJECT,
+        }""", id=config.project,
     )["project"]
-    require(project is not None and project["id"] == PROJECT, "Railway project identity did not match.")
+    require(project is not None and project["id"] == config.project, "Railway project identity did not match.")
     require(
         [edge["node"]["id"] for edge in project["environments"]["edges"]
-         if edge["node"]["name"] == "sandbox"] == [ENVIRONMENT],
+         if edge["node"]["name"] == config.environment_name] == [config.environment],
         "Railway sandbox environment name or ID did not match.",
     )
-    for service_id, name in SERVICES.values():
+    for service_id, name in config.services.values():
         require(
             [edge["node"]["id"] for edge in project["services"]["edges"]
              if edge["node"]["name"] == name] == [service_id],
             "A Railway sandbox service name or ID did not match.",
         )
-    rows = {role: instance(role) for role in SERVICES}
+    rows = {role: instance(config, role) for role in config.services}
     for role, row in rows.items():
         latest = row["latestDeployment"]
         require(latest is None or latest["status"] in IDLE,
@@ -352,23 +442,23 @@ def verify_targets():
     db = rows["postgres"]["activeDeployments"]
     require(len(db) == 1 and db[0]["status"] == "SUCCESS",
             "Expected one running sandbox PostgreSQL deployment.")
-    for role, package in PACKAGES.items():
+    for role, package in config.packages.items():
         source = rows[role]["source"]
         require(source is not None and source["repo"] is None
                 and source["image"].startswith((package + "@", package + ":")),
                 f"Sandbox {role} is not connected to its expected GHCR image package.")
-    verify_bindings()
+    verify_bindings(config)
     return rows
 
 
-def deployment(role, deployment_id):
+def deployment(config, role, deployment_id):
     row = railway(
         f"Check {role} deployment",
         "query($id:String!) { deployment(id:$id) {" + DEPLOYMENT_FIELDS + " meta} }",
         id=deployment_id,
     )["deployment"]
     require(row is not None and row["id"] == deployment_id, f"Cannot verify the exact {role} deployment.")
-    return checked_deployment(row, role)
+    return checked_deployment(config, row, role)
 
 
 def wait_for(label, check, *, timeout=300):
@@ -385,8 +475,8 @@ def offline(row):
     return not row["activeDeployments"] and (latest is None or latest["status"] in OFFLINE)
 
 
-def stop_service(role, expected):
-    row = instance(role)
+def stop_service(config, role, expected):
+    row = instance(config, role)
     require(row == expected, f"Sandbox {role} deployment or configuration changed after preflight.")
     active = {entry["id"] for entry in row["activeDeployments"]}
     latest = row["latestDeployment"]
@@ -400,71 +490,75 @@ def stop_service(role, expected):
         require(result["deploymentRemove"] is True, f"Railway refused to remove the {role} deployment.")
     wait_for(
         f"{role} shutdown",
-        lambda: offline(instance(role))
-        and all(deployment(role, item)["status"] == "REMOVED" for item in active),
+        lambda: offline(instance(config, role))
+        and all(deployment(config, role, item)["status"] == "REMOVED" for item in active),
         timeout=180,
     )
 
 
-def sql(label, database, *statements):
+def sql(config, label, database, *statements):
     # Railway SSH executes one remote shell command. Use the local PostgreSQL
     # socket in the pinned service and never retrieve a database password.
     command = shlex.join([
-        "psql", "-XqAtw", "-h", "/var/run/postgresql", "-U", "postgres", "-d", database,
+        "psql", "-XqAtw", "-h", "/var/run/postgresql", "-U", config.database_user, "-d", database,
         "-v", "ON_ERROR_STOP=1", *[part for statement in statements for part in ("-c", statement)],
     ])
     return run(
-        label, "railway", "ssh", "--project", PROJECT, "--environment", ENVIRONMENT,
-        "--service", SERVICES["postgres"][0], command, timeout=45,
+        label, "railway", "ssh", "--project", config.project, "--environment", config.environment,
+        "--service", config.services["postgres"][0], command, timeout=45,
     ).strip()
 
 
-def verify_database(*, offline_required=False):
+def verify_database(config, *, offline_required=False):
     result = sql(
-        "Read sandbox application database identity and activity", "postgres",
-        """SELECT current_database(), current_user,
-          COALESCE((SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='railway'), 'missing'),
-          (SELECT count(*) FROM pg_stat_activity WHERE datname='railway');""",
+        config, "Read sandbox application database identity and activity", config.maintenance_database,
+        f"""SELECT current_database(), current_user,
+          COALESCE((SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='{config.database}'), '!'),
+          (SELECT count(*) FROM pg_stat_activity WHERE datname='{config.database}');""",
     ).split("|")
     require(
-        len(result) == 4 and result[:2] == ["postgres", "postgres"]
-        and result[2] in {"postgres", "missing"} and result[3].isdigit(),
+        len(result) == 4 and result[:2] == [config.maintenance_database, config.database_user]
+        and result[2] in {config.database_user, "!"} and result[3].isdigit(),
         "Unexpected sandbox database name, owner or maintenance connection.",
     )
     if offline_required:
         require(result[3] == "0", "Application database still has connections. Close them and rerun.")
-    return result[2]
+    return result[2] if result[2] != "!" else None
 
 
-def recreate_database():
+def recreate_database(config):
+    # Configuration accepts only simple lowercase SQL identifiers.
     sql(
-        "Recreate the sandbox application database", "postgres",
+        config, "Recreate the sandbox application database", config.maintenance_database,
         "SET lock_timeout = '5s'; SET statement_timeout = '30s';",
-        """DO $$ BEGIN
-          IF current_database() <> 'postgres' OR current_user <> 'postgres'
-            OR EXISTS (SELECT FROM pg_database WHERE datname='railway' AND pg_get_userbyid(datdba)<>'postgres')
-            OR EXISTS (SELECT FROM pg_stat_activity WHERE datname='railway')
+        f"""DO $$ BEGIN
+          IF current_database() <> '{config.maintenance_database}' OR current_user <> '{config.database_user}'
+            OR EXISTS (SELECT FROM pg_database WHERE datname='{config.database}'
+                       AND pg_get_userbyid(datdba)<>'{config.database_user}')
+            OR EXISTS (SELECT FROM pg_stat_activity WHERE datname='{config.database}')
           THEN RAISE EXCEPTION 'sandbox database preconditions changed'; END IF;
         END $$;""",
-        'DROP DATABASE IF EXISTS "railway";',
-        'CREATE DATABASE "railway" WITH OWNER "postgres" TEMPLATE template0;',
+        f'DROP DATABASE IF EXISTS "{config.database}";',
+        f'CREATE DATABASE "{config.database}" WITH OWNER "{config.database_user}" TEMPLATE template0;',
     )
-    require(verify_database(offline_required=True) == "postgres", "New sandbox database owner could not be verified.")
+    require(verify_database(config, offline_required=True) == config.database_user,
+            "New sandbox database owner could not be verified.")
     result = sql(
-        "Verify newly created application database has no tables", "railway",
+        config, "Verify newly created application database has no tables", config.database,
         """SELECT current_database(), current_user, count(*)
            FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');""",
     )
-    require(result == "railway|postgres|0", "The recreated database is not the expected empty application database.")
+    require(result == f"{config.database}|{config.database_user}|0",
+            "The recreated database is not the expected empty application database.")
 
 
-def rotate_secret():
+def rotate_secret(config):
     secret = secrets.token_hex(32)
     result = railway(
         "Rotate sandbox backend Django secret",
         "mutation($input:VariableUpsertInput!) { variableUpsert(input:$input) }",
         input={
-            "projectId": PROJECT, "environmentId": ENVIRONMENT, "serviceId": SERVICES["backend"][0],
+            "projectId": config.project, "environmentId": config.environment, "serviceId": config.services["backend"][0],
             "name": "DJANGO_SECRET_KEY", "value": secret, "skipDeploys": True,
         },
     )
@@ -473,15 +567,15 @@ def rotate_secret():
         "Verify sandbox backend secret update",
         """query($project:String!, $env:String!, $service:String!) {
            variables(projectId:$project, environmentId:$env, serviceId:$service)
-        }""", project=PROJECT, env=ENVIRONMENT, service=SERVICES["backend"][0],
+        }""", project=config.project, env=config.environment, service=config.services["backend"][0],
     )["variables"]
     require(stored.get("DJANGO_SECRET_KEY") == secret, "Railway did not confirm the sandbox backend secret update.")
 
 
-def deploy(role, image):
-    before = instance(role)
+def deploy(config, role, image):
+    before = instance(config, role)
     require(offline(before), f"The {role} service is no longer offline. Inspect concurrent Railway changes.")
-    variables = {"env": ENVIRONMENT, "service": SERVICES[role][0]}
+    variables = {"env": config.environment, "service": config.services[role][0]}
     if before["source"]["image"] != image:
         result = railway(
             f"Pin sandbox {role} source",
@@ -491,7 +585,7 @@ def deploy(role, image):
         )
         require(result["serviceInstanceUpdate"] is True, f"Railway refused the {role} source update.")
 
-    current = instance(role)
+    current = instance(config, role)
     require(current["source"] == {"image": image, "repo": None}, f"Railway did not persist the {role} source pin.")
     require(offline(current), f"The {role} source update unexpectedly started a deployment. Inspect Railway.")
     deployment_id = railway(
@@ -503,7 +597,7 @@ def deploy(role, image):
     require(UUID.fullmatch(deployment_id), f"Railway did not return a valid {role} deployment ID.")
 
     def ready():
-        row = deployment(role, deployment_id)
+        row = deployment(config, role, deployment_id)
         status = row["status"]
         actual = (row.get("meta") or {}).get("image")
         require(actual in {None, image}, f"Railway deployed a different {role} image from the requested pin.")
@@ -511,7 +605,7 @@ def deploy(role, image):
             return False
         require(status == "SUCCESS" and actual == image,
                 f"The exact {role} deployment did not succeed with the requested image. Inspect Railway.")
-        current = instance(role)
+        current = instance(config, role)
         require(
             current["source"] == {"image": image, "repo": None}
             and [item["id"] for item in current["activeDeployments"]] == [deployment_id],
@@ -523,24 +617,24 @@ def deploy(role, image):
     return deployment_id
 
 
-def public_response(path):
+def public_response(config, path):
     output = run(
         f"Check public HTTPS {path}", "curl", "--disable", "--silent", "--show-error",
         "--proto", "=https", "--max-time", "10", "--max-filesize", "65536",
         "--header", "Accept: application/json", "--write-out", "\n%{http_code}",
-        f"https://{HOST}{path}", timeout=15,
+        f"https://{config.host}{path}", timeout=15,
     )
     body, status = output.rsplit("\n", 1)
     return int(status), json.loads(body)
 
 
-def verify_public():
+def verify_public(config):
     def ready():
         try:
             return (
-                public_response("/health/") == (200, {"status": "ok", "database": "ok"})
-                and public_response("/api/installation/description/") == (503, UNINITIALIZED)
-                and public_response("/api/products/") == (503, UNINITIALIZED)
+                public_response(config, "/health/") == (200, {"status": "ok", "database": "ok"})
+                and public_response(config, "/api/installation/description/") == (503, UNINITIALIZED)
+                and public_response(config, "/api/products/") == (503, UNINITIALIZED)
             )
         except (ResetError, ValueError):
             return False
@@ -548,17 +642,17 @@ def verify_public():
     wait_for("Public HTTPS, database health and uninitialized installation checks", ready, timeout=120)
 
 
-def reset(sha, *, dry_run):
+def reset(config, sha, *, dry_run):
     started = time.monotonic()
     print("Checking the exact published candidate and Railway sandbox.", flush=True)
-    images = resolve_artifacts(sha)
-    targets = verify_targets()
-    db_owner = verify_database()
+    images = resolve_artifacts(config, sha)
+    targets = verify_targets(config)
+    db_owner = verify_database(config)
     print(
         f"Source {sha}\nBackend {images['backend']}\nFrontend {images['frontend']}\n"
-        f"Target {PROJECT} / sandbox ({ENVIRONMENT}) / https://{HOST}\n"
-        f"Database railway on {SERVICES['postgres'][1]} (current owner: {db_owner})\n"
-        "Plan: stop frontend, stop backend, verify no database clients, recreate railway, verify empty, "
+        f"Target {config.project} / {config.environment_name} ({config.environment}) / https://{config.host}\n"
+        f"Database {config.database} on {config.services['postgres'][1]} (current owner: {db_owner or 'missing'})\n"
+        "Plan: stop frontend, stop backend, verify no database clients, recreate the application database, verify empty, "
         "rotate Django secret, deploy backend and verify health, deploy frontend, verify public responses.",
         flush=True,
     )
@@ -566,29 +660,29 @@ def reset(sha, *, dry_run):
         print(f"Dry run passed. No changes made. Elapsed {time.monotonic() - started:.1f}s.")
         return
     require(sys.stdin.isatty(), "Destructive reset requires an interactive terminal. Use --dry-run for preflight.")
-    require(input("Type RESET SANDBOX to permanently erase the sandbox application database: ") == "RESET SANDBOX",
+    require(input(f"Type {config.confirmation} to permanently erase this application database: ") == config.confirmation,
             "Confirmation did not match. No changes made.")
     try:
-        require(verify_targets() == targets and verify_database() == db_owner,
+        require(verify_targets(config) == targets and verify_database(config) == db_owner,
                 "Sandbox state changed during confirmation. Review it and rerun.")
-        stop_service("frontend", targets["frontend"])
+        stop_service(config, "frontend", targets["frontend"])
         print("Frontend offline.", flush=True)
-        stop_service("backend", targets["backend"])
+        stop_service(config, "backend", targets["backend"])
         print("Backend offline.", flush=True)
-        require(offline(instance("frontend")) and offline(instance("backend"))
-                and instance("postgres") == targets["postgres"],
+        require(offline(instance(config, "frontend")) and offline(instance(config, "backend"))
+                and instance(config, "postgres") == targets["postgres"],
                 "A deployment changed before database reset. Inspect Railway.")
-        verify_database(offline_required=True)
+        verify_database(config, offline_required=True)
         print("Database owner and absence of application connections verified.", flush=True)
-        recreate_database()
+        recreate_database(config)
         print("Application database recreated and verified empty.", flush=True)
-        rotate_secret()
+        rotate_secret(config)
         print("Django secret rotated.", flush=True)
-        backend_id = deploy("backend", images["backend"])
+        backend_id = deploy(config, "backend", images["backend"])
         print(f"Backend {backend_id} succeeded with the preserved Railway /health/ check.", flush=True)
-        frontend_id = deploy("frontend", images["frontend"])
+        frontend_id = deploy(config, "frontend", images["frontend"])
         print(f"Frontend {frontend_id} succeeded.", flush=True)
-        verify_public()
+        verify_public(config)
         print("Public HTTPS, database health and uninitialized installation verified.")
     except (ResetError, KeyError, TypeError, ValueError, OSError, KeyboardInterrupt):
         print("Reset stopped. Some steps may have completed. See Build and Deploy for recovery before rerunning.",
@@ -602,9 +696,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sha", help="Full, validated feature-candidate commit SHA")
     parser.add_argument("--dry-run", action="store_true", help="Verify artifacts and sandbox targets without mutations")
+    parser.add_argument("--config", type=Path, help="Path to an external installation JSON file")
     options = parser.parse_args()
     try:
-        reset(options.sha, dry_run=options.dry_run)
+        config = load_config(options.config if options.config is not None else default_config_path())
+        reset(config, options.sha, dry_run=options.dry_run)
     except ResetError as error:
         parser.exit(1, f"Sandbox reset: {error}\n")
     except (KeyError, TypeError, ValueError, OSError):

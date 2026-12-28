@@ -1,8 +1,10 @@
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -12,18 +14,25 @@ SPEC = importlib.util.spec_from_file_location(
 reset = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(reset)
 
+EXAMPLE_PATH = Path(__file__).resolve().parents[1] / "railway-sandbox-reset.example.json"
+EXAMPLE = EXAMPLE_PATH.read_text()
+with TemporaryDirectory() as directory:
+    path = Path(directory) / "sandbox.json"
+    path.write_text(EXAMPLE)
+    TARGET = reset.load_config(path)
+
 SHA = "1" * 40
-DIGESTS = {role: "sha256:" + digit * 64 for role, digit in zip(reset.PACKAGES, "ab")}
-CONFIG = {role: "sha256:" + digit * 64 for role, digit in zip(reset.PACKAGES, "cd")}
-PINS = {role: f"{package}@{DIGESTS[role]}" for role, package in reset.PACKAGES.items()}
+DIGESTS = {role: "sha256:" + digit * 64 for role, digit in zip(TARGET.packages, "ab")}
+CONFIG = {role: "sha256:" + digit * 64 for role, digit in zip(TARGET.packages, "cd")}
+PINS = {role: f"{package}@{DIGESTS[role]}" for role, package in TARGET.packages.items()}
 EVIDENCE = {role: {"image": PINS[role], "image_id": CONFIG[role]} for role in PINS}
 DEPLOYMENT_ID = "e41c3cab-c8a7-4d2c-969e-63d4e2b53555"
 
 
 def row(role, status="SUCCESS", image=None):
     return {
-        "id": DEPLOYMENT_ID, "serviceId": reset.SERVICES[role][0],
-        "environmentId": reset.ENVIRONMENT, "projectId": reset.PROJECT, "status": status,
+        "id": DEPLOYMENT_ID, "serviceId": TARGET.services[role][0],
+        "environmentId": TARGET.environment, "projectId": TARGET.project, "status": status,
         "meta": {"image": image},
     }
 
@@ -36,16 +45,75 @@ def instance(role, status=None, image=None):
     }
 
 
+class Configuration(unittest.TestCase):
+    def test_conventional_path_and_explicit_override(self):
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": "/example/operator-config"}):
+            self.assertEqual(reset.default_config_path(), Path(
+                "/example/operator-config/commerce-architect/railway-sandbox-reset.json"
+            ))
+        with (
+            patch("sys.argv", ["reset", "--config", "/example/other.json", "--dry-run", SHA]),
+            patch.object(reset, "load_config", return_value=TARGET) as load,
+            patch.object(reset, "default_config_path") as default,
+            patch.object(reset, "reset") as invoke,
+        ):
+            reset.main()
+            default.assert_not_called()
+            load.assert_called_once_with(Path("/example/other.json"))
+            invoke.assert_called_once_with(TARGET, SHA, dry_run=True)
+
+    def test_default_uses_home_without_xdg_configuration(self):
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}), patch.object(Path, "home", return_value=Path("/example")):
+            self.assertEqual(reset.default_config_path(),
+                             Path("/example/.config/commerce-architect/railway-sandbox-reset.json"))
+
+    def test_invalid_config_fails_before_external_commands(self):
+        cases = {
+            "unsafe declaration": EXAMPLE.replace('"disposable_sandbox": true', '"disposable_sandbox": "true"'),
+            "ambiguous JSON": EXAMPLE.replace('"disposable_sandbox": true', '"disposable_sandbox": false, "disposable_sandbox": true'),
+            "production": EXAMPLE.replace("example-sandbox", "production-sandbox"),
+            "missing value": EXAMPLE.replace('"username": "example_owner"', '"extra": "placeholder"'),
+            "unknown credential field": EXAMPLE.replace('"username": "example_owner"', '"username": "example_owner", "password": "placeholder"'),
+            "SQL metacharacters": EXAMPLE.replace("example_app", "example_app; DROP DATABASE x"),
+            "same database": EXAMPLE.replace("example_maintenance", "example_app"),
+            "duplicate service": EXAMPLE.replace("00000000-0000-4000-8000-000000000004", "00000000-0000-4000-8000-000000000003"),
+            "unsafe origin": EXAMPLE.replace("sandbox.example.invalid", "user@example.invalid"),
+        }
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "sandbox.json"
+            with (
+                patch("sys.argv", ["reset", "--config", str(path), "--dry-run", SHA]),
+                patch("sys.stderr", new_callable=io.StringIO),
+                patch.object(reset, "run") as external,
+            ):
+                for label, contents in {"missing file": None, **cases}.items():
+                    with self.subTest(label=label):
+                        if contents is not None:
+                            path.write_text(contents)
+                        with self.assertRaises(SystemExit) as error:
+                            reset.main()
+                        self.assertEqual(error.exception.code, 1)
+                external.assert_not_called()
+
+    def test_in_repository_config_and_symlink_are_rejected(self):
+        with TemporaryDirectory() as directory:
+            link = Path(directory) / "sandbox.json"
+            link.symlink_to(EXAMPLE_PATH)
+            for path in (EXAMPLE_PATH, link):
+                with self.subTest(path=path), self.assertRaisesRegex(reset.ResetError, "outside the repository"):
+                    reset.load_config(path)
+
+
 class Artifacts(unittest.TestCase):
     def test_github_pagination_accepts_concatenated_pages(self):
         with patch.object(reset, "run", return_value='{"artifacts":[]}{"artifacts":[1]}'):
-            self.assertEqual(reset.github("actions/artifacts", paginated=True),
+            self.assertEqual(reset.github(TARGET, "actions/artifacts", paginated=True),
                              [{"artifacts": []}, {"artifacts": [1]}])
 
     def test_invalid_sha_never_queries_github(self):
         with patch.object(reset, "publication_evidence") as evidence:
             with self.assertRaisesRegex(reset.ResetError, "full lowercase"):
-                reset.resolve_artifacts("1234")
+                reset.resolve_artifacts(TARGET, "1234")
         evidence.assert_not_called()
 
     def test_tag_and_manifest_must_match_validated_pair(self):
@@ -66,9 +134,9 @@ class Artifacts(unittest.TestCase):
             ):
                 if override:
                     with self.assertRaisesRegex(reset.ResetError, "differs"):
-                        reset.resolve_artifacts(SHA)
+                        reset.resolve_artifacts(TARGET, SHA)
                 else:
-                    self.assertEqual(reset.resolve_artifacts(SHA), PINS)
+                    self.assertEqual(reset.resolve_artifacts(TARGET, SHA), PINS)
                     for role in PINS:
                         self.assertIn(PINS[role], [call.args[-1] for call in command.call_args_list])
 
@@ -88,7 +156,7 @@ class Artifacts(unittest.TestCase):
         ]) as command:
             self.assertEqual(reset.registry_config_digest("backend", PINS["backend"]), CONFIG["backend"])
             self.assertEqual(command.call_args_list[0].args[-1], PINS["backend"])
-            self.assertEqual(command.call_args_list[1].args[-1], reset.PACKAGES["backend"] + "@" + runtime_digest)
+            self.assertEqual(command.call_args_list[1].args[-1], TARGET.packages["backend"] + "@" + runtime_digest)
         with patch.object(reset, "run", return_value=json.dumps({"manifests": [runtime, runtime]})):
             with self.assertRaisesRegex(reset.ResetError, "Expected one"):
                 reset.registry_config_digest("backend", PINS["backend"])
@@ -96,7 +164,7 @@ class Artifacts(unittest.TestCase):
     def test_publication_job_must_have_succeeded_on_develop(self):
         workflow = {
             "id": 10, "event": "workflow_dispatch", "head_branch": "develop",
-            "path": ".github/workflows/ci.yml", "head_repository": {"full_name": reset.REPOSITORY},
+            "path": ".github/workflows/ci.yml", "head_repository": {"full_name": TARGET.repository},
             "conclusion": "success", "run_attempt": 2,
         }
         artifact = {"workflow_run": {"id": 10}}
@@ -109,12 +177,12 @@ class Artifacts(unittest.TestCase):
                     [{"jobs": [{"name": "publish-feature-candidate", "conclusion": status, "id": 11}]}],
                 ]),
             ):
-                self.assertEqual(reset.publication_run(artifact), outcome)
+                self.assertEqual(reset.publication_run(TARGET, artifact), outcome)
 
     def test_receipt_must_name_requested_source_and_attempt(self):
         artifact = {"id": 1, "workflow_run": {"id": 10}}
         for sha, attempt in ((SHA, 2), ("a" * 40, 2), (SHA, 1)):
-            def download(_run, _name, directory):
+            def download(_config, _run, _name, directory):
                 Path(directory, "receipt.json").write_text(json.dumps({
                     **EVIDENCE, "schema": "commerce-architect-feature-candidate/v1",
                     "source_sha": sha, "run_id": 10, "run_attempt": attempt,
@@ -127,10 +195,10 @@ class Artifacts(unittest.TestCase):
                 patch.object(reset, "download_receipt", side_effect=download),
             ):
                 if sha == SHA and attempt == 2:
-                    self.assertEqual(reset.publication_evidence(SHA), EVIDENCE)
+                    self.assertEqual(reset.publication_evidence(TARGET, SHA), EVIDENCE)
                 else:
                     with self.assertRaisesRegex(reset.ResetError, "does not identify"):
-                        reset.publication_evidence(SHA)
+                        reset.publication_evidence(TARGET, SHA)
 
     def test_legacy_artifacts_must_belong_to_one_successful_publication_run(self):
         backend = {"id": 1, "workflow_run": {"id": 10}}
@@ -143,11 +211,11 @@ class Artifacts(unittest.TestCase):
                 patch.object(reset, "legacy_publication_evidence", return_value=EVIDENCE) as logs,
             ):
                 if frontend_run == 10:
-                    self.assertEqual(reset.publication_evidence(SHA), EVIDENCE)
-                    logs.assert_called_once_with(11, SHA)
+                    self.assertEqual(reset.publication_evidence(TARGET, SHA), EVIDENCE)
+                    logs.assert_called_once_with(TARGET, 11, SHA)
                 else:
                     with self.assertRaisesRegex(reset.ResetError, "No verified publication"):
-                        reset.publication_evidence(SHA)
+                        reset.publication_evidence(TARGET, SHA)
                     logs.assert_not_called()
 
     def test_legacy_logs_require_exact_trusted_step_sha_and_paired_ids(self):
@@ -158,62 +226,77 @@ class Artifacts(unittest.TestCase):
             f"{timestamp}   FRONTEND_ID: {DIGESTS['frontend']}", f"{timestamp} ##[endgroup]",
         ])
         with patch.object(reset, "run", return_value=log):
-            self.assertEqual(reset.legacy_publication_evidence(11, SHA),
+            self.assertEqual(reset.legacy_publication_evidence(TARGET, 11, SHA),
                              {role: {"image": pin} for role, pin in PINS.items()})
         for malformed in (log.replace(SHA, "2" * 40), log.replace("FRONTEND_ID", "UNEXPECTED")):
             with patch.object(reset, "run", return_value=malformed):
                 with self.assertRaises(reset.ResetError):
-                    reset.legacy_publication_evidence(11, SHA)
+                    reset.legacy_publication_evidence(TARGET, 11, SHA)
 
 
 class RailwaySafety(unittest.TestCase):
     def test_refuses_renamed_environment_and_wrong_service_instance(self):
-        project = {"id": reset.PROJECT, "environments": {"edges": [
-            {"node": {"id": reset.ENVIRONMENT, "name": "production"}}
+        project = {"id": TARGET.project, "environments": {"edges": [
+            {"node": {"id": TARGET.environment, "name": "production"}}
         ]}}
         with patch.object(reset, "railway", return_value={"project": project}):
             with self.assertRaisesRegex(reset.ResetError, "environment name or ID"):
-                reset.verify_targets()
+                reset.verify_targets(TARGET)
         backend = {
-            **instance("backend"), "environmentId": reset.ENVIRONMENT,
-            "serviceId": reset.SERVICES["frontend"][0], "serviceName": reset.SERVICES["backend"][1],
+            **instance("backend"), "environmentId": TARGET.environment,
+            "serviceId": TARGET.services["frontend"][0], "serviceName": TARGET.services["backend"][1],
         }
         with patch.object(reset, "railway", return_value={"serviceInstance": backend}):
             with self.assertRaisesRegex(reset.ResetError, "pinned sandbox identity"):
-                reset.instance("backend")
+                reset.instance(TARGET, "backend")
         with self.assertRaisesRegex(reset.ResetError, "outside the exact sandbox"):
-            reset.checked_deployment({**row("backend"), "environmentId": "development"}, "backend")
+            reset.checked_deployment(TARGET, {**row("backend"), "environmentId": "development"}, "backend")
+
+    def test_configured_ids_are_passed_to_ssh_and_deployment_lookup(self):
+        with patch.object(reset, "run", return_value="identity") as command:
+            self.assertEqual(reset.sql(TARGET, "test", TARGET.maintenance_database, "SELECT 1"), "identity")
+        self.assertEqual(command.call_args.args[1:-1], (
+            "railway", "ssh", "--project", TARGET.project, "--environment", TARGET.environment,
+            "--service", TARGET.services["postgres"][0],
+        ))
+        self.assertIn(f"-U {TARGET.database_user} -d {TARGET.maintenance_database}", command.call_args.args[-1])
+        record = row("backend")
+        with patch.object(reset, "railway", return_value={"deployment": record}) as query:
+            self.assertEqual(reset.deployment(TARGET, "backend", DEPLOYMENT_ID), record)
+        self.assertIn("deployment(id:$id)", query.call_args.args[1])
+        self.assertEqual(query.call_args.kwargs, {"id": DEPLOYMENT_ID})
 
     def test_wrong_backend_database_binding_fails_closed(self):
         values = {
-            role: {"RAILWAY_PROJECT_ID": reset.PROJECT, "RAILWAY_ENVIRONMENT_ID": reset.ENVIRONMENT,
-                   "RAILWAY_SERVICE_ID": reset.SERVICES[role][0]} for role in reset.SERVICES
+            role: {"RAILWAY_PROJECT_ID": TARGET.project, "RAILWAY_ENVIRONMENT_ID": TARGET.environment,
+                   "RAILWAY_SERVICE_ID": TARGET.services[role][0]} for role in TARGET.services
         }
         values["backend"].update(DATABASE_HOST="different.internal", DATABASE_NAME="railway")
         values["postgres"].update(RAILWAY_PRIVATE_DOMAIN="expected.internal")
         with patch.object(reset, "railway", return_value=values):
             with self.assertRaisesRegex(reset.ResetError, "bindings differ"):
-                reset.verify_bindings()
+                reset.verify_bindings(TARGET)
 
     def test_database_identity_and_connections_are_required(self):
-        for result, error in (("postgres|postgres|wrong|0", "Unexpected"),
-                              ("postgres|postgres|postgres|1", "still has connections")):
+        for result, error in ((f"{TARGET.maintenance_database}|{TARGET.database_user}|wrong|0", "Unexpected"),
+                              (f"{TARGET.maintenance_database}|{TARGET.database_user}|{TARGET.database_user}|1",
+                               "still has connections")):
             with self.subTest(result=result), patch.object(reset, "sql", return_value=result):
                 with self.assertRaisesRegex(reset.ResetError, error):
-                    reset.verify_database(offline_required=True)
+                    reset.verify_database(TARGET, offline_required=True)
 
     def test_database_recreation_uses_no_force_and_checks_empty(self):
         with (
-            patch.object(reset, "sql", side_effect=["", "railway|postgres|1"]) as sql,
-            patch.object(reset, "verify_database", return_value="postgres"),
+            patch.object(reset, "sql", side_effect=["", f"{TARGET.database}|{TARGET.database_user}|1"]) as sql,
+            patch.object(reset, "verify_database", return_value=TARGET.database_user),
         ):
             with self.assertRaisesRegex(reset.ResetError, "not the expected empty"):
-                reset.recreate_database()
-        statements = sql.call_args_list[0].args
-        self.assertIn('DROP DATABASE IF EXISTS "railway";', statements)
-        self.assertIn('CREATE DATABASE "railway" WITH OWNER "postgres" TEMPLATE template0;', statements)
-        self.assertLess(statements.index('DROP DATABASE IF EXISTS "railway";'),
-                        statements.index('CREATE DATABASE "railway" WITH OWNER "postgres" TEMPLATE template0;'))
+                reset.recreate_database(TARGET)
+        statements = sql.call_args_list[0].args[1:]
+        self.assertIn(f'DROP DATABASE IF EXISTS "{TARGET.database}";', statements)
+        self.assertIn(f'CREATE DATABASE "{TARGET.database}" WITH OWNER "{TARGET.database_user}" TEMPLATE template0;', statements)
+        self.assertLess(statements.index(f'DROP DATABASE IF EXISTS "{TARGET.database}";'),
+                        statements.index(f'CREATE DATABASE "{TARGET.database}" WITH OWNER "{TARGET.database_user}" TEMPLATE template0;'))
         self.assertNotIn("FORCE", " ".join(statements))
 
     def test_secret_is_only_passed_via_stdin_and_errors_are_redacted(self):
@@ -224,14 +307,14 @@ class RailwaySafety(unittest.TestCase):
             patch.object(reset.subprocess, "run", return_value=failure) as command,
         ):
             with self.assertRaises(reset.ResetError) as error:
-                reset.rotate_secret()
+                reset.rotate_secret(TARGET)
         self.assertNotIn(value, repr(command.call_args.args))
         self.assertNotIn(value, str(error.exception))
         params = json.loads(command.call_args.kwargs["input"])["input"]
         self.assertEqual(params, {
             "name": "DJANGO_SECRET_KEY", "value": value, "skipDeploys": True,
-            "projectId": reset.PROJECT, "environmentId": reset.ENVIRONMENT,
-            "serviceId": reset.SERVICES["backend"][0],
+            "projectId": TARGET.project, "environmentId": TARGET.environment,
+            "serviceId": TARGET.services["backend"][0],
         })
 
     def test_deploy_tracks_exact_id_and_rejects_wrong_pin_or_failure(self):
@@ -249,22 +332,22 @@ class RailwaySafety(unittest.TestCase):
                 patch.object(reset, "deployment", return_value=row("backend", status, image)) as inspect,
             ):
                 if status == "SUCCESS" and image == PINS["backend"]:
-                    self.assertEqual(reset.deploy("backend", PINS["backend"]), DEPLOYMENT_ID)
+                    self.assertEqual(reset.deploy(TARGET, "backend", PINS["backend"]), DEPLOYMENT_ID)
                 else:
                     with self.assertRaises(reset.ResetError):
-                        reset.deploy("backend", PINS["backend"])
+                        reset.deploy(TARGET, "backend", PINS["backend"])
                 self.assertEqual(api.call_args_list[0].kwargs["input"], {"source": {"image": PINS["backend"]}})
-                inspect.assert_called_once_with("backend", DEPLOYMENT_ID)
+                inspect.assert_called_once_with(TARGET, "backend", DEPLOYMENT_ID)
 
 
 class ResetSequence(unittest.TestCase):
-    def execute(self, *, confirmation="RESET SANDBOX", dry_run=False, terminal=True, fail_at=None):
+    def execute(self, *, confirmation=TARGET.confirmation, dry_run=False, terminal=True, fail_at=None):
         events = []
-        targets = {role: instance(role) for role in reset.SERVICES}
+        targets = {role: instance(role) for role in TARGET.services}
 
         def track(name, result=None):
             def operation(*args, **kwargs):
-                events.append((name, *args))
+                events.append((name, *(arg for arg in args if arg is not TARGET)))
                 if name == fail_at:
                     raise reset.ResetError("fixture failure")
                 return result
@@ -273,9 +356,9 @@ class ResetSequence(unittest.TestCase):
         with (
             patch.object(reset, "resolve_artifacts", side_effect=track("artifacts", PINS)),
             patch.object(reset, "verify_targets", side_effect=track("targets", targets)),
-            patch.object(reset, "verify_database", side_effect=track("database check", "postgres")),
-            patch.object(reset, "stop_service", side_effect=lambda role, _row: track("stop")(role)),
-            patch.object(reset, "instance", side_effect=lambda role: targets[role]),
+            patch.object(reset, "verify_database", side_effect=track("database check", TARGET.database_user)),
+            patch.object(reset, "stop_service", side_effect=lambda _config, role, _row: track("stop")(role)),
+            patch.object(reset, "instance", side_effect=lambda _config, role: targets[role]),
             patch.object(reset, "recreate_database", side_effect=track("recreate")),
             patch.object(reset, "rotate_secret", side_effect=track("secret")),
             patch.object(reset, "deploy", side_effect=track("deploy", DEPLOYMENT_ID)),
@@ -286,7 +369,7 @@ class ResetSequence(unittest.TestCase):
             patch("sys.stderr", new_callable=io.StringIO),
         ):
             try:
-                reset.reset(SHA, dry_run=dry_run)
+                reset.reset(TARGET, SHA, dry_run=dry_run)
             except reset.ResetError as error:
                 return events, str(error)
         return events, None
@@ -302,7 +385,8 @@ class ResetSequence(unittest.TestCase):
         ])
 
     def test_dry_run_denied_confirmation_and_noninteractive_are_read_only(self):
-        for kwargs in ({"dry_run": True}, {"terminal": False}, {"confirmation": "yes"}):
+        for kwargs in ({"dry_run": True}, {"terminal": False}, {"confirmation": "RESET SANDBOX"},
+                       {"confirmation": TARGET.confirmation.replace(TARGET.host, "other.example.invalid")}):
             with self.subTest(kwargs=kwargs):
                 events, _ = self.execute(**kwargs)
                 self.assertTrue(all(event[0] in {"artifacts", "targets", "database check", "confirm"}

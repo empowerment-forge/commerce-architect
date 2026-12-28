@@ -231,14 +231,34 @@ Feature candidates are for pre-merge sandbox acceptance. Integrated release
 candidates come from `develop` and require the coordinated development
 deployment, smoke checks, and promotion record described below.
 
-### Reset the existing Railway acceptance sandbox
+### Reset a disposable Railway acceptance sandbox
 
-From the repository root, run the reset utility with the full source SHA of an
-OP-03 candidate that serves `/api/installation/description/`.
+Copy the [generic JSON example](../scripts/railway-sandbox-reset.example.json)
+outside this repository and replace every placeholder with values for your
+installation. The default path is
+`${XDG_CONFIG_HOME:-$HOME/.config}/commerce-architect/railway-sandbox-reset.json`.
+Use `--config` for another external file. The format has these required fields.
+
+| Field | Value |
+| --- | --- |
+| `disposable_sandbox` | JSON boolean `true` for a disposable installation. |
+| `project_id`, `environment` | Exact Railway project UUID and environment `id` and `name`. The name must include `sandbox` as a word and exclude development and production labels. |
+| `services` | Exact `id` and `name` for each `backend`, `frontend`, and `postgres` service. |
+| `database` | Application `name`, a different `maintenance_database`, and the `username` that owns the application database and can recreate it over Railway SSH. Use simple lowercase SQL identifiers. |
+| `public_url` | The HTTPS origin of the sandbox frontend's Railway custom domain, with no path or port. |
+| `publication` | `github_repository` in owner/repository form, plus the untagged `backend_image` and `frontend_image` GHCR package names. Use the repository and packages from the feature-pair publication workflow. |
+
+Keep tokens, database passwords, Django secret keys, and mail credentials in
+their existing authorized tools and secret stores. The configuration accepts
+only the fields above, including within nested objects.
+
+Run from the repository root with the full source SHA of a published feature
+candidate that serves `/api/installation/description/`.
 
 ```sh
 ./scripts/railway-sandbox-reset.sh --dry-run <full-commit-sha>
 ./scripts/railway-sandbox-reset.sh <full-commit-sha>
+./scripts/railway-sandbox-reset.sh --config /path/to/sandbox.json --dry-run <full-commit-sha>
 ```
 
 Use Python 3, curl, the GitHub CLI with read access to the repository's Actions
@@ -265,12 +285,15 @@ partial pair.
 
 Dry run reads GitHub, GHCR, Railway settings and database identity using
 SSH. It performs no mutations. The destructive run repeats preflight and
-requires typing `RESET SANDBOX` at a terminal. It checks pinned project,
-environment and service IDs, service names, the public domain association,
-private service bindings, and the backend migration hook and health check.
+requires typing the displayed confirmation at a terminal, including the
+configured public hostname and environment UUID. It verifies the configured
+project, environment and service identities, the public domain association,
+private bindings, and the backend migration hook and health check. The
+external file supplies every target, irrespective of the current Railway
+CLI link.
 The utility removes the frontend deployment first and then the backend. It
-verifies both are offline before recreating only the `railway` application
-database as `postgres`. PostgreSQL refuses the drop if a connection remains.
+verifies both are offline before recreating only the configured application
+database with its verified owner. PostgreSQL refuses the drop if a connection remains.
 The script verifies an empty database, rotates only the sandbox backend Django
 secret, deploys the backend by digest, and waits for Railway's `/health/` check
 before deploying the frontend by digest. Final checks use the public HTTPS
