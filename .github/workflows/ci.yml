@@ -493,6 +493,7 @@ jobs:
         run: |
           case "$CLASSIFIER:$VALIDATION_PATH:$DOCS_SELECTED:$DOCS_RESULT:$FRONTEND_RESULT:$BACKEND_RESULT" in
             success:docs:true:success:skipped:skipped) ;;
+            success:ancestry:false:skipped:skipped:skipped) ;;
             success:full:true:success:success:success) ;;
             success:full:false:skipped:success:success) ;;
             *) echo "Required validation failed or did not run as selected."; exit 1 ;;

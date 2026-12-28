@@ -26,6 +26,7 @@ from organizations.installation import (
 from organizations.models import (
     FirstOwnerInvitation,
     InstallationBootstrap,
+    InstallationConfiguration,
     Organization,
     OrganizationAuditEvent,
     OrganizationMembership,
@@ -241,6 +242,38 @@ def test_refuses_existing_state(existing):
         bootstrap.initialize(inputs(), PASSWORD)
     assert not InstallationBootstrap.objects.exists()
     assert not FirstOwnerInvitation.objects.exists()
+
+
+@pytest.mark.parametrize("username", ["ｏｗｎｅｒ@example.test", "ＯＷＮＥＲ@example.test"])
+def test_normalized_username_cannot_collide_with_owner_email(username, monkeypatch):
+    monkeypatch.setattr("sys.stdin", io.StringIO(PASSWORD + "\n"))
+    with pytest.raises(CommandError, match="technical username must differ from the Owner email"):
+        call_command("bootstrap_installation", *ARGS, technical_username=username,
+                     owner_email="owner@example.test", stdout=io.StringIO())
+
+    for model in (User, Organization, InstallationConfiguration, InstallationBootstrap,
+                  FirstOwnerInvitation, OrganizationAuditEvent, OrganizationMembership,
+                  AccountSecurityState, EmailVerification):
+        assert not model.objects.exists()
+    assert not getattr(mail, "outbox", [])
+
+
+def test_normalized_username_is_validated_stored_and_compared():
+    with pytest.raises(bootstrap.BootstrapInputError, match="valid Organization name and technical username"):
+        inputs(technical_username="ﬃ" * 51)  # Normalizes to more than 150 characters.
+
+    compatibility = inputs(technical_username="ｔｅｃｈｎｉｃａｌ-op")
+    assert bootstrap.initialize(compatibility, PASSWORD) is not None
+    record = InstallationBootstrap.objects.get()
+    assert record.technical_user.username == record.original_technical_username == "technical-op"
+    assert bootstrap.initialize(inputs(), None) is None
+    assert bootstrap.initialize(compatibility, None) is None
+
+    # Older installations recorded the input spelling even though Django stored NFKC.
+    InstallationBootstrap.objects.update(original_technical_username="ｔｅｃｈｎｉｃａｌ-op")
+    assert bootstrap.initialize(inputs(), None) is None
+    assert User.objects.count() == FirstOwnerInvitation.objects.count() == 1
+    assert OrganizationAuditEvent.objects.count() == 2
 
 
 def test_invalid_password_and_console_mail_stop_before_writes(settings, monkeypatch):

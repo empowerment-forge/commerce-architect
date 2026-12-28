@@ -1,0 +1,67 @@
+name: Release synchronization
+
+on:
+  workflow_call:
+    inputs:
+      release-sha:
+        required: true
+        type: string
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: ['release-sync/**']
+
+permissions: {}
+
+jobs:
+  synchronize:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'pull_request' && inputs.release-sha == github.sha &&
+        github.event.action == 'closed' && github.event.pull_request.merged == true &&
+        github.event.pull_request.base.ref == 'main' &&
+        github.event.pull_request.head.ref == 'develop' &&
+        github.event.pull_request.head.repo.full_name == github.repository) ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        (github.event.workflow_run.path == '.github/workflows/ci.yml' ||
+         startsWith(github.event.workflow_run.path, '.github/workflows/ci.yml@'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release-sync
+    concurrency:
+      group: commerce-architect-release-synchronization
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the repository's release synchronization App
+        env:
+          CLIENT_ID: ${{ vars.RELEASE_SYNC_APP_CLIENT_ID }}
+        run: |
+          if [[ -z "$CLIENT_ID" ]]; then
+            echo '::error::Configure the release-sync environment and GitHub App as documented in BUILD_DEPLOY.md.'
+            exit 1
+          fi
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.RELEASE_SYNC_APP_CLIENT_ID }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Reconcile the production merge into develop
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SYNC_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          RELEASE_SHA: ${{ inputs.release-sha }}
+          CI_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          CI_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          CI_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: python3 scripts/ci/release_sync.py

@@ -369,6 +369,8 @@ class Workflow(unittest.TestCase):
             ("success docs true failure skipped skipped", 1),
             ("success docs true cancelled skipped skipped", 1),
             ("success docs true success success skipped", 1),
+            ("success ancestry false skipped skipped skipped", 0),
+            ("failure ancestry false skipped skipped skipped", 1),
             ("success full true success success success", 0),
             ("success full true failure success success", 1),
             ("success full false skipped success success", 0),
