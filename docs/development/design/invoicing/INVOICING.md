@@ -5,38 +5,33 @@
 
 ## 1. Purpose and objectives
 
-Add an independently configurable capability to Commerce Architect that enables authorized operators to create invoices.
+Add a capability to Commerce Architect that enables authorized operators to create invoices. There are no prerequisite capabilities required.
 
 ## 2. Established design agreements
 
-### 2.1. Capability independence
-
-- Invoicing is independently configurable through capability management.
-- Product commerce, scheduling, CIAM and electronic payment processing are not prerequisites.
-- Disabling associated capabilities must not invalidate existing commercial records.
-- Capability enablement and operator authorization are separate concerns.
-
-### 2.2. Transaction ownership
+### 2.1. Transaction ownership
 
 Commerce Architect is the authoritative system of record for invoices and associated commercial transactions. External providers facilitate payment processing without owning the platform's invoices, customers or commercial history.
 
-### 2.3. Customer and contact management
+### 2.2. Customer and contact management
 
-Authorized operators can maintain and recall customers and associated contacts. Customers may be individuals or businesses and need not possess authenticated user accounts. This provides a foundation for broader CRM without requiring a comprehensive CRM implementation.
+The customer contact list is an internal, always-available part of Commerce Architect, accessible only through the Management workspace by authorized operators. Customers may be individuals or businesses and need not possess authenticated user accounts. Contact management may be implemented before invoicing.
 
-### 2.4. Invoice creation and retrieval
+### 2.3. Invoice creation and retrieval
+
+Invoicing is an always-available part of Commerce Architect, not a capability that can be toggled on or off. Contacts and Invoicing are separate tabs in the main Management workspace, alongside Organization and Capabilities.
 
 Authorized operators can create invoices directly, select or establish customers, enter custom descriptions of goods and services, specify quantities, rates and charges, establish payment terms, issue and deliver invoices, retrieve historical invoices and review outstanding balances. No existing product, service, order, quote or booking is required.
 
-### 2.5. Payment terms
+### 2.4. Payment terms
 
 Support flexible business-defined terms: due upon receipt, Net 15/30/60 or other intervals, specific due dates and agreed installment arrangements. An invoice may be satisfied through one or multiple payments. Detailed representation of payment schedules and installment obligations remains open.
 
-### 2.6. Payments and receipts
+### 2.5. Payments and receipts
 
 Payment processing and invoicing are distinct capabilities. Record offline or externally received payments, including cash and checks. Preserve the original invoiced amount, payments received, remaining balance, payment history and associated receipts. Multiple payments against an invoice may generate multiple receipts.
 
-### 2.7. Electronic payment integration
+### 2.6. Electronic payment integration
 
 Stripe is the initial planned electronic payment provider.
 
@@ -51,7 +46,7 @@ Stripe is the initial planned electronic payment provider.
 
 Electronic payment integration follows establishment of independent invoicing.
 
-### 2.8. Quoting
+### 2.7. Quoting
 
 Quoting is closely related but distinct. Businesses can prepare and issue quotes; accepted quotes should support conversion into invoices. An invoice does not require a preceding quote. Detailed quote lifecycle and conversion rules remain open.
 
@@ -114,11 +109,9 @@ Evaluate separate document lifecycle, payment, delivery and due-date/overdue sta
 - Customer/contact selection, invoice builder, retrieval and search.
 - Outstanding invoice dashboard, payment history, duplication, desktop and mobile workflows.
 
-### 4.9. Capability management and security
+### 4.9. Security
 
-- Capability registration, configuration, dependencies and combinations.
 - Operator permissions, organization isolation and audit history.
-- Behavior when invoicing or payment capabilities are disabled.
 - Guest invoice access and security.
 
 ### 4.10. Reporting
