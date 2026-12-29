@@ -466,6 +466,10 @@ def test_acceptance_is_transactional_and_management_requires_no_capabilities(iss
     assert client_for(technical).get(access_url).status_code == 403
     assert client.get("/api/installation/description/").json() == {"sections": []}
     assert client.get("/api/products/").status_code == 404
+    assert client.get("/api/installation/customer-identity/").json() == {"is_enabled": False}
+    assert client.get(f"/api/operator/organizations/{organization.pk}/capabilities/ciam/").json()["state"] == {
+        "configured": False, "is_enabled": False,
+    }
     assert set(OrganizationAuditEvent.objects.filter(actor=user).values_list("action", flat=True)) == {
         "organization.first_owner_invitation.accepted", "organization.membership.created",
     }

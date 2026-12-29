@@ -70,9 +70,13 @@ def _eligible_user(request):
 
 def require_current_operator_identity(request, user):
     """Check live identity and JWT generation before evaluating membership."""
+    _require_active_verified_user(user)
+    _token_generation(request, user)
+
+
+def _require_active_verified_user(user):
     if not user.is_active or not is_verified(user):
         _deny()
-    _token_generation(request, user)
 
 
 def _resolve_membership(user, organization_id, permission):
@@ -127,16 +131,24 @@ def resolve_operator_authorization(request, organization_id, permission):
 
 def list_operator_contexts(request):
     """Return the current User's accessible Organizations in ID order."""
-    user = _eligible_user(request)
+    return list(_operator_contexts_for_user(_eligible_user(request)))
+
+
+def require_management_sign_in(user):
+    """Check operator eligibility for a password-authenticated User before JWT issuance."""
+    _require_active_verified_user(user)
+    if next(_operator_contexts_for_user(user), None) is None:
+        _deny()
+
+
+def _operator_contexts_for_user(user):
     candidates = OrganizationMembership.objects.filter(
         user_id=user.pk,
         status=OrganizationMembership.STATUS_ACTIVE,
     ).order_by("organization_id").values_list("organization_id", flat=True)
 
-    contexts = []
     for organization_id in candidates:
         try:
-            contexts.append(_resolve_membership(user, organization_id, ORGANIZATION_VIEW))
+            yield _resolve_membership(user, organization_id, ORGANIZATION_VIEW)
         except OperatorAuthorizationDenied:
             continue
-    return contexts

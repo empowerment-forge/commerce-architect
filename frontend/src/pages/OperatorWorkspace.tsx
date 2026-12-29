@@ -5,6 +5,7 @@ import { ApiError } from "../api/client";
 import type { AuthenticatedRequester } from "../api/client";
 import { getOperatorAccessContext } from "../api/operator";
 import type { ManagementArea, OperatorOrganization } from "../types/operator";
+import { CIAMCard } from "./CIAMCard";
 import { ProductCommerceCard } from "./ProductCommerceCard";
 import { createProductCommerceProof } from "./productCommerceProof";
 import type { PasswordCooldown } from "./productCommerceProof";
@@ -164,19 +165,29 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
                 <dt>Your role</dt><dd>{roleLabels[organization.role]}</dd>
               </dl>
             ) : (
-              <ProductCommerceCard
-                accessDenied={Boolean(check.authorizationLost)}
-                cooldown={cooldown}
-                onAuthorizationLost={() => setCheck({
-                  selection: { organizationId: organization.id, area: "capabilities" },
-                  authorizationLost: true,
-                })}
-                onCooldown={setCooldown}
-                onSignInAgain={onSignInAgain}
-                organization={organization}
-                proof={proof}
-                request={request}
-              />
+              <>
+                <ProductCommerceCard
+                  accessDenied={Boolean(check.authorizationLost)}
+                  cooldown={cooldown}
+                  onAuthorizationLost={() => setCheck({
+                    selection: { organizationId: organization.id, area: "capabilities" },
+                    authorizationLost: true,
+                  })}
+                  onCooldown={setCooldown}
+                  onSignInAgain={onSignInAgain}
+                  organization={organization}
+                  proof={proof}
+                  request={request}
+                />
+                <CIAMCard
+                  key={organization.id}
+                  cooldown={cooldown}
+                  onCooldown={setCooldown}
+                  onSignInAgain={onSignInAgain}
+                  organization={organization}
+                  request={request}
+                />
+              </>
             )}
           </section>
         </>

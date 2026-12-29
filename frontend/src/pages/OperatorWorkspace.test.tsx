@@ -9,6 +9,12 @@ const identity = {
   phone: "", email: "alice@example.com", email_verified: true, email_verified_at: null,
 };
 
+const customerIdentityPath = "/api/installation/customer-identity/";
+const ciamPath = "/api/operator/organizations/10/capabilities/ciam/";
+
+const managementSignIn = "/api/operator/sign-in/";
+const signInDenied = "Unable to sign in to Management with these credentials.";
+
 const accessDeniedMessage = "You do not have access to the management workspace.";
 
 const harbor: OperatorOrganization = {
@@ -32,6 +38,10 @@ function mockSession({
   login = () => reply({ access: "signed-in" }),
   logout = () => reply({ detail: "Logged out." }),
   updateAccount = () => reply(identity),
+  customerIdentity = () => true,
+  ciamDetail = () => reply({ organization_id: 10, key: "ciam", state: { configured: false, is_enabled: false }, actions: [] }),
+  reauth = () => reply({ proof: "ciam-proof", expires_in: 300 }),
+  ciamTransition = () => reply({}, 400),
 }: {
   signedIn?: boolean;
   access?: () => Response | Promise<Response>;
@@ -39,14 +49,23 @@ function mockSession({
   login?: () => Response;
   logout?: () => Response;
   updateAccount?: () => Response;
+  customerIdentity?: () => boolean;
+  ciamDetail?: () => Response;
+  reauth?: (init?: RequestInit) => Response;
+  ciamTransition?: (init?: RequestInit) => Response;
 } = {}) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     switch (String(input)) {
       case "/api/auth/refresh/":
         return refresh ? refresh() : signedIn ? reply({ access: "restored" }) : reply({}, 401);
       case "/api/auth/me/": return init?.method === "PATCH" ? updateAccount() : reply(identity);
-      case "/api/auth/token/": return login();
+      case "/api/auth/token/":
+      case managementSignIn: return login();
       case "/api/auth/logout/": return logout();
+      case "/api/auth/reauthenticate/": return reauth(init);
+      case ciamPath: return ciamDetail();
+      case ciamPath + "transitions/": return ciamTransition(init);
+      case customerIdentityPath: return reply({ is_enabled: customerIdentity() });
       case "/api/operator/access-context/": return access();
       case "/api/operator/organizations/10/capabilities/": return reply({
         organization_id: 10,
@@ -89,6 +108,7 @@ describe("Management at /manage", () => {
     const user = await submitLogin();
 
     expect(await screen.findByRole("heading", { name: "Capabilities" })).toBeVisible();
+    expect(await screen.findByText("Customer accounts: Disabled")).toBeVisible();
     expect(screen.getByRole("heading", { name: "Commerce Architect Management" })).toBeVisible();
     expect(screen.getByText("Signed in as alice")).toBeVisible();
     expect(screen.getByText("Organization role: Owner")).toBeVisible();
@@ -96,9 +116,9 @@ describe("Management at /manage", () => {
     expect(screen.queryByRole("button", { name: /sign in \| register/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Team|Products|Orders|Customers/ })).not.toBeInTheDocument();
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      "/api/installation/description/", "/api/auth/refresh/", "/api/auth/token/", "/api/auth/me/",
+      "/api/installation/description/", "/api/auth/refresh/", managementSignIn, "/api/auth/me/",
       "/api/operator/access-context/",
-      "/api/operator/organizations/10/capabilities/",
+      "/api/operator/organizations/10/capabilities/", ciamPath,
     ]);
     expect(fetch.mock.calls.at(-1)?.[1]?.headers).toEqual({
       Accept: "application/json", Authorization: "Bearer signed-in",
@@ -116,16 +136,26 @@ describe("Management at /manage", () => {
     expect(screen.getAllByRole("button", { name: "Sign out" })).toHaveLength(1);
   });
 
-  it("keeps invalid credentials in the existing sign-in flow", async () => {
-    const fetch = mockSession({
-      signedIn: false,
-      login: () => reply({ detail: "No active account found" }, 401),
-    });
+  it.each([false, true])("keeps a rejected Management sign-in retryable with CIAM enabled: %s", async (enabled) => {
+    const login = vi.fn()
+      .mockReturnValueOnce(reply({ detail: signInDenied }, 403))
+      .mockReturnValue(reply({ access: "operator" }));
+    const fetch = mockSession({ signedIn: false, login, customerIdentity: () => enabled });
     render(<App />);
-    await submitLogin();
+    const user = await submitLogin();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("No active account found");
+    expect(await screen.findByRole("alert")).toHaveTextContent(signInDenied);
+    expect(window.location.pathname).toBe("/manage");
     expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/operator/access-context/");
+    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/auth/token/");
+    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/auth/me/");
+
+    const username = screen.getByLabelText("Username or Email");
+    await user.clear(username);
+    await user.type(username, "operator");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("heading", { name: "Harbor" })).toBeVisible();
+    expect(login).toHaveBeenCalledTimes(2);
   });
 
   it("restores authorization before showing an Administrator workspace and signs out after a server failure", async () => {
@@ -150,38 +180,42 @@ describe("Management at /manage", () => {
     expect(window.location.pathname).toBe("/manage");
   });
 
-  it.each([false, true])("redirects an ordinary User without ending the session (restored: %s)", async (signedIn) => {
-    const pending = deferredResponse();
-    const fetch = mockSession({ signedIn, access: () => pending.promise });
-    const replace = vi.spyOn(window.history, "replaceState");
+  it.each([false, true])("supports explicit sign-out of a denied session with CIAM enabled: %s", async (enabled) => {
+    let hasCookie = true;
+    const access = vi.fn()
+      .mockReturnValueOnce(reply({ code: "operator_not_authorized" }, 403))
+      .mockReturnValue(reply({ organizations: [harbor] }));
+    const logout = vi.fn()
+      .mockReturnValueOnce(reply({}, 503))
+      .mockImplementation(() => {
+        hasCookie = false;
+        return reply({ detail: "Logged out." });
+      });
+    const fetch = mockSession({
+      access, logout, customerIdentity: () => enabled,
+      refresh: () => hasCookie ? reply({ access: "customer" }) : reply({}, 401),
+    });
     const user = userEvent.setup();
-    render(<App />);
-    if (!signedIn) await submitLogin();
+    const initial = render(<App />);
 
-    expect(await screen.findByText("Checking management access…")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Account" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "Management areas" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Harbor")).not.toBeInTheDocument();
-    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/products/");
-    expect(fetch.mock.calls.filter(([url]) => url === "/api/installation/description/")).toHaveLength(1);
-    expect(window.location.pathname).toBe("/manage");
-
-    await act(() => pending.resolve(reply({ code: "operator_not_authorized" }, 403)));
     expect(await screen.findByRole("alert")).toHaveTextContent(accessDeniedMessage);
-    expect(window.location.pathname).toBe("/");
-    expect(replace).toHaveBeenCalledExactlyOnceWith(null, "", "/");
-    expect(await screen.findByRole("button", { name: "alice" })).toBeVisible();
-    expect(screen.queryByRole("heading", { name: "Commerce Architect Management" })).not.toBeInTheDocument();
+    expect(window.location.pathname).toBe("/manage");
     expect(screen.queryByRole("button", { name: "Account" })).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Management areas" })).not.toBeInTheDocument();
+    expect(logout).not.toHaveBeenCalled();
+    expect(hasCookie).toBe(true);
 
-    await user.click(screen.getByRole("button", { name: "Dismiss" }));
-    await user.click(screen.getByRole("button", { name: "alice" }));
-    expect(screen.getByRole("button", { name: "Sign out" })).toBeVisible();
-    expect(screen.queryByText(accessDeniedMessage)).not.toBeInTheDocument();
-    expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/auth/logout/");
-    expect(fetch.mock.calls.filter(([url]) => url === "/api/auth/token/")).toHaveLength(signedIn ? 0 : 1);
-    expect(fetch.mock.calls.filter(([url]) => url === "/api/auth/refresh/")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByText("Sign-out could not be completed. Try again.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Operator sign-in" })).toBeVisible();
+
+    initial.unmount();
+    render(<App />);
+    await submitLogin();
+    expect(await screen.findByRole("heading", { name: "Harbor" })).toBeVisible();
+    expect(hasCookie).toBe(false);
+    expect(fetch.mock.calls.filter(([url]) => url === managementSignIn)).toHaveLength(1);
   });
 
   it("clears the active Organization and open management account panel when access is revoked", async () => {
@@ -203,8 +237,8 @@ describe("Management at /manage", () => {
 
     await act(() => revoked.resolve(reply({ code: "operator_not_authorized" }, 403)));
     expect(await screen.findByRole("alert")).toHaveTextContent(accessDeniedMessage);
-    expect(window.location.pathname).toBe("/");
-    expect(screen.getByRole("button", { name: "alice" })).toBeVisible();
+    expect(window.location.pathname).toBe("/manage");
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeVisible();
     expect(screen.queryByText("Harbor")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Account" })).not.toBeInTheDocument();
     expect(fetch.mock.calls.map(([url]) => url)).not.toContain("/api/auth/logout/");
@@ -422,4 +456,71 @@ describe("Navigation between the storefront and management", () => {
     await act(() => old.resolve(reply({ organizations: [harbor] })));
     expect(screen.queryByRole("link", { name: "Manage business" })).not.toBeInTheDocument();
   });
+});
+
+it.each([false, true])("changes CIAM to %s and follows View site with the operator session intact", async (nextEnabled) => {
+  vi.restoreAllMocks();
+  window.history.replaceState({}, "", "/manage/");
+  let enabled = !nextEnabled;
+  const reauth = vi.fn(() => reply({ proof: "ciam-proof", expires_in: 300 }));
+  const transition = vi.fn((init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    enabled = body.transition === "enable";
+    return reply({
+      organization_id: 10, capability: "ciam", ...body,
+      resulting_state: { configured: true, is_enabled: enabled },
+    });
+  });
+  const fetch = mockSession({
+    signedIn: false,
+    access: () => reply({ organizations: [{
+      ...harbor, permissions: [...harbor.permissions, "organization.capabilities.manage"],
+    }] }),
+    customerIdentity: () => enabled,
+    ciamDetail: () => reply({
+      organization_id: 10, key: "ciam", state: { configured: true, is_enabled: enabled },
+      actions: [{
+        transition: enabled ? "disable" : "enable", label: enabled ? "Disable CIAM" : "Enable CIAM",
+        consequence: "Changes customer account availability.",
+      }],
+    }),
+    reauth, ciamTransition: transition,
+    refresh: vi.fn()
+      .mockImplementationOnce(() => reply({}, 401))
+      .mockImplementation(() => reply({ access: "restored" })),
+  });
+  const management = render(<App />);
+  const user = await submitLogin();
+
+  await user.click(await screen.findByRole("button", { name: nextEnabled ? "Enable CIAM" : "Disable CIAM" }));
+  const dialog = screen.getByRole("dialog", { name: "Confirm your password" });
+  await user.type(within(dialog).getByLabelText("Current password"), "example-password");
+  await user.click(within(dialog).getByRole("button", { name: "Confirm and continue" }));
+  expect(await screen.findByText(nextEnabled ? "Customer accounts: Enabled" : "Customer accounts: Disabled")).toBeVisible();
+  expect(screen.getByRole("button", { name: nextEnabled ? "Disable CIAM" : "Enable CIAM" })).toBeVisible();
+  expect(reauth).toHaveBeenCalledWith(expect.objectContaining({
+    body: JSON.stringify({ organization_id: 10, purpose: "ciam.configuration", password: "example-password" }),
+  }));
+  expect(transition).toHaveBeenCalledWith(expect.objectContaining({
+    headers: expect.objectContaining({ "X-Recent-Authentication": "ciam-proof" }),
+  }));
+
+  const destination = screen.getByRole("link", { name: "View site" }).getAttribute("href");
+  expect(destination).toBe("/");
+  management.unmount();
+  window.history.replaceState({}, "", destination);
+  const storefront = render(<App />);
+  await screen.findByText("Authentication and catalog development surface");
+  expect(screen.queryByRole("button", { name: "Sign in | Register" })).not.toBeInTheDocument();
+  if (nextEnabled) {
+    expect(await screen.findByRole("button", { name: "alice" })).toBeVisible();
+  } else {
+    expect(screen.queryByRole("button", { name: "alice" })).not.toBeInTheDocument();
+  }
+
+  storefront.unmount();
+  window.history.replaceState({}, "", "/manage/");
+  render(<App />);
+  expect(await screen.findByText("Signed in as alice")).toBeVisible();
+  expect(fetch.mock.calls.filter(([path]) => path === managementSignIn)).toHaveLength(1);
 });

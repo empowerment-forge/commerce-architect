@@ -61,7 +61,7 @@ def login(client, identifier="identityuser", password=PASSWORD):
         ({"last_name": "   "}, "last_name"),
     ],
 )
-def test_registration_requires_nonblank_names(client, overrides, field):
+def test_registration_requires_nonblank_names(client, enabled_customer_identity, overrides, field):
     response = client.post(
         "/api/auth/register/",
         registration_payload(**overrides),
@@ -74,7 +74,7 @@ def test_registration_requires_nonblank_names(client, overrides, field):
 
 
 @pytest.mark.django_db
-def test_registration_persists_names_and_optional_phone(client):
+def test_registration_persists_names_and_optional_phone(client, enabled_customer_identity):
     without_phone = client.post(
         "/api/auth/register/",
         registration_payload(),
@@ -103,7 +103,7 @@ def test_registration_persists_names_and_optional_phone(client):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("phone", ["call-me", "+12", "+1 317 555 0123 ext 9"])
-def test_registration_rejects_malformed_nonblank_phone(client, phone):
+def test_registration_rejects_malformed_nonblank_phone(client, enabled_customer_identity, phone):
     response = client.post(
         "/api/auth/register/",
         registration_payload(phone=phone),
@@ -153,7 +153,7 @@ def test_login_rejects_username_email_identity_ambiguity(client):
 
 
 @pytest.mark.django_db
-def test_registration_prevents_cross_account_username_email_collisions(client):
+def test_registration_prevents_cross_account_username_email_collisions(client, enabled_customer_identity):
     verified_user(username="existing-user", email="identity@example.com")
     username_collision = client.post(
         "/api/auth/register/",

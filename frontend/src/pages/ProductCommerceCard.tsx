@@ -3,12 +3,13 @@ import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
 import type { AuthenticatedRequester } from "../api/client";
 import {
-  applyProductCommerceTransition, getProductCommerce, reauthenticateProductCommerce,
+  applyProductCommerceTransition, getProductCommerce,
 } from "../api/productCommerce";
+import { reauthenticateCapability } from "../api/operator";
 import type { CommerceAction, CommerceCapability, CommerceState } from "../api/productCommerce";
 import type { OperatorOrganization } from "../types/operator";
 import {
-  destructiveButton, DisableProductCommerceDialog, primaryButton, ProductCommercePasswordDialog,
+  destructiveButton, DisableProductCommerceDialog, primaryButton, CapabilityPasswordDialog,
   publicPresentationNotice, secondaryButton,
 } from "./ProductCommerceDialogs";
 import type { PasswordCooldown, ProductCommerceProof } from "./productCommerceProof";
@@ -274,7 +275,7 @@ export function ProductCommerceCard({
       setPasswordError(null);
       const startedAt = Date.now();
       // Release the password from this interaction as soon as the request owns it.
-      const pending = reauthenticateProductCommerce(request, organization.id, password, signal);
+      const pending = reauthenticateCapability(request, organization.id, password, signal, "product_commerce.configuration");
       password = "";
       try {
         const result = await pending;
@@ -384,7 +385,7 @@ export function ProductCommerceCard({
         />
       )}
       {phase === "password" && dialogIntent && (
-        <ProductCommercePasswordDialog
+        <CapabilityPasswordDialog
           action={dialogIntent.action}
           cooldown={cooldown}
           error={passwordError}

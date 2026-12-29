@@ -89,11 +89,16 @@ function server(initial: CommerceState = absent) {
     if (url === "/api/installation/description/") return reply({ sections: [] });
     if (url === "/api/auth/refresh/") return refresh();
     if (url === "/api/auth/me/") return reply(currentIdentity);
-    if (url === "/api/auth/token/") return reply({ access: "signed-in" });
+    if (url === "/api/operator/sign-in/") return reply({ access: "signed-in" });
     if (url === "/api/auth/logout/") return reply({});
     if (url === "/api/operator/access-context/") return accessContext();
     if (url === "/api/auth/reauthenticate/") return reauth(init);
     if (url === "/api/products/") return reply([]);
+    const ciam = url.match(/^\/api\/operator\/organizations\/(\d+)\/capabilities\/ciam\/$/);
+    if (ciam) return reply({
+      organization_id: Number(ciam[1]), key: "ciam",
+      state: { configured: false, is_enabled: false }, actions: [],
+    });
     const match = url.match(/^\/api\/operator\/organizations\/(\d+)\/capabilities\/(product_commerce\/transitions\/)?$/);
     if (!match) throw new Error("Unexpected request");
     const id = Number(match[1]);
@@ -124,16 +129,6 @@ async function start(initial: CommerceState = absent) {
   await screen.findByText(initial.configured ? "Configured" : "Not configured", { exact: true });
   return { api, user: userEvent.setup() };
 }
-
-// jsdom renders dialog elements but does not implement their modal methods.
-beforeAll(() => {
-  if (!HTMLDialogElement.prototype.showModal) {
-    Object.defineProperties(HTMLDialogElement.prototype, {
-      showModal: { value(this: HTMLDialogElement) { this.open = true; } },
-      close: { value(this: HTMLDialogElement) { this.open = false; } },
-    });
-  }
-});
 
 beforeEach(() => {
   vi.restoreAllMocks();

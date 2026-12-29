@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import App from "./App";
@@ -18,10 +18,13 @@ const verifiedUser = {
   email_verified_at: "2026-08-13T12:00:00Z",
 };
 
+const customerIdentityPath = "/api/installation/customer-identity/";
+
 function mockApi(routes: Record<string, () => Response>) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const path = String(input);
     if (path === "/api/installation/description/") return routes[path]?.() ?? response({ sections: [] });
+    if (path === customerIdentityPath) return routes[path]?.() ?? response({ is_enabled: true });
     return routes[path]?.() ?? response([], true);
   });
 }
@@ -285,6 +288,7 @@ describe("App authentication flow", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       if (String(input) === "/api/auth/refresh/") return response({}, false, 401);
       if (String(input) === "/api/installation/description/") return response({ sections: [] });
+      if (String(input) === customerIdentityPath) return response({ is_enabled: true });
       throw new TypeError("network unavailable");
     });
     render(<App />);
@@ -724,6 +728,7 @@ describe("App authentication flow", () => {
       "/api/auth/me/": () => response(verifiedUser),
     });
     fetchMock.mockImplementation(async (input, options) => {
+      if (String(input) === customerIdentityPath) return response({ is_enabled: true });
       if (String(input) === "/api/auth/refresh/") return response({ access: "restored-token" });
       if (String(input) === "/api/auth/me/" && options?.method === "PATCH") {
         return response({
@@ -857,5 +862,49 @@ describe("Management installation readiness", () => {
     expect(await screen.findByRole("heading", { name: "Operator sign-in" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Forgot password?" }));
     expect(screen.getByRole("heading", { name: "Reset your password" })).toBeVisible();
+  });
+});
+
+describe("Public customer identity availability", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.history.replaceState({}, "", "/login");
+  });
+
+  it.each([false, true])("hides direct login and account controls when disabled (session: %s)", async (signedIn) => {
+    const fetch = mockApi({
+      [customerIdentityPath]: () => response({ is_enabled: false }),
+      "/api/auth/refresh/": () => signedIn ? response({ access: "restored" }) : response({}, false, 401),
+      "/api/auth/me/": () => response(verifiedUser),
+    });
+    render(<App />);
+
+    await screen.findByText("Authentication and catalog development surface");
+    expect(screen.queryByRole("button", { name: "Sign in | Register" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "alice" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Welcome back" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Account" })).not.toBeInTheDocument();
+    expect(fetch.mock.calls.find(([path]) => path === customerIdentityPath)?.[1]).toMatchObject({
+      cache: "no-store", credentials: "omit",
+    });
+  });
+
+  it("removes an open account panel when a restored public page rechecks CIAM", async () => {
+    let enabled = true;
+    mockApi({
+      [customerIdentityPath]: () => response({ is_enabled: enabled }),
+      "/api/auth/refresh/": () => response({ access: "restored" }),
+      "/api/auth/me/": () => response(verifiedUser),
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "alice" }));
+    expect(screen.getByRole("heading", { name: "Account" })).toBeVisible();
+    enabled = false;
+    await act(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await screen.findByText("Authentication and catalog development surface");
+    expect(screen.queryByRole("button", { name: "alice" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Account" })).not.toBeInTheDocument();
   });
 });

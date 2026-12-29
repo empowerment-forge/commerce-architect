@@ -66,7 +66,7 @@ def recovery_params(message=None):
 
 
 @pytest.mark.django_db
-def test_registration_success(client):
+def test_registration_success(client, enabled_customer_identity):
     response = client.post(
         "/api/auth/register/",
         registration_payload(email="newuser@example.com"),
@@ -132,7 +132,7 @@ def test_readable_console_url_round_trips_through_verification_api(
 
 
 @pytest.mark.django_db
-def test_registration_failure_duplicate_user(client):
+def test_registration_failure_duplicate_user(client, enabled_customer_identity):
     User.objects.create_user(username="newuser", password="SecurePass123!")
 
     response = client.post(
@@ -146,7 +146,7 @@ def test_registration_failure_duplicate_user(client):
 
 
 @pytest.mark.django_db
-def test_registration_rejects_duplicate_email_case_insensitively(client):
+def test_registration_rejects_duplicate_email_case_insensitively(client, enabled_customer_identity):
     first = client.post(
         "/api/auth/register/",
         registration_payload(),
@@ -174,7 +174,7 @@ def test_registration_rejects_duplicate_email_case_insensitively(client):
     ],
 )
 def test_registration_applies_each_configured_password_validator(
-    client, password, expected_message
+    client, enabled_customer_identity, password, expected_message
 ):
     response = client.post(
         "/api/auth/register/",
@@ -189,7 +189,7 @@ def test_registration_applies_each_configured_password_validator(
 
 
 @pytest.mark.django_db
-def test_registration_delivery_failure_retains_unverified_account(client):
+def test_registration_delivery_failure_retains_unverified_account(client, enabled_customer_identity):
     with patch("accounts.views.send_verification_email", side_effect=OSError):
         response = client.post(
             "/api/auth/register/",
@@ -204,7 +204,7 @@ def test_registration_delivery_failure_retains_unverified_account(client):
 
 
 @pytest.mark.django_db
-def test_verification_success_and_reuse_is_idempotent(client):
+def test_verification_success_and_reuse_is_idempotent(client, enabled_customer_identity):
     client.post(
         "/api/auth/register/",
         registration_payload(),
@@ -228,7 +228,7 @@ def test_verification_success_and_reuse_is_idempotent(client):
 
 
 @pytest.mark.django_db
-def test_verification_rejects_tampered_wrong_and_expired_tokens(client, settings):
+def test_verification_rejects_tampered_wrong_and_expired_tokens(client, enabled_customer_identity, settings):
     client.post(
         "/api/auth/register/",
         registration_payload(),
@@ -261,7 +261,7 @@ def test_verification_rejects_tampered_wrong_and_expired_tokens(client, settings
 
 
 @pytest.mark.django_db
-def test_resend_is_enumeration_resistant_and_supersedes_token(client):
+def test_resend_is_enumeration_resistant_and_supersedes_token(client, enabled_customer_identity):
     client.post(
         "/api/auth/register/",
         registration_payload(),
@@ -295,7 +295,7 @@ def test_resend_is_enumeration_resistant_and_supersedes_token(client):
 
 
 @pytest.mark.django_db
-def test_resend_cooldown_and_verified_account_send_nothing(client):
+def test_resend_cooldown_and_verified_account_send_nothing(client, enabled_customer_identity):
     client.post(
         "/api/auth/register/",
         registration_payload(),
@@ -345,7 +345,7 @@ def test_public_resend_rejects_malformed_email_without_account_detail(client):
 
 
 @pytest.mark.django_db
-def test_authenticated_resend_targets_current_email_and_rotates_token(client):
+def test_authenticated_resend_targets_current_email_and_rotates_token(client, enabled_customer_identity):
     client.post(
         "/api/auth/register/",
         registration_payload(),
@@ -382,7 +382,7 @@ def test_authenticated_resend_targets_current_email_and_rotates_token(client):
 
 
 @pytest.mark.django_db
-def test_authenticated_resend_reports_cooldown_without_sending(client):
+def test_authenticated_resend_reports_cooldown_without_sending(client, enabled_customer_identity):
     client.post(
         "/api/auth/register/",
         registration_payload(),
@@ -420,7 +420,7 @@ def test_authenticated_resend_reports_cooldown_without_sending(client):
 
 
 @pytest.mark.django_db
-def test_authenticated_resend_does_not_send_for_verified_account(client):
+def test_authenticated_resend_does_not_send_for_verified_account(client, enabled_customer_identity):
     client.post(
         "/api/auth/register/",
         registration_payload(),
@@ -459,7 +459,7 @@ def test_authenticated_resend_requires_authentication(client):
 
 
 @pytest.mark.django_db
-def test_authenticated_resend_reports_delivery_failure(client):
+def test_authenticated_resend_reports_delivery_failure(client, enabled_customer_identity):
     client.post(
         "/api/auth/register/",
         registration_payload(),
@@ -524,7 +524,7 @@ def test_token_obtain_failure(client):
 
 
 @pytest.mark.django_db
-def test_login_enforcement_blocks_unverified_and_allows_verified(client, settings):
+def test_login_enforcement_blocks_unverified_and_allows_verified(client, enabled_customer_identity, settings):
     settings.AUTH_REQUIRE_VERIFIED_EMAIL = True
     client.post(
         "/api/auth/register/",
@@ -553,7 +553,7 @@ def test_login_enforcement_blocks_unverified_and_allows_verified(client, setting
 
 
 @pytest.mark.django_db
-def test_login_enforcement_disabled_allows_unverified(client, settings):
+def test_login_enforcement_disabled_allows_unverified(client, enabled_customer_identity, settings):
     settings.AUTH_REQUIRE_VERIFIED_EMAIL = False
     client.post(
         "/api/auth/register/",
@@ -571,7 +571,7 @@ def test_login_enforcement_disabled_allows_unverified(client, settings):
 
 
 @pytest.mark.django_db
-def test_email_change_invalidates_verification_and_old_token(client, settings):
+def test_email_change_invalidates_verification_and_old_token(client, enabled_customer_identity, settings):
     settings.AUTH_REQUIRE_VERIFIED_EMAIL = True
     client.post(
         "/api/auth/register/",
@@ -635,7 +635,7 @@ def test_email_change_invalidates_verification_and_old_token(client, settings):
 
 
 @pytest.mark.django_db
-def test_email_change_rejects_duplicate_and_resend_uses_only_current_email(client):
+def test_email_change_rejects_duplicate_and_resend_uses_only_current_email(client, enabled_customer_identity):
     other = User.objects.create_user(
         username="other",
         email="reserved@example.com",
@@ -685,7 +685,7 @@ def test_email_change_rejects_duplicate_and_resend_uses_only_current_email(clien
 
 
 @pytest.mark.django_db
-def test_email_change_delivery_failure_keeps_new_address_unverified(client):
+def test_email_change_delivery_failure_keeps_new_address_unverified(client, enabled_customer_identity):
     client.post(
         "/api/auth/register/",
         registration_payload(),

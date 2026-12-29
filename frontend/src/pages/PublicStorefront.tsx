@@ -1,14 +1,16 @@
 import { useCallback, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
 
-import { getInstallationDescription } from "../api/storefront";
+import { getInstallationDescription, getPublicCustomerIdentity } from "../api/storefront";
 import { ProductListPage } from "./ProductListPage";
 
 type StorefrontView = "loading" | "setup" | "empty" | "products" | "error";
 
 export function PublicStorefront({ renderShell }: {
-  renderShell?: (showControls: boolean) => ReactNode;
+  renderShell?: (showControls: boolean, customerIdentityEnabled: boolean) => ReactNode;
 }) {
+  const [customerIdentityEnabled, setCustomerIdentityEnabled] = useState(false);
+  const hasShell = Boolean(renderShell);
   const [view, setView] = useState<StorefrontView>("loading");
   const [load, setLoad] = useState({ attempt: 0, recheck: false });
 
@@ -23,23 +25,32 @@ export function PublicStorefront({ renderShell }: {
       if (!signal.aborted) setView("error");
     });
 
+    if (hasShell) {
+      getPublicCustomerIdentity(signal).then((enabled) => {
+        if (!signal.aborted) setCustomerIdentityEnabled(enabled);
+      }).catch(() => {
+        if (!signal.aborted) setCustomerIdentityEnabled(false);
+      });
+    }
+
     const cancel = () => controller.abort();
     window.addEventListener("pagehide", cancel);
     return () => {
       window.removeEventListener("pagehide", cancel);
       cancel();
     };
-  }, [load]);
+  }, [hasShell, load]);
 
   const reload = useCallback((recheck: boolean) => {
     setView("loading");
+    setCustomerIdentityEnabled(false);
     setLoad(({ attempt }) => ({ attempt: attempt + 1, recheck }));
   }, []);
   const recheckProducts = useCallback(() => reload(true), [reload]);
 
   return (
     <>
-      {renderShell?.(view !== "setup" && (view !== "loading" || load.attempt > 0))}
+      {renderShell?.(view !== "setup" && (view !== "loading" || load.attempt > 0), customerIdentityEnabled)}
       {view === "setup" && (
         <main className="mx-auto max-w-6xl space-y-3 px-4 py-12 sm:px-6">
           <h2 className="text-2xl font-semibold">Coming soon</h2>

@@ -44,8 +44,10 @@ from .services import (
     verify_email,
 )
 from organizations.authorization import OperatorAuthorizationDenied, resolve_operator_authorization
+from organizations.ciam import public_customer_identity_enabled
 from organizations.permissions import ORGANIZATION_CAPABILITIES_MANAGE
 from organizations.reauthentication import (
+    CIAM_CONFIGURATION_PURPOSE,
     RECENT_AUTHENTICATION_PURPOSE,
     issue_recent_authentication,
 )
@@ -83,6 +85,11 @@ class RegisterView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
+        if not public_customer_identity_enabled():
+            return Response(
+                {"code": "customer_registration_unavailable", "detail": "Customer registration is unavailable."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
@@ -382,7 +389,7 @@ class ReauthenticateView(APIView):
         serializer.is_valid(raise_exception=True)
         organization_id = serializer.validated_data["organization_id"]
         purpose = serializer.validated_data["purpose"]
-        if purpose != RECENT_AUTHENTICATION_PURPOSE:
+        if purpose not in (RECENT_AUTHENTICATION_PURPOSE, CIAM_CONFIGURATION_PURPOSE):
             return Response(
                 {"code": "unsupported_purpose", "detail": "This purpose is not supported."},
                 status=status.HTTP_400_BAD_REQUEST,

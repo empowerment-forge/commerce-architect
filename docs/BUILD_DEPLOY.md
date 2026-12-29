@@ -35,8 +35,9 @@ flowchart TD
     PM -->|"Application release"| PD["Deploy pinned digests to Railway production"]
     PD --> V["Verify running digests, health and public routes"]
     PM -->|"Docs-only release"| DV["Verify documentation and retain deployed digests"]
-    V --> S["Protected main-to-develop PR and regular merge"]
-    DV --> S
+    V --> RS["Trusted default-branch synchronization verifies the completed promotion"]
+    DV --> RS
+    RS --> S["App opens protected PR and merges after verified CI"]
     S --> A
     A --> E["Verify main is an ancestor and zero commits are exclusive to main"]
     E --> T["Complete release and annotate main for a versioned application release"]
@@ -47,7 +48,7 @@ flowchart TD
 | Branch | Active GitHub rulesets | Required GitHub Actions check | Permitted merges |
 | --- | --- | --- | --- |
 | `develop` | [Protect develop](https://github.com/empowerment-forge/commerce-architect/rules/20674005) | `test` | Merge, squash or rebase. Ancestry synchronization and PR #186 require a regular merge commit. |
-| `main` | [Protect main](https://github.com/empowerment-forge/commerce-architect/rules/20674004) and [Main release merge commits](https://github.com/empowerment-forge/commerce-architect/rules/30380928) | `release-validation` | Regular merge commit only. Owner reviews and merges the promotion PR manually. |
+| `main` | [Protect main](https://github.com/empowerment-forge/commerce-architect/rules/20674004) and [Main release merge commits](https://github.com/empowerment-forge/commerce-architect/rules/30380928) | `release-validation` and `release-source-guard` | Regular merge commit only. Owner reviews and merges the promotion PR manually. |
 
 Both branches require PRs, strict up-to-date status checks, and resolved review
 conversations. The rulesets block deletion and force-pushes and have no bypass
@@ -56,11 +57,13 @@ approval and last-push approval are disabled. The extra approval setting for
 unattributed Copilot changes has no effect with a zero approval minimum. The
 project requires owner review of production promotions as an operating procedure.
 
-**Administrator activation pending.** The trusted, base-branch
-`release-source-guard` already exists on `main`, and the ruleset must still
-require it alongside `release-validation`. Verify a same-repository `develop`
-PR succeeds with the applicable validation and that another branch or fork
-fails before closing [issue #123](https://github.com/empowerment-forge/commerce-architect/issues/123).
+The required `release-source-guard` runs from the base branch via
+`pull_request_target` and admits only same-repository `develop` as the source.
+The active workflow-specific Actions policy `Trusted release source` permits
+this event for `.github/workflows/release-source.yml`. The job has empty token
+permissions and uses no checkout or external actions. Keep that exception
+scoped to the guard. [Issue #123](https://github.com/empowerment-forge/commerce-architect/issues/123)
+tracks live release governance acceptance.
 
 ### Validation and effects
 
@@ -141,32 +144,54 @@ merge that emits the normal `develop` push event. PRs created using the
 workflow's built-in `GITHUB_TOKEN` require workflow approval and pushes made
 with it suppress push-triggered workflows. A repository-scoped GitHub App
 lets the ordinary events run without a bypass role. OIDC limits authentication
-to named jobs on `main` and yields short-lived installation tokens without a
-stored private key or PAT. [GitHub workflow event behavior](https://docs.github.com/en/actions/concepts/security/github_token)
+to the trusted workflow on `main` in the synchronization environment. It yields
+short-lived installation tokens without a stored private key or PAT.
+[GitHub workflow event behavior](https://docs.github.com/en/actions/concepts/security/github_token)
 
 ### Administrator setup for synchronization
 
-Before production uses the new lifecycle, an organization owner or App
-manager must complete these steps.
+1. Install the private organization-owned Commerce Architect Release Sync App
+   on this repository only. Grant repository **Contents** and **Pull requests**
+   write access and the standard **Metadata** read access. Grant no bypass,
+   workflow-write, package-write or Railway permissions.
+2. Keep the `release-sync` environment restricted to the `main` branch and
+   set its `RELEASE_SYNC_APP_CLIENT_ID` variable to the App's client ID.
+3. Keep or configure the exact federation policy for this standalone workflow.
 
-1. Install a private organization-owned GitHub App on this repository only.
-   Grant repository **Contents** and **Pull requests** write access.
-2. Create the `release-sync` environment restricted to `main` and set its
-   `RELEASE_SYNC_APP_CLIENT_ID` variable.
-3. Configure workload federation for `refs/heads/main` and the `release-sync`
-   environment using the following trust policies.
-   [GitHub App workload federation](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app)
+| Claim | Required value |
+| --- | --- |
+| Issuer | `https://token.actions.githubusercontent.com` |
+| Audience | `https://github.com/login/oauth` |
+| Repository | `empowerment-forge/commerce-architect` |
+| Branch ref | `refs/heads/main` |
+| Workflow ref | `empowerment-forge/commerce-architect/.github/workflows/release-synchronization.yml@refs/heads/main` |
+| Event | `workflow_run` |
+| Environment | `release-sync` |
 
-| Top-level workflow | Event | Additional claim |
-| --- | --- | --- |
-| `.github/workflows/production-promotion.yml` | `pull_request` | `job_workflow_ref` = `empowerment-forge/commerce-architect/.github/workflows/release-synchronization.yml@refs/heads/main` |
-| `.github/workflows/release-synchronization.yml` | `workflow_run` | Trust the completion event for the named workflow on `main`. |
+The standalone workflow uses the same policy for promotion and CI completions.
+Keep GitHub's default issuer and the audience used by the pinned
+`actions/create-github-app-token` action. After this version is active on
+`main`, the former production caller policy
+`commerce-architect-release-sync` is obsolete. Retain
+`commerce-architect-release-sync-ci` if it matches the table.
+[GitHub App workload federation](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app)
 
-The App gets no workflow-write, package-write, deployment or branch bypass
-permissions. The synchronization job runs trusted `main` code. It verifies
-the App's PR, exact tested SHA and tree before requesting a protected merge.
-Complete independent operational acceptance of the App and synchronization
-workflow before relying on them for release completion.
+A reusable workflow inherits the caller's Actions event context. In v0.3.9,
+the merged-event expression and checked-out commit identified `main`, while
+the environment evaluated the caller's PR deployment ref. The standalone
+`workflow_run` uses the protected default branch for its workflow and code.
+Verify both environment admission and installation token issuance in live
+runs. The change is operational when this version is on `main` and the
+initial and final synchronization runs have passed.
+
+For a federation HTTP 401, compare the claims logged by the pinned token
+action with the App's workload federation policy and confirm the environment
+variable identifies that App. The v0.3.9
+[controlled probe](https://github.com/empowerment-forge/commerce-architect/actions/runs/52405450144)
+reached the environment on `main` and received an OIDC token. GitHub rejected
+the App authentication exchange. After correcting the policy or client ID,
+rerun that probe to verify installation token issuance and the already
+integrated no-op. The probe has no production deployment job.
 
 ## Release procedures
 
@@ -234,7 +259,7 @@ success. It writes neither remote state nor local branch refs.
 3. Complete relevant human acceptance. Open the PR with `base=main` and
    `head=develop`. For an application release, include the output pin block
    verbatim and review the source SHA, record digest and two image digests.
-   The owner selects **Create a merge commit** after the required check passes.
+   The owner selects **Create a merge commit** after both required checks pass.
    [New production PR comparison](https://github.com/empowerment-forge/commerce-architect/compare/main...develop?expand=1)
 4. The [production workflow](../.github/workflows/production-promotion.yml)
    independently verifies ancestry, PR source, exact head and current record
@@ -248,18 +273,49 @@ success. It writes neither remote state nor local branch refs.
 `--prepare` checks the current branches and reports the exact application
 candidate SHA before dispatch. The normal preflight verifies deployment
 evidence and is the gate before selecting a pin or opening a PR. An
-ancestry-only CI run cannot satisfy that evidence check. The first PR that
-carries these workflow changes is operational and needs a full pin.
+ancestry-only CI run cannot satisfy that evidence check. Changes to the
+synchronization workflow or its scripts classify as operational. Integrating
+them into `develop` runs the existing full CI and development publication
+and deployment. Activating them on `main` requires a planned, owner-approved
+application promotion with its reviewed immutable pin.
 
 ### Synchronize production history back to development
 
-The [synchronization workflow](../.github/workflows/release-synchronization.yml)
-starts after successful production route and digest verification or a verified
-docs-only merge. Keep the next promotion PR closed until synchronization
-completes. The workflow blocks on an open promotion PR. If `develop` advances,
-GitHub's strict rule rejects the stale candidate and automation creates or
-reuses one against the new tip. A completed release already reachable from
-`develop` is a successful no-op.
+1. In [Production promotion](https://github.com/empowerment-forge/commerce-architect/actions/workflows/production-promotion.yml),
+   verify the completed merged run for the production PR. For application
+   releases, the production job must deploy both pinned digests and pass
+   identity, health and route checks. For docs-only releases, the release
+   policy must verify the merged tree and documentation and skip deployment.
+2. The [synchronization workflow](../.github/workflows/release-synchronization.yml)
+   handles the completion on `main`. Its read-only job validates the
+   registered upstream workflow, repository, event, run attempt, exact
+   merged PR and Git parents, and relevant successful jobs. The App job
+   opens or reuses a deterministic synchronization PR. Its output names
+   the pending PR while the required `test` check runs.
+3. Completion of that PR's CI starts a second synchronization run on
+   `main`. It verifies CI for the exact head, the App authorship and
+   preserved tree, then requests a regular merge through GitHub's
+   protection rules. A success log records the merge SHA and verified
+   ancestry. An already integrated release succeeds without another PR.
+   Keep the next production PR closed until this completes. If `develop`
+   advances, strict checks protect the merge and the App prepares a new
+   candidate against the current tip.
+
+On the integrated `develop` push, open the `classify` job in CI and check
+for `ancestry validation` with identical tree evidence. The aggregate
+`test` must pass. Both image jobs, candidate publication and development
+deployment must be skipped. No new GHCR tags or promotion record are
+expected for the integrated SHA.
+
+For deployed image identities, open the active backend and frontend
+deployments in the Railway environment, or list deployments with
+`railway deployment list --project PROJECT_ID --environment ENVIRONMENT_ID --service SERVICE_ID --json`.
+Check the current successful deployment IDs and the `meta.image` digest
+references against the reviewed record pulled with
+`oras pull ghcr.io/empowerment-forge/commerce-architect-promotion-records@RECORD_DIGEST`.
+Use the completed promotion run's route and identity verification and the
+[live production health route](https://commerce.empowerment-forge.com/health/)
+to confirm service health.
 
 After the synchronization PR merges, verify using an authenticated clone of
 the canonical repository. The count must be `0 N` with zero on the left.
@@ -274,11 +330,25 @@ git fetch origin main develop &&
 
 | Failure | Recovery |
 | --- | --- |
-| Missing ancestry before promotion | Finish the protected synchronization and verify both refs before retrying preflight. If the automation is unavailable, branch from current `develop`, merge `main`, and open a reviewed PR to `develop`. Use **Create a merge commit** and wait for required CI. |
-| Synchronization blocked by a pin, configuration or checks | Resolve the blocker and rerun the failed job or the synchronization PR's CI. Leave the existing production pin under owner control. |
+| Synchronization failed after successful promotion | Resolve the blocker and rerun the standalone **Release synchronization** run using `gh run rerun SYNC_RUN_ID`. If the PR's CI failed, resolve the cause and rerun the entire CI run for the exact PR head. Use the protected manual procedure below if the standalone run is missing or its upstream attempt is no longer current. |
+| Missing ancestry before promotion | Complete synchronization or protected manual recovery, then verify both refs before retrying preflight. |
 | Development deployment interrupted | Inspect both Railway services and migration state. Resolve pending operations. Rerun failed jobs if the candidate and archives are eligible, or prepare current `develop`. If editing to the same digest leaves a failed deployment untouched, redeploy that exact digest in Railway development after checking migration state, then retry preparation. |
-| Production deployment failed | Resolve the Railway failure and rerun the failed jobs of the original merged promotion to verify the approved digests and start synchronization. A docs-only merge does not clear an earlier deployment failure. |
+| Production deployment failed | Resolve the Railway failure and rerun the original merged promotion as an authorized production operation to verify the approved digests and start synchronization. A docs-only merge does not clear an earlier deployment failure. |
 | Rollback required | Check schema compatibility and use the recorded last known-good digests. An image rollback does not undo migrations. Prefer a forward fix when compatibility is uncertain. |
+
+To recover manually, first verify the production deployment evidence, current
+branch tips and the exact reviewed tree. Resolve open production or
+synchronization PRs before creating a candidate. From the current
+`origin/develop`, create a branch such as `recovery/RELEASE-ancestry` outside
+the App's `release-sync/**` namespace. Merge current `origin/main` with
+`--no-ff` and preserve the full current development tree, including any
+concurrent changes. Verify the candidate has parents `[develop, main]` in
+that order and the exact original development tree. Open a PR to `develop`,
+wait for its required `test` check, and select **Create a merge commit**.
+If `develop` advances, rebuild the candidate from the new tip and revalidate.
+The manual PR uses normal validation, which can build both images. The
+verified ancestry-only integrated push skips publication and deployment.
+Rerun or recover synchronization independently of the production workflow.
 
 The [OP-03 production release](https://github.com/empowerment-forge/commerce-architect/pull/174)
 records the cleanup rollback pair for source `7b4875fd57b70c880fc7e6d7e5c6280ad8140c77`.
