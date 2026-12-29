@@ -77,11 +77,11 @@ export function DisableProductCommerceDialog({
   );
 }
 
-export function ProductCommercePasswordDialog({
+export function CapabilityPasswordDialog({
   organization, action, pending, error, cooldown, onCancel, onSubmit,
 }: {
   organization: string;
-  action: CommerceAction;
+  action: Pick<CommerceAction, "label" | "consequence">;
   pending: boolean;
   error: string | null;
   cooldown: PasswordCooldown | null;

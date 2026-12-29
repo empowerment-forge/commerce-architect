@@ -10,6 +10,7 @@ from accounts.models import AccountSecurityState
 
 RECENT_AUTHENTICATION_SALT = "commerce-architect.operator-recent-authentication.v1"
 RECENT_AUTHENTICATION_PURPOSE = "product_commerce.configuration"
+CIAM_CONFIGURATION_PURPOSE = "ciam.configuration"
 
 
 def _auth_value(request, key):

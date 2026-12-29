@@ -827,7 +827,7 @@ function App() {
   const publicPanelVisible = !restoring && !signingOut && visiblePanel !== null;
   const authPanelOpen = publicPanelVisible && visiblePanel === "auth" && !user && !accessToken;
 
-  const renderPublicShell = (showControls: boolean) => (
+  const renderPublicShell = (showControls: boolean, customerIdentityEnabled: boolean) => (
     <>
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-start justify-between gap-4 px-4 py-5 sm:px-6">
@@ -835,7 +835,7 @@ function App() {
             <h1 className="text-2xl font-bold">Commerce Architect</h1>
             {showControls && <p className="mt-1 text-sm text-slate-600">Authentication and catalog development surface</p>}
           </div>
-          {showControls && !restoring && !signingOut && (
+          {showControls && customerIdentityEnabled && !restoring && !signingOut && (
             user && accessToken ? (
               <button
                 aria-expanded={visiblePanel === "account"}
@@ -878,7 +878,7 @@ function App() {
           </button>
         </div>
       )}
-      {showControls && <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6" hidden={!publicPanelVisible}>
+      {showControls && customerIdentityEnabled && <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6" hidden={!publicPanelVisible}>
         {publicPanelVisible && sessionMessage && (
           <p
             className={`mb-4 text-sm ${sessionMessageSuccess ? "text-emerald-700" : "text-red-700"}`}

@@ -5,6 +5,7 @@ import App from "../App";
 import { PublicStorefront } from "./PublicStorefront";
 
 const descriptionPath = "/api/installation/description/";
+const customerIdentityPath = "/api/installation/customer-identity/";
 const productsPath = "/api/products/";
 const productSection = { type: "product_commerce", data_url: productsPath };
 const eligible = { sections: [productSection] };
@@ -106,7 +107,8 @@ it.each([
   ["unsupported only", { extra: "ignored", sections: [{ type: "future", data_url: "/valid_42/path-2/" }] }],
 ])("renders only the public shell for %s", async (_label, description) => {
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => (
-    path === descriptionPath ? reply(description) : reply({}, 401)
+    path === descriptionPath ? reply(description) :
+      path === customerIdentityPath ? reply({ is_enabled: true }) : reply({}, 401)
   ));
   render(<App />);
   expect(await screen.findByRole("heading", { name: "Commerce Architect" })).toBeInTheDocument();
@@ -145,7 +147,8 @@ it.each([
 it("shows the normal public controls after ownership is accepted and the page is revalidated", async () => {
   let ready = false;
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => (
-    path === descriptionPath ? reply(ready ? hidden : { sections: [], setup_pending: true }) : reply({}, 401)
+    path === descriptionPath ? reply(ready ? hidden : { sections: [], setup_pending: true }) :
+      path === customerIdentityPath ? reply({ is_enabled: ready }) : reply({}, 401)
   ));
   render(<App />);
   expect(await screen.findByText("Coming soon")).toBeVisible();
@@ -347,4 +350,20 @@ it.each(["/verify-email", "/reset-password", "/accept-organization-ownership"])(
   await act(async () => {});
   expect(publicPaths(fetch)).toEqual([]);
   expectNoProducts();
+});
+
+it.each([
+  ["disabled", { is_enabled: false }, 200],
+  ["unavailable", {}, 503],
+])("keeps a visible catalog while customer identity is %s", async (_state, identity, status) => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => {
+    if (path === descriptionPath) return reply(eligible);
+    if (path === productsPath) return reply([product]);
+    if (path === customerIdentityPath) return reply(identity, status);
+    return reply({}, 401);
+  });
+  render(<App />);
+
+  expect(await screen.findByRole("heading", { name: product.name })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Sign in | Register" })).not.toBeInTheDocument();
 });

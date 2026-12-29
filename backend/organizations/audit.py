@@ -20,6 +20,7 @@ ALLOWED_AUDIT_ACTIONS = frozenset(
         "organization.membership.revoked",
         "organization.settings.updated",
         "product_commerce.configuration.updated",
+        "ciam.configuration.updated",
     }
 )
 ALLOWED_AUDIT_TARGET_TYPES = frozenset(
@@ -29,6 +30,7 @@ ALLOWED_AUDIT_TARGET_TYPES = frozenset(
         "organization_membership",
         "organization_settings",
         "product_commerce_configuration",
+        "ciam_configuration",
     }
 )
 _FORBIDDEN_STATE_KEY_PARTS = frozenset(

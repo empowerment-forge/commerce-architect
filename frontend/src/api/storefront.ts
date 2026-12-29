@@ -51,3 +51,15 @@ export async function getInstallationDescription(signal: AbortSignal): Promise<I
   }
   return { setupPending: false, showProducts };
 }
+
+
+export async function getPublicCustomerIdentity(signal: AbortSignal): Promise<boolean> {
+  const result = await apiRequest<unknown>("/api/installation/customer-identity/", {
+    acceptJson: true,
+    cache: "no-store",
+    credentials: "omit",
+    expectedStatus: 200,
+    signal,
+  });
+  return Boolean(result && typeof result === "object" && "is_enabled" in result && result.is_enabled === true);
+}
