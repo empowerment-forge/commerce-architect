@@ -7,6 +7,7 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_variables
 from rest_framework import serializers, status
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.parsers import JSONParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -17,9 +18,42 @@ from accounts.serializers import SessionTokenObtainPairSerializer
 from accounts.throttling import FirstOwnerAcceptanceThrottle
 from accounts.views import set_refresh_cookie
 
-from .authorization import OperatorAuthorizationDenied, list_operator_contexts
+from .authorization import OperatorAuthorizationDenied, list_operator_contexts, require_management_sign_in
 from .bootstrap import accept_invitation, preview_invitation, register_first_owner
 from .permissions import ORGANIZATION_CAPABILITIES_VIEW
+
+
+class ManagementTokenSerializer(SessionTokenObtainPairSerializer):
+    @classmethod
+    def get_token(cls, user):
+        # Simple JWT calls this after password authentication, before persisting a refresh token.
+        require_management_sign_in(user)
+        return super().get_token(user)
+
+
+@method_decorator(never_cache, name="dispatch")
+class ManagementSignInView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    parser_classes = [JSONParser]
+
+    @sensitive_variables()
+    def post(self, request):
+        serializer = ManagementTokenSerializer(data=request.data, context={"request": request})
+        try:
+            serializer.is_valid(raise_exception=True)
+        except (AuthenticationFailed, OperatorAuthorizationDenied, serializers.ValidationError):
+            return Response(
+                {
+                    "code": "management_sign_in_denied",
+                    "detail": "Unable to sign in to Management with these credentials.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        response = Response({"access": serializer.validated_data["access"]})
+        set_refresh_cookie(response, serializer.validated_data["refresh"])
+        return response
 
 
 @method_decorator(never_cache, name="dispatch")

@@ -13,7 +13,7 @@ import {
   updatePersonalInformation,
 } from "./api/auth";
 import type { AuthUser } from "./api/auth";
-import { getOperatorAccessContext } from "./api/operator";
+import { getOperatorAccessContext, signInToManagement } from "./api/operator";
 import { getInstallationDescription } from "./api/storefront";
 import { ApiError, createAuthenticatedRequester, SessionExpiredError, SESSION_EXPIRED_MESSAGE } from "./api/client";
 import type { AuthenticatedRequester } from "./api/client";
@@ -119,7 +119,8 @@ function AuthPanel({ onClose, onLogin, operator = false, signInOnly = false }: A
         setRecoveryOpen(false);
         form.reset();
       } else {
-        const result = await loginAccount(
+        const signIn = operator ? signInToManagement : loginAccount;
+        const result = await signIn(
           String(data.get("username")),
           String(data.get("password")),
         );
@@ -582,9 +583,8 @@ function App() {
   const [signingOut, setSigningOut] = useState(false);
   const [managementDenied, setManagementDenied] = useState(false);
 
-  const returnToPublicSite = useCallback(() => {
+  const markManagementDenied = useCallback(() => {
     if (!accessTokenRef.current) return;
-    window.history.replaceState(null, "", "/");
     setVisiblePanel(null);
     setManagementDenied(true);
   }, []);
@@ -671,12 +671,13 @@ function App() {
     await refreshRequest.current?.catch(() => undefined);
     try {
       await logoutAccount();
+      setManagementDenied(false);
+      setSessionMessage(null);
     } catch {
-      // Local authentication state must clear even if server cleanup is unavailable.
+      setSessionMessage(managementDenied ? "Sign-out could not be completed. Try again." : null);
     } finally {
       clearSession();
       setVisiblePanel(null);
-      setSessionMessage(null);
       setSessionMessageSuccess(false);
       setSigningOut(false);
     }
@@ -782,6 +783,21 @@ function App() {
     if (restoring || signingOut) {
       return renderManagementPage(<p role="status">{restoring ? "Restoring your session…" : "Signing out…"}</p>);
     }
+    if (managementDenied) {
+      return renderManagementPage(
+        <div className="space-y-3">
+          <p role="alert">You do not have access to the management workspace.</p>
+          <p>Sign out to use a different account.</p>
+          <button
+            className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
+            onClick={logout}
+            type="button"
+          >
+            Sign out
+          </button>
+        </div>,
+      );
+    }
     if (restoreFailed) {
       return renderManagementPage(
         <div className="space-y-3">
@@ -806,7 +822,7 @@ function App() {
         <OperatorWorkspace
           key={`${user.id}:${user.email}:${user.email_verified}`}
           request={authenticatedRequest}
-          onAccessDenied={returnToPublicSite}
+          onAccessDenied={markManagementDenied}
           onSignInAgain={() => {
             clearSession();
             setVisiblePanel("auth");
@@ -866,18 +882,6 @@ function App() {
           )}
         </div>
       </header>
-      {showControls && managementDenied && (
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 pt-5 sm:px-6">
-          <p className="text-sm text-slate-700" role="alert">You do not have access to the management workspace.</p>
-          <button
-            className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
-            onClick={() => setManagementDenied(false)}
-            type="button"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
       {showControls && customerIdentityEnabled && <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6" hidden={!publicPanelVisible}>
         {publicPanelVisible && sessionMessage && (
           <p

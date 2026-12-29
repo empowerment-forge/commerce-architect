@@ -4,6 +4,14 @@ import type { AuthenticatedRequester } from "./client";
 
 type Invitation = { invitation: string; token: string };
 
+export function signInToManagement(username: string, password: string) {
+  return apiRequest<{ access: string }>("/api/operator/sign-in/", {
+    method: "POST",
+    body: { username, password },
+    credentials: "include",
+  });
+}
+
 export function getOperatorAccessContext(request: AuthenticatedRequester, signal: AbortSignal) {
   return request<OperatorAccessContext>("/api/operator/access-context/", {
     signal,

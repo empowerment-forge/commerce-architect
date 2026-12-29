@@ -89,7 +89,7 @@ function server(initial: CommerceState = absent) {
     if (url === "/api/installation/description/") return reply({ sections: [] });
     if (url === "/api/auth/refresh/") return refresh();
     if (url === "/api/auth/me/") return reply(currentIdentity);
-    if (url === "/api/auth/token/") return reply({ access: "signed-in" });
+    if (url === "/api/operator/sign-in/") return reply({ access: "signed-in" });
     if (url === "/api/auth/logout/") return reply({});
     if (url === "/api/operator/access-context/") return accessContext();
     if (url === "/api/auth/reauthenticate/") return reauth(init);
