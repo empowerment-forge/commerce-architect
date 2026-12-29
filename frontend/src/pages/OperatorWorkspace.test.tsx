@@ -108,6 +108,7 @@ describe("Management at /manage", () => {
     const user = await submitLogin();
 
     expect(await screen.findByRole("heading", { name: "Capabilities" })).toBeVisible();
+    expect(await screen.findByText("Customer accounts: Disabled")).toBeVisible();
     expect(screen.getByRole("heading", { name: "Commerce Architect Management" })).toBeVisible();
     expect(screen.getByText("Signed in as alice")).toBeVisible();
     expect(screen.getByText("Organization role: Owner")).toBeVisible();
