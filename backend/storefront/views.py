@@ -1,3 +1,5 @@
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import cache_control
 from rest_framework.negotiation import DefaultContentNegotiation
 from rest_framework.permissions import AllowAny
 from rest_framework.renderers import JSONRenderer
@@ -5,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from organizations.bootstrap import first_owner_pending
+from organizations.ciam import public_customer_identity_enabled
 
 from .eligibility import StorefrontState, evaluate_product_commerce, resolve_public_organization
 
@@ -53,3 +56,9 @@ class InstallationDescriptionView(PublicStorefrontView):
         if evaluate_product_commerce(organization).state is StorefrontState.ELIGIBLE:
             sections.append({"type": "product_commerce", "data_url": "/api/products/"})
         return Response({"sections": sections})
+
+
+@method_decorator(cache_control(private=True, no_store=True), name="dispatch")
+class CustomerIdentityView(PublicStorefrontView):
+    def get(self, request):
+        return Response({"is_enabled": public_customer_identity_enabled()})

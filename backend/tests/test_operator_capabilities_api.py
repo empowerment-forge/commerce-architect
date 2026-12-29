@@ -88,27 +88,26 @@ def test_read_exact_schema_and_action_order(owner_context, state, labels):
     assert_private(response)
     assert response.status_code == 200
     payload = response.json()
-    assert payload == {
-        "organization_id": organization.pk,
-        "capabilities": [{
-            "key": "product_commerce", "name": "Product Commerce", "installed": True,
-            "state": asdict(state), "is_configured_storefront": True, "has_products": False,
-            "actions": [{
-                "transition": "disable" if label == "Keep disabled" else label.lower(),
-                "label": label,
-                "consequence": {
-                    "Enable": "Records Product Commerce as enabled with public presentation hidden.",
-                    "Keep disabled": "Records Product Commerce as disabled with public presentation hidden. "
-                                     "Existing catalog data is retained.",
-                    "Show": "Shows the public Products section on the next public entry or refresh.",
-                    "Hide": "Hides the public Products section on the next public entry or refresh. "
-                            "Product Commerce stays enabled.",
-                    "Disable": "Disables Product Commerce and clears its configured public presentation. "
-                               "Existing catalog data is retained.",
-                }[label],
-                "blockers": [],
-            } for label in labels],
-        }],
+    assert payload["organization_id"] == organization.pk
+    assert {entry["key"] for entry in payload["capabilities"]} == {"product_commerce", "ciam"}
+    assert payload["capabilities"][0] == {
+        "key": "product_commerce", "name": "Product Commerce", "installed": True,
+        "state": asdict(state), "is_configured_storefront": True, "has_products": False,
+        "actions": [{
+            "transition": "disable" if label == "Keep disabled" else label.lower(),
+            "label": label,
+            "consequence": {
+                "Enable": "Records Product Commerce as enabled with public presentation hidden.",
+                "Keep disabled": "Records Product Commerce as disabled with public presentation hidden. "
+                                 "Existing catalog data is retained.",
+                "Show": "Shows the public Products section on the next public entry or refresh.",
+                "Hide": "Hides the public Products section on the next public entry or refresh. "
+                        "Product Commerce stays enabled.",
+                "Disable": "Disables Product Commerce and clears its configured public presentation. "
+                           "Existing catalog data is retained.",
+            }[label],
+            "blockers": [],
+        } for label in labels],
     }
     assert ProductCommerceConfiguration.objects.count() == int(state.configured)
     assert not OrganizationAuditEvent.objects.exists()

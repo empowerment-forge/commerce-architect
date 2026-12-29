@@ -9,6 +9,9 @@ const identity = {
   phone: "", email: "alice@example.com", email_verified: true, email_verified_at: null,
 };
 
+const customerIdentityPath = "/api/installation/customer-identity/";
+const ciamPath = "/api/operator/organizations/10/capabilities/ciam/";
+
 const accessDeniedMessage = "You do not have access to the management workspace.";
 
 const harbor: OperatorOrganization = {
@@ -32,6 +35,10 @@ function mockSession({
   login = () => reply({ access: "signed-in" }),
   logout = () => reply({ detail: "Logged out." }),
   updateAccount = () => reply(identity),
+  customerIdentity = () => true,
+  ciamDetail = () => reply({ organization_id: 10, key: "ciam", state: { configured: false, is_enabled: false }, actions: [] }),
+  reauth = () => reply({ proof: "ciam-proof", expires_in: 300 }),
+  ciamTransition = () => reply({}, 400),
 }: {
   signedIn?: boolean;
   access?: () => Response | Promise<Response>;
@@ -39,6 +46,10 @@ function mockSession({
   login?: () => Response;
   logout?: () => Response;
   updateAccount?: () => Response;
+  customerIdentity?: () => boolean;
+  ciamDetail?: () => Response;
+  reauth?: (init?: RequestInit) => Response;
+  ciamTransition?: (init?: RequestInit) => Response;
 } = {}) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     switch (String(input)) {
@@ -47,6 +58,10 @@ function mockSession({
       case "/api/auth/me/": return init?.method === "PATCH" ? updateAccount() : reply(identity);
       case "/api/auth/token/": return login();
       case "/api/auth/logout/": return logout();
+      case "/api/auth/reauthenticate/": return reauth(init);
+      case ciamPath: return ciamDetail();
+      case ciamPath + "transitions/": return ciamTransition(init);
+      case customerIdentityPath: return reply({ is_enabled: customerIdentity() });
       case "/api/operator/access-context/": return access();
       case "/api/operator/organizations/10/capabilities/": return reply({
         organization_id: 10,
@@ -98,7 +113,7 @@ describe("Management at /manage", () => {
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
       "/api/installation/description/", "/api/auth/refresh/", "/api/auth/token/", "/api/auth/me/",
       "/api/operator/access-context/",
-      "/api/operator/organizations/10/capabilities/",
+      "/api/operator/organizations/10/capabilities/", ciamPath,
     ]);
     expect(fetch.mock.calls.at(-1)?.[1]?.headers).toEqual({
       Accept: "application/json", Authorization: "Bearer signed-in",
@@ -422,4 +437,67 @@ describe("Navigation between the storefront and management", () => {
     await act(() => old.resolve(reply({ organizations: [harbor] })));
     expect(screen.queryByRole("link", { name: "Manage business" })).not.toBeInTheDocument();
   });
+});
+
+it("changes CIAM through Management and follows View site with the operator session intact", async () => {
+  vi.restoreAllMocks();
+  window.history.replaceState({}, "", "/manage/");
+  let enabled = true;
+  const reauth = vi.fn(() => reply({ proof: "ciam-proof", expires_in: 300 }));
+  const transition = vi.fn((init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    enabled = body.transition === "enable";
+    return reply({
+      organization_id: 10, capability: "ciam", ...body,
+      resulting_state: { configured: true, is_enabled: enabled },
+    });
+  });
+  const fetch = mockSession({
+    signedIn: false,
+    access: () => reply({ organizations: [{
+      ...harbor, permissions: [...harbor.permissions, "organization.capabilities.manage"],
+    }] }),
+    customerIdentity: () => enabled,
+    ciamDetail: () => reply({
+      organization_id: 10, key: "ciam", state: { configured: true, is_enabled: enabled },
+      actions: [{
+        transition: enabled ? "disable" : "enable", label: enabled ? "Disable CIAM" : "Enable CIAM",
+        consequence: "Changes customer account availability.",
+      }],
+    }),
+    reauth, ciamTransition: transition,
+    refresh: vi.fn()
+      .mockImplementationOnce(() => reply({}, 401))
+      .mockImplementation(() => reply({ access: "restored" })),
+  });
+  const management = render(<App />);
+  const user = await submitLogin();
+
+  await user.click(await screen.findByRole("button", { name: "Disable CIAM" }));
+  const dialog = screen.getByRole("dialog", { name: "Confirm your password" });
+  await user.type(within(dialog).getByLabelText("Current password"), "example-password");
+  await user.click(within(dialog).getByRole("button", { name: "Confirm and continue" }));
+  expect(await screen.findByText("Customer accounts: Disabled")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Enable CIAM" })).toBeVisible();
+  expect(reauth).toHaveBeenCalledWith(expect.objectContaining({
+    body: JSON.stringify({ organization_id: 10, purpose: "ciam.configuration", password: "example-password" }),
+  }));
+  expect(transition).toHaveBeenCalledWith(expect.objectContaining({
+    headers: expect.objectContaining({ "X-Recent-Authentication": "ciam-proof" }),
+  }));
+
+  const destination = screen.getByRole("link", { name: "View site" }).getAttribute("href");
+  expect(destination).toBe("/");
+  management.unmount();
+  window.history.replaceState({}, "", destination);
+  const storefront = render(<App />);
+  await screen.findByText("Authentication and catalog development surface");
+  expect(screen.queryByRole("button", { name: "Sign in | Register" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "alice" })).not.toBeInTheDocument();
+
+  storefront.unmount();
+  window.history.replaceState({}, "", "/manage/");
+  render(<App />);
+  expect(await screen.findByText("Signed in as alice")).toBeVisible();
+  expect(fetch.mock.calls.filter(([path]) => path === "/api/auth/token/")).toHaveLength(1);
 });

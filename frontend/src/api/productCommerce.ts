@@ -58,11 +58,14 @@ export async function getProductCommerce(
 ): Promise<CommerceCapability> {
   const result = await request<unknown>(capabilityPath(organizationId), { acceptJson: true, signal });
   if (!isObject(result) || result.organization_id !== organizationId ||
-    !Array.isArray(result.capabilities) || result.capabilities.length !== 1 ||
-    !isCapability(result.capabilities[0])) {
+    !Array.isArray(result.capabilities)) {
     throw new Error("Unexpected capability response");
   }
-  return result.capabilities[0];
+  const entries = result.capabilities.filter((entry: unknown) => isObject(entry) && entry.key === "product_commerce");
+  if (entries.length !== 1 || !isCapability(entries[0])) {
+    throw new Error("Unexpected Product Commerce capability");
+  }
+  return entries[0];
 }
 
 export async function applyProductCommerceTransition(
@@ -81,18 +84,4 @@ export async function applyProductCommerceTransition(
     throw new Error("Unexpected transition response");
   }
   return result.resulting_state;
-}
-
-export async function reauthenticateProductCommerce(
-  request: AuthenticatedRequester, organizationId: number, password: string, signal: AbortSignal,
-) {
-  const result = await request<unknown>("/api/auth/reauthenticate/", {
-    method: "POST", signal, acceptJson: true,
-    body: { organization_id: organizationId, purpose: "product_commerce.configuration", password },
-  });
-  if (!isObject(result) || typeof result.proof !== "string" || !result.proof ||
-    typeof result.expires_in !== "number" || !Number.isFinite(result.expires_in) || result.expires_in <= 0) {
-    throw new Error("Unexpected reauthentication response");
-  }
-  return { proof: result.proof, expiresIn: result.expires_in };
 }

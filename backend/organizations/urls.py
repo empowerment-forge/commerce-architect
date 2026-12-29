@@ -1,6 +1,6 @@
 from django.urls import path, re_path
 
-from .capability_views import CapabilityListView, ProductCommerceTransitionView
+from .capability_views import CapabilityListView, CIAMDetailView, CIAMTransitionView, ProductCommerceTransitionView
 from .views import (
     FirstOwnerAcceptanceView, FirstOwnerPreviewView, FirstOwnerRegistrationView, OperatorAccessContextView,
 )
@@ -18,5 +18,13 @@ urlpatterns = [
     re_path(
         r"^organizations/(?P<organization_id>[1-9][0-9]*)/capabilities/product_commerce/transitions/$",
         ProductCommerceTransitionView.as_view(), name="operator-product-commerce-transitions",
+    ),
+    re_path(
+        r"^organizations/(?P<organization_id>[1-9][0-9]*)/capabilities/ciam/$",
+        CIAMDetailView.as_view(), name="operator-ciam",
+    ),
+    re_path(
+        r"^organizations/(?P<organization_id>[1-9][0-9]*)/capabilities/ciam/transitions/$",
+        CIAMTransitionView.as_view(), name="operator-ciam-transitions",
     ),
 ]

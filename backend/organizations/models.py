@@ -46,6 +46,17 @@ class Organization(models.Model):
         return self.name
 
 
+class CIAMConfiguration(models.Model):
+    organization = models.OneToOneField(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name="ciam_configuration",
+    )
+    is_enabled = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
 class InstallationConfiguration(models.Model):
     SINGLETON_ID = 1
 
