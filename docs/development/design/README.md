@@ -13,6 +13,10 @@ This directory is the repository home for stable design records and approved imp
 
 The architecture record identifies the original plan in Git. The working plan links to authoritative packet contracts and records the current sequence. Future work is not authorized merely by being listed in the plan.
 
+## User Administration
+
+[USER_ADMINISTRATION.md](user-administration/USER_ADMINISTRATION.md) is the design launchpad for account administration, authenticated session inventory and revocation, individual account disabling, and separate future commercial restrictions. Proposed packets require individual authorization; the Management workspace concept is not implemented by this document.
+
 ## Catalog Portability
 
 [CATALOG_PORTABILITY.md](../../CATALOG_PORTABILITY.md) is the authoritative reference. The [v1.0 archive](../archive/catalog-portability/v1.0/README.md) preserves the historical drafts.
