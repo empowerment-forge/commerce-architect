@@ -13,11 +13,12 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
+from organizations.authorization import lock_operator_write
 from organizations.permissions import INVOICES_SEND
 
 from . import services
 from .errors import InvoiceError
-from .models import AttemptStatus, EmailAttempt, Invoice, Status
+from .models import AttemptStatus, EmailAttempt, Status
 
 
 logger = logging.getLogger(__name__)
@@ -155,10 +156,12 @@ def handoff(connection, attempt, number):
 
 
 @transaction.atomic
-def record_outcome(context, attempt, status):
-    # Completion follows the same parent lock used for reservation, expiry and void.
-    Invoice.objects.select_for_update().defer("graphic").get(pk=attempt.invoice_id, organization=context.organization)
-    current = EmailAttempt.objects.defer("recipient").get(pk=attempt.pk)
+def record_outcome(request, context, attempt, status):
+    # Persist the authorized handoff even if access changed during transport.
+    # Acquire identity and scope locks before the invoice and outcome audit.
+    lock_operator_write(request, context.organization.pk)
+    invoice = services.get_invoice(context, attempt.invoice_id, lock=True)
+    current = invoice.email_attempts.defer("recipient").get(pk=attempt.pk)
     if current.status == AttemptStatus.PENDING:
         resolve(context, current, status, timezone.now())
     return current
@@ -172,7 +175,7 @@ def submit(request, organization_id, invoice_id, operation_id, recipient):
     connection, context, number = delivery
     outcome = handoff(connection, attempt, number)
     try:
-        result = record_outcome(context, attempt, outcome)
+        result = record_outcome(request, context, attempt, outcome)
     except Exception:
         # The reservation stays durable. Another handoff remains blocked through expiry.
         logger.error("Invoice mail outcome could not be recorded.")

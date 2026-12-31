@@ -61,6 +61,15 @@ function TermsFields({ terms, change }: { terms: Terms; change: (terms: Terms) =
   );
 }
 
+function fixedAdjustmentValue(value: string): string {
+  const parts = /^([0-9]+)(?:\.([0-9]{1,4}))?$/.exec(value);
+  if (!parts) return value;
+  const [, whole, fraction = ""] = parts;
+  // Keep any nonzero precision beyond cents for the operator to edit.
+  if (/[1-9]/.test(fraction.slice(2))) return value;
+  return `${whole}.${fraction.slice(0, 2).padEnd(2, "0")}`;
+}
+
 function AdjustmentFields({ name, adjustment, change }: {
   name: string; adjustment: Adjustment; change: (adjustment: Adjustment) => void;
 }) {
@@ -71,7 +80,10 @@ function AdjustmentFields({ name, adjustment, change }: {
         <Field label={`${name} mode`}><select className={input} value={adjustment.mode}
           onChange={(event) => {
             const mode = event.target.value as Adjustment["mode"];
-            change({ mode, value: adjustment.value });
+            const value = mode === "fixed" && adjustment.mode === "percentage"
+              ? fixedAdjustmentValue(adjustment.value)
+              : adjustment.value;
+            change({ mode, value });
           }}>
           <option value="fixed">Fixed amount (USD)</option><option value="percentage">Percentage</option>
         </select></Field>

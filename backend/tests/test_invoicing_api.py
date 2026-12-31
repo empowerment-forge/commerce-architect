@@ -1,12 +1,13 @@
 from datetime import timedelta
 from io import BytesIO
 from threading import Event
+from time import monotonic, sleep
 from uuid import uuid4
 
 import pytest
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 from PIL import Image, PngImagePlugin
 from pypdf import PdfReader, PdfWriter
@@ -17,6 +18,7 @@ from invoicing import documents, email_delivery, services
 from invoicing.errors import InvoiceError
 from invoicing.models import MAX_NUMBER, MAX_PDF_BYTES, EmailAttempt, Invoice, InvoiceSettings, IssuedPDF
 from organizations.models import OrganizationAuditEvent, OrganizationMembership
+from organizations.permissions import INVOICES_VOID
 from tests.test_contacts_api import assert_private
 from tests.test_operator_reauthentication import authenticated_client
 from tests.test_organization_membership import membership, verified_user
@@ -541,6 +543,96 @@ def test_concurrent_email_reservation_blocks_send_and_void(scope, delivery, monk
     run_in_parallel(lambda: send_json(staff, url + "email/", payload, 201), compete)
     assert len(mail.outbox) == 1
     assert EmailAttempt.objects.get().status == "submitted"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_email_outcome_and_void_serialize_in_operator_lock_order(scope, delivery, monkeypatch):
+    org, owner = scope
+    staff = add_operator(org, "invoice-outcome-staff", "staff")
+    url, draft = create(owner, org)
+    issue(owner, url)
+    payload = {"operation_id": str(uuid4()), "recipient": "transport@example.com"}
+    handoff_accepted = Event()
+    void_scope_locked = Event()
+    sender_pid = None
+    send_messages = email_delivery.MemoryBackend.send_messages
+    authorize_write = services.authorize_write
+
+    def finish_handoff(self, messages):
+        accepted = send_messages(self, messages)
+        handoff_accepted.set()
+        assert void_scope_locked.wait(timeout=5)
+        return accepted
+
+    def wait_for_competing_outcome(request, organization_id, permission):
+        context = authorize_write(request, organization_id, permission)
+        if permission == INVOICES_VOID:
+            void_scope_locked.set()
+            # Hold the scope locks until PostgreSQL reports that email completion
+            # is waiting. An invoice-first outcome then forms a deadlock here.
+            deadline = monotonic() + 5
+            with connection.cursor() as cursor:
+                while monotonic() < deadline:
+                    cursor.execute("SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", [sender_pid])
+                    if cursor.fetchone()[0]:
+                        return context
+                    sleep(0.01)
+            pytest.fail("Email completion did not wait for the competing transaction")
+        return context
+
+    def send():
+        nonlocal sender_pid
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_backend_pid()")
+            sender_pid, = cursor.fetchone()
+        return send_json(staff, url + "email/", payload, 201)
+
+    def void_during_completion():
+        assert handoff_accepted.wait(timeout=5)
+        return send_json(owner, url + "void/", {}, 409)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(email_delivery.MemoryBackend, "send_messages", finish_handoff)
+        patch.setattr(services, "authorize_write", wait_for_competing_outcome)
+        submitted, blocked = run_in_parallel(send, void_during_completion)
+
+    assert submitted["status"] == "submitted"
+    assert blocked["code"] == "invoice_email_in_progress"
+    assert len(mail.outbox) == 1
+    resolution = OrganizationAuditEvent.objects.get(
+        action="invoicing.email.resolved", target_identifier=draft["id"],
+    )
+    assert resolution.after_state == {"attempt_id": payload["operation_id"], "status": "submitted"}
+    assert EmailAttempt.objects.get().resolved_at is not None
+    send_json(owner, url + "void/", {}, 200)
+    assert send_json(staff, url + "email/", payload, 200) == submitted
+    assert len(mail.outbox) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_email_outcome_is_recorded_when_sender_loses_access_during_handoff(scope, delivery, monkeypatch):
+    org, owner = scope
+    sender = verified_user("invoice-revoked-during-handoff")
+    sender_membership = membership(org, sender, "staff")
+    staff = authenticated_client(sender)
+    url, draft = create(owner, org)
+    issue(owner, url)
+    send_messages = email_delivery.MemoryBackend.send_messages
+
+    def revoke_during_handoff(self, messages):
+        accepted = send_messages(self, messages)
+        OrganizationMembership.objects.filter(pk=sender_membership.pk).update(status="revoked")
+        return accepted
+
+    monkeypatch.setattr(email_delivery.MemoryBackend, "send_messages", revoke_during_handoff)
+    payload = {"operation_id": str(uuid4()), "recipient": "transport@example.com"}
+    assert send_json(staff, url + "email/", payload, 201)["status"] == "submitted"
+    assert send_json(staff, url + "email/", payload, 403)["code"] == "operator_not_authorized"
+    assert EmailAttempt.objects.get().status == "submitted"
+    assert OrganizationAuditEvent.objects.get(
+        action="invoicing.email.resolved", target_identifier=draft["id"],
+    ).actor_id == sender.pk
+    assert len(mail.outbox) == 1
 
 
 def test_json_and_db_constraints(scope):

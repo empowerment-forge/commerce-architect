@@ -119,6 +119,52 @@ it("lets Staff create, edit, duplicate and confirm deletion with the current rev
   expect(request).toHaveBeenCalledWith(root + duplicate.id + "/?revision=1", expect.objectContaining({ method: "DELETE" }));
 });
 
+it("saves compatible percentage adjustments as exact two-place fixed amounts", async () => {
+  const invoice: Invoice = {
+    ...draft, subtotal: "100.00",
+    tax: { mode: "percentage", value: "0.0000", amount: "0.00" },
+  };
+  const { user, request } = setup(invoice, (path, options) => {
+    if (path === url && options?.method === "PATCH") return {
+      ...invoice, revision: 2,
+      discount: { mode: "fixed", value: "12.50", amount: "12.50" },
+      tax: { mode: "fixed", value: "0.00", amount: "0.00" },
+    };
+  });
+  await open(user);
+  await user.selectOptions(await screen.findByLabelText("Discount mode"), "fixed");
+  await user.selectOptions(screen.getByLabelText("Tax mode"), "fixed");
+  expect(screen.getByLabelText("Discount value")).toHaveValue("12.50");
+  expect(screen.getByLabelText("Tax value")).toHaveValue("0.00");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByRole("heading", { name: /revision 2/ })).toBeVisible();
+  expect(request).toHaveBeenCalledWith(url, expect.objectContaining({
+    method: "PATCH",
+    body: { revision: 1, discount: { mode: "fixed", value: "12.50" }, tax: { mode: "fixed", value: "0.00" } },
+  }));
+});
+
+it("preserves a sub-cent percentage input when switching modes", async () => {
+  const invoice: Invoice = { ...draft, tax: { mode: "percentage", value: "7.2501", amount: "0.64" } };
+  const { user, request } = setup(invoice, (path, options) => {
+    if (path === url && options?.method === "PATCH") {
+      throw apiError(400, "invalid_request", "The request is invalid.", {
+        tax: { value: ["A fixed amount allows up to two decimal places."] },
+      });
+    }
+  });
+  await open(user);
+  await user.selectOptions(await screen.findByLabelText("Tax mode"), "fixed");
+  expect(screen.getByLabelText("Tax value")).toHaveValue("7.2501");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByText(/A fixed amount allows up to two decimal places/)).toBeVisible();
+  expect(request).toHaveBeenCalledWith(url, expect.objectContaining({
+    method: "PATCH", body: { revision: 1, tax: { mode: "fixed", value: "7.2501" } },
+  }));
+  await user.selectOptions(screen.getByLabelText("Tax mode"), "percentage");
+  expect(screen.getByLabelText("Tax value")).toHaveValue("7.2501");
+});
+
 it("copies selected contact entries and preserves draft edits when independent contact save fails", async () => {
   const { user, request } = setup(draft, (path, options) => {
     if (path === contactRoot + "?page=1") return { results: [contacts], page: 1, has_more: false };
