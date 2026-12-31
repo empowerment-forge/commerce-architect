@@ -8,6 +8,7 @@ from .views import (
 
 
 urlpatterns = [
+    re_path(r"^organizations/(?P<organization_id>[1-9][0-9]*)/invoices/", include("invoicing.urls")),
     re_path(r"^organizations/(?P<organization_id>[1-9][0-9]*)/contacts/", include("contacts.urls")),
     path("first-owner-invitations/preview/", FirstOwnerPreviewView.as_view(), name="first-owner-preview"),
     path("first-owner-invitations/register/", FirstOwnerRegistrationView.as_view(), name="first-owner-registration"),

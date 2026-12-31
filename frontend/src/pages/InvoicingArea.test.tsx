@@ -1,0 +1,320 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ApiError } from "../api/client";
+import type { AuthenticatedRequester } from "../api/client";
+import type { Invoice } from "../api/invoices";
+import { InvoicingArea } from "./InvoicingArea";
+
+const root = "/api/operator/organizations/10/invoices/";
+const contactRoot = "/api/operator/organizations/10/contacts/";
+const staff = ["invoices.view", "invoices.edit", "invoices.send", "contacts.view", "contacts.edit"];
+const admin = [...staff, "invoices.issue", "invoices.void", "invoices.configure"];
+const draft: Invoice = {
+  id: "11111111-2222-4333-aaaa-111111111111", revision: 1, status: "draft", number: null,
+  invoice_date: "2026-12-30", due_date: "2026-12-30", bill_to_display_name: "Billing name",
+  currency: "USD", total_due: "9.48", subtotal: "10.10", discounted_subtotal: "8.84",
+  discount: { mode: "percentage", value: "12.5000", amount: "1.26" },
+  tax: { mode: "fixed", value: "0.64", amount: "0.64" },
+  bill_to: { name: "Billing name", email: "bill@example.com" }, has_graphic: false,
+  letterhead: { business_name: "Business", address: { line1: "First Street", locality: "City", country: "US" } },
+  reference_number: "PO-12", terms: { kind: "due_on_receipt" }, notes: "", payment_instructions: "",
+  lines: [{ description: "Labor", quantity: "1.000", unit_price: "10.10", extended_amount: "10.10" }],
+  created_at: "2026-12-30T12:00:00Z", updated_at: "2026-12-30T12:00:00Z",
+  issued_at: null, voided_at: null, last_email_attempt: null,
+};
+const issued: Invoice = { ...draft, status: "issued", number: 7, issued_at: draft.created_at };
+const voided: Invoice = { ...issued, status: "void", voided_at: draft.created_at };
+const url = root + draft.id + "/";
+const apiError = (status: number, code: string, detail: string, errors?: object) =>
+  new ApiError(status, { code, detail, errors });
+const pageOf = (invoice: Invoice, page = 1, has_more = false) => ({ results: [invoice], page, has_more });
+const pdf = new Blob(["%PDF test"], { type: "application/pdf" });
+const contacts = {
+  id: "a1111111-2222-4333-aaaa-111111111111", display_name: "Ada Lovelace",
+  first_name: "Ada", last_name: "Lovelace", company_name: "Analytical Engines",
+  phone_numbers: [{ label: "work", value: "123456" }],
+  email_addresses: [{ label: "work", value: "work@example.com" }, { label: "home", value: "home@example.com" }],
+  postal_addresses: [{ label: "work", line1: "11 Example", locality: "London", country: "UK" }],
+};
+
+type Options = Parameters<AuthenticatedRequester>[1];
+function setup(invoice: Invoice, routes: (path: string, options: Options) => unknown = () => undefined,
+  permissions = staff) {
+  const request = vi.fn(async (path: string, options: Options) => {
+    const overridden = routes(path, options);
+    if (overridden !== undefined) return overridden;
+    if (path === root + "?page=1") return pageOf(invoice);
+    if (path === url) return invoice;
+    throw new Error("Unexpected route: " + path);
+  });
+  const lost = vi.fn();
+  const props = { organizationId: 10, request: request as AuthenticatedRequester, permissions,
+    onSignInAgain: vi.fn(), onAuthorizationLost: lost };
+  return { ...render(<InvoicingArea key={10} {...props} />), props, request, user: userEvent.setup(), lost };
+}
+
+async function open(user: ReturnType<typeof userEvent.setup>, name = "Draft · Billing name") {
+  await user.click(await screen.findByRole("button", { name }));
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+});
+
+it("preserves the list filters and page and puts search text in a POST body", async () => {
+  const { user, request } = setup(issued, (path, options) => {
+    if (path === root + "?page=1&status=issued") return pageOf(issued);
+    if (path === root + "search/") {
+      const page = (options?.body as { page: number }).page;
+      return pageOf(issued, page, page === 1);
+    }
+  });
+  await screen.findByRole("button", { name: "Invoice 7 · Billing name" });
+  await user.selectOptions(screen.getByLabelText("Invoice status"), "issued");
+  await user.type(screen.getByRole("searchbox", { name: "Search invoices" }), "Private search");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  await user.click(await screen.findByRole("button", { name: "Next page" }));
+  await open(user, "Invoice 7 · Billing name");
+  await user.click(await screen.findByRole("button", { name: "Back to invoices" }));
+  expect(screen.getByRole("searchbox")).toHaveValue("Private search");
+  expect(screen.getByLabelText("Invoice status")).toHaveValue("issued");
+  expect(await screen.findByText("Page 2")).toBeVisible();
+  expect(request).toHaveBeenLastCalledWith(root + "search/", expect.objectContaining({
+    method: "POST", body: { query: "Private search", page: 2, status: "issued" },
+  }));
+});
+
+it("lets Staff create, edit, duplicate and confirm deletion with the current revision", async () => {
+  const duplicate = { ...draft, id: "22222222-2222-4333-aaaa-111111111111" };
+  const { user, request } = setup(draft, (path, options) => {
+    if (path === root) return draft;
+    if (path === url && options?.method === "PATCH") return { ...draft, revision: 2, notes: "Edited",
+      tax: { mode: "percentage", value: "7.2500", amount: "0.64" } };
+    if (path === url + "duplicate/") return duplicate;
+    if (options?.method === "DELETE") return Promise.resolve(null);
+  });
+  await user.click(await screen.findByRole("button", { name: "New draft" }));
+  expect(await screen.findByRole("heading", { name: /Draft invoice/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Issue invoice" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Void invoice" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Preview PDF" })).toBeEnabled();
+  await user.type(screen.getByLabelText("Notes"), "Edited");
+  await user.selectOptions(screen.getByLabelText("Tax mode"), "percentage");
+  await user.clear(screen.getByLabelText("Tax value"));
+  await user.type(screen.getByLabelText("Tax value"), "7.25");
+  expect(screen.getByLabelText("Discount mode")).toHaveValue("percentage");
+  expect(screen.getByRole("button", { name: "Preview PDF" })).toBeDisabled();
+  expect(screen.getByText(/Applied discount/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByRole("heading", { name: /revision 2/ })).toBeVisible();
+  expect(request).toHaveBeenCalledWith(url, expect.objectContaining({ method: "PATCH",
+    body: { revision: 1, notes: "Edited", tax: { mode: "percentage", value: "7.25" } },
+  }));
+  await user.click(screen.getByRole("button", { name: "Duplicate" }));
+  expect(await screen.findByRole("heading", { name: /revision 1/ })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Delete draft" }));
+  expect(request.mock.calls.some(([, options]) => options?.method === "DELETE")).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Confirm deletion" }));
+  expect(await screen.findByText("Draft deleted.")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(root + duplicate.id + "/?revision=1", expect.objectContaining({ method: "DELETE" }));
+});
+
+it("copies selected contact entries and preserves draft edits when independent contact save fails", async () => {
+  const { user, request } = setup(draft, (path, options) => {
+    if (path === contactRoot + "?page=1") return { results: [contacts], page: 1, has_more: false };
+    if (path === contactRoot + contacts.id + "/") return contacts;
+    if (path === contactRoot && options?.method === "POST") {
+      throw apiError(400, "invalid_request", "Invalid contact", { first_name: ["Check the name."] });
+    }
+  });
+  await open(user);
+  await user.click(await screen.findByRole("button", { name: "Choose contact" }));
+  await user.click(await screen.findByRole("button", { name: "Ada Lovelace" }));
+  expect(await screen.findByLabelText("Contact phone")).toHaveValue("0");
+  expect(screen.getByLabelText("Contact email")).toHaveValue("");
+  await user.selectOptions(screen.getByLabelText("Contact email"), "1");
+  await user.click(screen.getByRole("button", { name: "Use billing details" }));
+  expect(screen.getByLabelText("Individual name")).toHaveValue("Ada Lovelace");
+  expect(screen.getByLabelText("Bill to address line 1")).toHaveValue("11 Example");
+  expect(screen.getByLabelText("Bill to email")).toHaveValue("home@example.com");
+  await user.click(screen.getByRole("button", { name: "Use manual billing entry" }));
+  await user.click(screen.getByRole("button", { name: "Save to Contacts" }));
+  const contactForm = screen.getByRole("region", { name: "Save to Contacts" });
+  expect(within(contactForm).getByLabelText("First name")).toHaveValue("Ada Lovelace");
+  expect(within(contactForm).getByLabelText("Company name")).toHaveValue("Analytical Engines");
+  await user.click(within(contactForm).getByRole("button", { name: "Save contact" }));
+  expect(await within(contactForm).findByText("Check the name.")).toBeVisible();
+  await user.click(within(contactForm).getByRole("button", { name: "Cancel" }));
+  expect(screen.getByLabelText("Individual name")).toHaveValue("Ada Lovelace");
+  expect(request.mock.calls.some(([path, options]) => path === url && options?.method === "PATCH")).toBe(false);
+});
+
+it("shows the latest revision before letting an operator restore unsaved fields after a conflict", async () => {
+  let reads = 0;
+  const { user } = setup(draft, (path, options) => {
+    if (path === url && options?.method === "PATCH") {
+      throw apiError(409, "invoice_revision_conflict", "Review the latest revision.");
+    }
+    if (path === url && ++reads > 1) return { ...draft, revision: 2, notes: "New saved notes" };
+  });
+  await open(user);
+  await user.type(await screen.findByLabelText("Notes"), "Unsaved notes");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByRole("heading", { name: /revision 2/ })).toBeVisible();
+  expect(screen.getByLabelText("Notes")).toHaveValue("New saved notes");
+  await user.click(screen.getByRole("button", { name: "Restore my unsaved fields" }));
+  expect(screen.getByLabelText("Notes")).toHaveValue("Unsaved notes");
+});
+
+it.each([
+  [draft, "draft/?revision=1", "Draft PDF · saved revision 1"],
+  [issued, "", "Official PDF"],
+  [voided, "", "Void PDF"],
+] as const)("fetches and revokes the %s preview", async (invoice, path, heading) => {
+  const createURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:private-invoice");
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  const { user, request, unmount } = setup(invoice, (route) => route.startsWith(url + "pdf/") ? pdf : undefined);
+  await open(user, invoice.number ? "Invoice 7 · Billing name" : undefined);
+  await user.click(await screen.findByRole("button", { name: "Preview PDF" }));
+  expect(await screen.findByText(heading)).toBeVisible();
+  expect(screen.getByTitle("Invoice PDF preview")).toHaveAttribute("src", "blob:private-invoice");
+  expect(request).toHaveBeenCalledWith(url + "pdf/" + path, expect.objectContaining({ binary: true }));
+  await user.click(screen.getByRole("button", { name: "Close PDF" }));
+  expect(revoke).toHaveBeenCalledWith("blob:private-invoice");
+  if (invoice.status === "void") {
+    await user.click(screen.getByRole("button", { name: "Download original historical PDF" }));
+    expect(request).toHaveBeenLastCalledWith(url + "pdf/original/", expect.objectContaining({ binary: true }));
+  }
+  await user.click(screen.getByRole("button", { name: "Preview PDF" }));
+  await screen.findByTitle("Invoice PDF preview");
+  unmount();
+  expect(createURL).toHaveBeenCalledWith(pdf);
+  expect(revoke.mock.calls.length).toBeGreaterThanOrEqual(2);
+});
+
+it("refreshes a stale draft PDF without creating a preview", async () => {
+  const createURL = vi.spyOn(URL, "createObjectURL");
+  let reads = 0;
+  const { user } = setup(draft, (path) => {
+    if (path.startsWith(url + "pdf/")) throw apiError(409, "invoice_revision_conflict", "Stale draft");
+    if (path === url && ++reads > 1) return { ...draft, revision: 2 };
+  });
+  await open(user);
+  await user.click(await screen.findByRole("button", { name: "Preview PDF" }));
+  expect(await screen.findByRole("heading", { name: /revision 2/ })).toBeVisible();
+  expect(createURL).not.toHaveBeenCalled();
+});
+
+it("requires confirmation for issue and void and exposes Staff email without those grants", async () => {
+  const { user, request } = setup(draft, (path) =>
+    path === url + "issue/" ? issued : path === url + "void/" ? voided : undefined, admin);
+  expect(await screen.findByRole("button", { name: "Invoicing settings" })).toBeEnabled();
+  await open(user);
+  await user.click(await screen.findByRole("button", { name: "Issue invoice" }));
+  expect(request.mock.calls.some(([path]) => path.endsWith("/issue/"))).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Confirm issue" }));
+  expect(await screen.findByRole("heading", { name: "Invoice 7 · Issued" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Void invoice" }));
+  await user.click(screen.getByRole("button", { name: "Confirm void" }));
+  expect(await screen.findByRole("heading", { name: "Invoice 7 · Void" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Email invoice" })).toBeNull();
+});
+
+it("refreshes after uncertain email and reuses the operation ID only for replay", async () => {
+  const operations: NonNullable<Options>["body"][] = [];
+  const { user, request } = setup(issued, (path, options) => {
+    if (path === url + "email/") {
+      operations.push(options?.body);
+      if (operations.length === 1) throw new TypeError("Network lost");
+      return { ...options?.body as object, status: "submitted", requested_at: draft.created_at, resolved_at: draft.created_at };
+    }
+  });
+  await open(user, "Invoice 7 · Billing name");
+  expect(screen.queryByRole("button", { name: "Void invoice" })).toBeNull();
+  await user.click(await screen.findByRole("button", { name: "Email invoice" }));
+  expect(screen.getByLabelText("Recipient")).toHaveValue("bill@example.com");
+  await user.clear(screen.getByLabelText("Recipient"));
+  await user.type(screen.getByLabelText("Recipient"), "manual@example.com");
+  await user.click(screen.getByRole("button", { name: "Confirm send" }));
+  const recovery = await screen.findByRole("button", { name: "Check or retry same email request" });
+  expect(request.mock.calls.filter(([path]) => path === url)).toHaveLength(2);
+  await user.click(recovery);
+  await user.click(screen.getByRole("button", { name: "Confirm same request" }));
+  expect(await screen.findByText("Last email attempt: Accepted for delivery")).toBeVisible();
+  expect(operations[1]).toEqual(operations[0]);
+  await user.click(screen.getByRole("button", { name: "Resend email" }));
+  await user.click(screen.getByRole("button", { name: "Confirm send" }));
+  await waitFor(() => expect(operations).toHaveLength(3));
+  expect(operations[2]).not.toMatchObject({ operation_id: (operations[1] as { operation_id: string }).operation_id });
+});
+
+it("discards an old search and ignores a PDF that arrives after an Organization switch", async () => {
+  let resolveSearch!: (value: unknown) => void;
+  let resolvePDF!: (value: Blob) => void;
+  const createURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:unexpected");
+  const { user, props, rerender } = setup(draft, (path, options) => {
+    if (path === root + "search/") {
+      if ((options?.body as { query: string }).query === "old") return new Promise((resolve) => { resolveSearch = resolve; });
+      return pageOf(draft);
+    }
+    if (path.startsWith(url + "pdf/")) return new Promise((resolve) => { resolvePDF = resolve; });
+    if (path.includes("/11/")) return { results: [], page: 1, has_more: false };
+  });
+  const search = await screen.findByRole("searchbox");
+  fireEvent.change(search, { target: { value: "old" } });
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  fireEvent.change(search, { target: { value: "new" } });
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  await act(async () => resolveSearch(pageOf(issued)));
+  expect(screen.queryByRole("button", { name: "Invoice 7 · Billing name" })).toBeNull();
+  await open(user);
+  await user.click(await screen.findByRole("button", { name: "Preview PDF" }));
+  rerender(<InvoicingArea key={11} {...props} organizationId={11} />);
+  await act(async () => resolvePDF(pdf));
+  expect(await screen.findByText("No invoices yet.")).toBeVisible();
+  expect(createURL).not.toHaveBeenCalled();
+});
+
+it("updates letterhead defaults and uploads the graphic as multipart", async () => {
+  const settingsPath = root + "settings/";
+  const settings = { letterhead: draft.letterhead, starting_number: 5, starting_number_locked: false, has_graphic: false };
+  const { user, request } = setup(draft, (path, options) => {
+    if (path === settingsPath) {
+      return options?.method === "PATCH" ? { ...settings, ...options.body as object } : settings;
+    }
+    if (path === settingsPath + "graphic/") return { ...settings, has_graphic: true };
+  }, admin);
+  await user.click(await screen.findByRole("button", { name: "Invoicing settings" }));
+  const starting = await screen.findByLabelText("Starting invoice number");
+  await user.clear(starting);
+  await user.type(starting, "27");
+  await user.click(screen.getByRole("button", { name: "Save settings" }));
+  expect(await screen.findByText("Settings saved.")).toBeVisible();
+  expect(request).toHaveBeenLastCalledWith(settingsPath, expect.objectContaining({
+    method: "PATCH", body: { letterhead: draft.letterhead, starting_number: 27 },
+  }));
+  const file = new File(["PNG"], "sample.png", { type: "image/png" });
+  await user.upload(screen.getByLabelText("Choose graphic"), file);
+  await user.click(screen.getByRole("button", { name: "Upload graphic" }));
+  expect(await screen.findByText("Graphic saved.")).toBeVisible();
+  const [path, options] = request.mock.calls.at(-1)!;
+  expect(path).toBe(settingsPath + "graphic/");
+  expect((options?.body as FormData).get("graphic")).toBe(file);
+});
+
+it("warns before intentionally resending after unknown handoff", async () => {
+  const invoice: Invoice = { ...issued, last_email_attempt: {
+    operation_id: "11111111-1111-4111-8111-111111111111", status: "unknown",
+    requested_at: draft.created_at, resolved_at: draft.updated_at,
+  } };
+  const { user, request } = setup(invoice, (path) => path === url + "email/" ? invoice.last_email_attempt : undefined);
+  await open(user, "Invoice 7 · Billing name");
+  await user.click(await screen.findByRole("button", { name: "Email invoice" }));
+  expect(screen.getByText(/may send a duplicate email/)).toBeVisible();
+  expect(request.mock.calls.some(([path]) => path.endsWith("/email/"))).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Confirm send" }));
+  await waitFor(() => expect(request).toHaveBeenLastCalledWith(url + "email/", expect.objectContaining({
+    body: { recipient: "bill@example.com", operation_id: expect.not.stringMatching(/^11111111-1111-4111-8111-111111111111$/) },
+  })));
+});

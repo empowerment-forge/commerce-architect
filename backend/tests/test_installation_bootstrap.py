@@ -458,7 +458,7 @@ def test_acceptance_is_transactional_and_management_requires_no_capabilities(iss
     assert FirstOwnerInvitation.objects.get().token_digest == ""
     assert OrganizationMembership.objects.get().user == user
     organization = get_primary_organization()
-    assert client.get(access_url).json()["organizations"][0]["areas"] == ["contacts", "capabilities", "organization"]
+    assert client.get(access_url).json()["organizations"][0]["areas"] == ["contacts", "invoicing", "capabilities", "organization"]
     assert client.get(f"/api/operator/organizations/{organization.pk}/capabilities/").json()["capabilities"][0]["state"] == {
         "configured": False, "is_enabled": False, "is_publicly_shown": False,
     }

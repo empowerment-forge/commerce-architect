@@ -22,6 +22,7 @@ export class ApiError extends Error {
 
 type RequestOptions = {
   acceptJson?: boolean;
+  binary?: boolean;
   cache?: RequestCache;
   expectedStatus?: number;
   recentAuthentication?: string;
@@ -59,28 +60,36 @@ type AuthenticatedRequesterOptions = {
 export async function apiRequest<T>(
   path: string,
   { method = "GET", body, token = null, credentials, signal, acceptJson,
-    recentAuthentication, cache, expectedStatus }: RequestOptions = {},
+    recentAuthentication, cache, expectedStatus, binary }: RequestOptions = {},
 ): Promise<T> {
   const headers: HeadersInit = {};
-  if (acceptJson) headers.Accept = "application/json";
+  if (binary) headers.Accept = "application/pdf, application/json";
+  else if (acceptJson) headers.Accept = "application/json";
   if (recentAuthentication) headers["X-Recent-Authentication"] = recentAuthentication;
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
-  if (body !== undefined) {
+  const multipart = body instanceof FormData;
+  if (body !== undefined && !multipart) {
     headers["Content-Type"] = "application/json";
   }
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method,
     headers: Object.keys(headers).length ? headers : undefined,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: multipart ? body : body === undefined ? undefined : JSON.stringify(body),
     credentials,
     ...(signal && { signal }),
     ...(cache && { cache }),
   });
 
   if (response.status === 204 && (expectedStatus === undefined || expectedStatus === 204)) return null as T;
+
+  if (binary && response.ok && (expectedStatus === undefined || response.status === expectedStatus)
+    && response.headers.get("Content-Type")?.split(";")[0] === "application/pdf") {
+    return await response.blob() as T;
+  }
+  if (binary && response.ok) throw new ApiError(response.status, { detail: "The server did not return a PDF." });
 
   let responseBody: unknown;
   try {

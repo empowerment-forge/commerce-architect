@@ -1,0 +1,576 @@
+from datetime import timedelta
+from io import BytesIO
+from threading import Event
+from uuid import uuid4
+
+import pytest
+from django.core import mail
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+from PIL import Image, PngImagePlugin
+from pypdf import PdfReader, PdfWriter
+from rest_framework.test import APIClient
+
+from accounts.models import AccountSecurityState
+from invoicing import documents, email_delivery, services
+from invoicing.errors import InvoiceError
+from invoicing.models import MAX_NUMBER, MAX_PDF_BYTES, EmailAttempt, Invoice, InvoiceSettings, IssuedPDF
+from organizations.models import OrganizationAuditEvent, OrganizationMembership
+from tests.test_contacts_api import assert_private
+from tests.test_operator_reauthentication import authenticated_client
+from tests.test_organization_membership import membership, verified_user
+from tests.test_product_commerce_capability import operator, run_in_parallel
+
+
+pytestmark = pytest.mark.django_db
+LOC_MEM = "django.core.mail.backends.locmem.EmailBackend"
+ADDRESS = {"line1": "1 Main Street", "locality": "Montréal", "country": "Canada"}
+LETTERHEAD = {"business_name": "Café Central", "address": ADDRESS}
+BASIC = {
+    "invoice_date": "2028-02-28",
+    "bill_to": {"name": "Zoë Smith"},
+    "letterhead": LETTERHEAD,
+    "lines": [{"description": "Supplier service", "quantity": "1", "unit_price": "10.10"}],
+}
+
+
+def root(org):
+    return f"/api/operator/organizations/{org.pk}/invoices/"
+
+
+def send_json(client, url, payload, status, method="post"):
+    response = getattr(client, method)(url, payload, format="json")
+    assert_private(response, status)
+    return response.json()
+
+
+def create(client, org, payload=None):
+    result = send_json(client, root(org), BASIC if payload is None else payload, 201)
+    return root(org) + result["id"] + "/", result
+
+
+def issue(client, url, revision=1):
+    return send_json(client, url + "issue/", {"revision": revision}, 200)
+
+
+def pdf_pages(data):
+    return PdfReader(BytesIO(data)).pages
+
+
+def add_operator(org, name, role):
+    user = verified_user(name)
+    membership(org, user, role)
+    return authenticated_client(user)
+
+
+@pytest.fixture
+def scope():
+    org, request = operator("invoice-owner")
+    return org, authenticated_client(request.user)
+
+
+@pytest.fixture
+def delivery(settings):
+    settings.MAILERS = {"default": {"BACKEND": LOC_MEM}}
+
+
+@pytest.mark.parametrize("role", ["owner", "administrator", "manager", "staff"])
+def test_permissions_and_lifecycle(scope, role, delivery):
+    org, owner = scope
+    client = owner if role == "owner" else add_operator(org, f"invoice-{role}", role)
+    url, _ = create(client, org)
+    patched = send_json(client, url, {"revision": 1, "notes": "Operator notes"}, 200, "patch")
+    assert patched["revision"] == 2
+    assert send_json(client, url, {"revision": 2, "notes": "Operator notes"}, 200, "patch") == patched
+    assert_private(client.get(url + "pdf/draft/?revision=2"), 200)
+    duplicate = send_json(client, url + "duplicate/", {}, 201)
+    assert_private(client.delete(root(org) + duplicate["id"] + "/?revision=1"), 204)
+    settings_url = root(org) + "settings/"
+    can_configure = role in {"owner", "administrator"}
+    assert_private(client.get(settings_url), 200 if can_configure else 403)
+    assert_private(client.patch(settings_url, {"starting_number": 11}, format="json"), 200 if can_configure else 403)
+    if role == "staff":
+        assert send_json(client, url + "issue/", {"revision": 2}, 403)["code"] == "operator_not_authorized"
+        issued = issue(owner, url, 2)
+    else:
+        issued = issue(client, url, 2)
+    assert issued["number"] == (11 if can_configure else 1)
+    assert_private(client.get(url + "pdf/"), 200)
+    assert_private(client.get(url + "pdf/original/"), 200)
+    assert not getattr(mail, "outbox", [])
+    email = send_json(client, url + "email/", {"operation_id": str(uuid4()), "recipient": "invoice@example.com"}, 201)
+    assert email["status"] == "submitted"
+    assert "recipient" not in email
+    assert_private(client.post(url + "void/", {}, format="json"), 200 if can_configure else 403)
+    if not can_configure:
+        send_json(owner, url + "void/", {}, 200)
+    assert_private(client.get(url + "pdf/"), 200)
+    assert_private(client.get(url + "pdf/original/"), 200)
+
+
+def test_default_settings_and_draft_composition(scope):
+    org, client = scope
+    settings_url = root(org) + "settings/"
+    assert client.get(settings_url).json() == {
+        "letterhead": {}, "has_graphic": False, "starting_number": 1, "starting_number_locked": False,
+    }
+    assert not InvoiceSettings.objects.exists()
+    url, draft = create(client, org, {})
+    assert draft["letterhead"] == {"business_name": org.name}
+    assert draft["bill_to"] == {}
+    assert draft["invoice_date"] is None and draft["due_date"] is None
+    assert draft["number"] is None and draft["revision"] == 1 and draft["lines"] == []
+    assert draft["discount"] == {"mode": "fixed", "value": "0.00", "amount": "0.00"}
+    assert send_json(client, url + "issue/", {"revision": 1}, 400)["code"] == "invalid_request"
+    assert client.get(url + "pdf/draft/?revision=1").content.startswith(b"%PDF")
+    response = send_json(client, url, {
+        "revision": 1, "invoice_date": "2028-02-28", "terms": {"kind": "net_days", "days": 2}, "notes": "Two\nlines",
+    }, 200, "patch")
+    assert response["due_date"] == "2028-03-01"
+    assert response["notes"] == "Two\nlines"
+    assert send_json(client, url, {"revision": 2, "invoice_date": None}, 200, "patch")["due_date"] is None
+    assert InvoiceSettings.objects.count() == 1
+
+
+@pytest.mark.parametrize(("discount", "tax", "expected"), [
+    ({"mode": "percentage", "value": "12.5"}, {"mode": "percentage", "value": "7.25"}, ("1.26", "8.84", "0.64", "9.48")),
+    ({"mode": "fixed", "value": "1.26"}, {"mode": "percentage", "value": "7.25"}, ("1.26", "8.84", "0.64", "9.48")),
+    ({"mode": "percentage", "value": "12.5000"}, {"mode": "fixed", "value": "0.64"}, ("1.26", "8.84", "0.64", "9.48")),
+    ({"mode": "fixed", "value": "10.10"}, {"mode": "fixed", "value": "1.50"}, ("10.10", "0.00", "1.50", "1.50")),
+    ({"mode": "percentage", "value": "100"}, {"mode": "percentage", "value": "100"}, ("10.10", "0.00", "0.00", "0.00")),
+])
+def test_money_and_duplicate(scope, discount, tax, expected):
+    org, client = scope
+    url, draft = create(client, org, {
+        **BASIC, "discount": discount, "tax": tax, "reference_number": "REF",
+        "terms": {"kind": "fixed_date", "date": "2028-02-29"},
+        "lines": [
+            {"description": "Rounded up", "quantity": "0.005", "unit_price": "1.00"},
+            {"description": "Second", "quantity": "3", "unit_price": "3.03"},
+            {"description": "Third", "quantity": "1", "unit_price": "1.00"},
+        ],
+    })
+    assert [line["extended_amount"] for line in draft["lines"]] == ["0.01", "9.09", "1.00"]
+    assert draft["subtotal"] == "10.10"
+    official = issue(client, url)
+    duplicate = send_json(client, url + "duplicate/", {}, 201)
+    for row in (draft, official, duplicate):
+        assert (row["discount"]["amount"], row["discounted_subtotal"], row["tax"]["amount"], row["total_due"]) == expected
+    for field in ("discount", "tax", "lines", "bill_to", "letterhead"):
+        assert draft[field] == official[field] == duplicate[field]
+    assert duplicate["terms"] == {"kind": "fixed_date"}
+    assert duplicate["invoice_date"] is None and duplicate["due_date"] is None and duplicate["reference_number"] == ""
+    assert duplicate["last_email_attempt"] is None and duplicate["number"] is None
+    assert OrganizationAuditEvent.objects.get(action="invoicing.invoice.duplicated").after_state["source_id"] == draft["id"]
+
+
+@pytest.mark.parametrize("payload", [
+    {"discount": {"mode": "fixed", "value": "10.11"}},
+    {"discount": {"mode": "fixed", "value": "0.001"}},
+    {"tax": {"mode": "percentage", "value": "7.12345"}},
+    {"tax": {"mode": "percentage", "value": "100.0001"}},
+    {"tax": {"mode": "fixed", "value": "999999999999.99"}},
+    {"tax": {"mode": "fixed", "value": 1}},
+    {"tax": {"mode": "fixed", "value": "+1"}},
+    {"tax": {"mode": "fixed", "value": "1e0"}},
+    {"tax": {"mode": "fixed", "value": "1", "amount": "1"}},
+    {"lines": [{"description": "Overflow", "quantity": "2", "unit_price": "999999999999.99"}]},
+    {"lines": [{"description": "Subtotal overflow", "quantity": "1", "unit_price": "999999999999.99"}] * 2},
+    {"lines": [{"description": "Quantity", "quantity": "0", "unit_price": "1"}]},
+    {"lines": [{"description": "Quantity", "quantity": "1.0001", "unit_price": "1"}]},
+    {"lines": [{"description": "Quantity", "quantity": "1000000", "unit_price": "1"}]},
+    {"lines": [{"description": "Unit price", "quantity": "1", "unit_price": "1.001"}]},
+    {"terms": {"kind": "due_on_receipt", "days": 1}},
+    {"terms": {"kind": "net_days", "days": 3651}},
+    {"terms": {"kind": "fixed_date", "date": "2028-02-27"}},
+    {"invoice_date": "9999-12-31", "terms": {"kind": "net_days", "days": 1}},
+    {"bill_to": {"name": "Customer", "address": {"country": "Canada"}}},
+    {"bill_to": {"email": "invalid-private-value"}},
+    {"number": 7}, {"revision": 1}, {"organization": 1}, {"status": "issued"}, {"total_due": "0"},
+])
+def test_reject_invalid_composition(scope, payload):
+    org, client = scope
+    response = send_json(client, root(org), {**BASIC, **payload}, 400)
+    assert response["code"] == "invalid_request"
+    assert response["errors"]
+    assert "invalid-private-value" not in str(response)
+    assert not Invoice.objects.exists()
+    assert not InvoiceSettings.objects.exists()
+
+
+def test_revision_state_and_isolated_numbering(scope):
+    org, client = scope
+    another, another_request = operator("invoice-another")
+    another_client = authenticated_client(another_request.user)
+    settings_url = root(org) + "settings/"
+    send_json(client, settings_url, {"starting_number": MAX_NUMBER - 1}, 200, "patch")
+    url, draft = create(client, org)
+    send_json(client, url, {"revision": 1, "reference_number": "change"}, 200, "patch")
+    assert_client_conflict = "invoice_revision_conflict"
+    assert send_json(client, url, {"revision": 1, "notes": "stale"}, 409, "patch")["code"] == assert_client_conflict
+    assert client.delete(url + "?revision=1").json()["code"] == assert_client_conflict
+    assert client.get(url + "pdf/draft/?revision=1").json()["code"] == assert_client_conflict
+    assert send_json(client, url + "issue/", {"revision": 1}, 409)["code"] == assert_client_conflict
+    first = issue(client, url, 2)
+    assert first["number"] == MAX_NUMBER - 1 and issue(client, url, 2) == first
+    assert send_json(client, settings_url, {"starting_number": 1}, 409, "patch")["code"] == "invoice_numbering_locked"
+    voided = send_json(client, url + "void/", {}, 200)
+    assert send_json(client, url + "void/", {}, 200) == voided
+    assert send_json(client, url + "issue/", {"revision": 2}, 409)["code"] == "invoice_state_conflict"
+    assert client.delete(url + "?revision=2").json()["code"] == "invoice_state_conflict"
+    duplicated = send_json(client, url + "duplicate/", {}, 201)
+    replacement = root(org) + duplicated["id"] + "/"
+    send_json(client, replacement, {"revision": 1, "invoice_date": "2028-04-05"}, 200, "patch")
+    assert issue(client, replacement, 2)["number"] == MAX_NUMBER
+    exhausted, _ = create(client, org)
+    assert send_json(client, exhausted + "issue/", {"revision": 1}, 409)["code"] == "invoice_numbering_exhausted"
+    assert client.get(exhausted).json()["number"] is None
+    other_url, _ = create(another_client, another)
+    assert issue(another_client, other_url)["number"] == 1
+    assert Invoice.objects.get(pk=draft["id"]).number == MAX_NUMBER - 1
+
+
+@pytest.mark.parametrize(("failure", "status", "code"), [
+    ("renderer", 500, "invoice_pdf_failed"),
+    ("size", 422, "invoice_pdf_too_large"),
+    ("audit", 500, "invoicing_unavailable"),
+    ("persistence", 500, "invoicing_unavailable"),
+])
+def test_issuance_rollback(scope, monkeypatch, failure, status, code):
+    org, client = scope
+    url, _ = create(client, org)
+
+    def raise_error(*args, **kwargs):
+        if failure == "renderer":
+            raise InvoiceError("invoice_pdf_failed")
+        raise IntegrityError("PRIVATE diagnosed data")
+
+    with monkeypatch.context() as patch:
+        if failure == "renderer":
+            patch.setattr(documents, "render", raise_error)
+        elif failure == "size":
+            patch.setattr(documents, "render", lambda *_: b"x" * (MAX_PDF_BYTES + 1))
+        elif failure == "audit":
+            patch.setattr(services, "append_audit_event", raise_error)
+        else:
+            patch.setattr(IssuedPDF.objects, "create", raise_error)
+        result = send_json(client, url + "issue/", {"revision": 1}, status)
+        assert result["code"] == code
+        assert "PRIVATE" not in str(result)
+    assert not IssuedPDF.objects.exists()
+    assert InvoiceSettings.objects.get(organization=org).next_number == 1
+    assert not InvoiceSettings.objects.get(organization=org).starting_number_locked
+    assert Invoice.objects.get().status == "draft"
+    assert issue(client, url)["number"] == 1
+
+
+def test_search_paging_private_and_scope(scope):
+    org, client = scope
+    private_org, _ = operator("invoice-private-org")
+    issued_url, _ = create(client, org, {**BASIC, "reference_number": "PO_%#42", "bill_to": {"company_name": "Älv AB"}})
+    issue(client, issued_url)
+    Invoice.objects.bulk_create([Invoice(organization=org) for _ in range(51)])
+    first = client.get(root(org)).json()
+    assert first["page"] == 1 and first["has_more"] and len(first["results"]) == 50
+    second = client.get(root(org) + "?page=2").json()
+    assert second["page"] == 2 and not second["has_more"] and len(second["results"]) == 2
+    assert first["results"][0]["id"] != second["results"][0]["id"]
+    for raw in ("  po_%#", "älv", "1"):
+        found = send_json(client, root(org) + "search/", {"query": raw, "status": "issued"}, 200)
+        assert len(found["results"]) == 1
+    assert send_json(client, root(org) + "search/", {"query": '"', "status": "issued"}, 200)["results"] == []
+    assert client.get(root(org) + "?query=private").status_code == 400
+    assert client.get(root(org) + "?page=1&page=2").status_code == 400
+    assert_private(APIClient().get(root(org)), 401)
+    assert_private(client.get(root(private_org)), 403)
+    private_client = add_operator(private_org, "invoice-private-staff", "staff")
+    foreign_id = issued_url.split("/")[-2]
+    for variant in ("", "pdf/", "pdf/draft/?revision=1", "pdf/original/"):
+        missing = private_client.get(root(private_org) + foreign_id + "/" + variant)
+        assert_private(missing, 404)
+        another = private_client.get(root(private_org) + str(uuid4()) + "/" + variant)
+        assert missing.json() == another.json()
+    technical = verified_user("invoice-django-superuser")
+    technical.is_staff = technical.is_superuser = True
+    technical.save()
+    assert_private(authenticated_client(technical).get(root(org)), 403)
+
+
+def test_revoked_membership_and_stale_generation(scope):
+    org, client = scope
+    url, _ = create(client, org)
+    member = verified_user("invoice-revoked")
+    record = membership(org, member, "staff")
+    viewer = authenticated_client(member)
+    assert_private(viewer.get(url), 200)
+    OrganizationMembership.objects.filter(pk=record.pk).update(status="revoked")
+    assert_private(viewer.get(url + "pdf/draft/?revision=1"), 403)
+    other = verified_user("invoice-stale")
+    membership(org, other, "staff")
+    stale = authenticated_client(other)
+    assert_private(stale.get(url), 200)
+    AccountSecurityState.objects.filter(user=other).update(session_generation=99)
+    assert_private(stale.get(url), 403)
+
+
+def test_pdf_multipage_original_contact_and_graphic_snapshots(scope, monkeypatch):
+    org, client = scope
+    contact_url = f"/api/operator/organizations/{org.pk}/contacts/"
+    contact = send_json(client, contact_url, {"first_name": "Zoë", "postal_addresses": [ADDRESS]}, 201)
+    settings_url = root(org) + "settings/"
+    send_json(client, settings_url, {"letterhead": LETTERHEAD}, 200, "patch")
+    image_data = BytesIO()
+    metadata = PngImagePlugin.PngInfo()
+    metadata.add_text("Comment", "PRIVATE metadata")
+    Image.new("RGBA", (40, 30), (30, 80, 170, 150)).save(image_data, "PNG", pnginfo=metadata)
+    graphic_url = settings_url + "graphic/"
+    assert_private(client.post(graphic_url, {"graphic": SimpleUploadedFile("good.png", image_data.getvalue())}), 200)
+    assert b"PRIVATE" not in bytes(InvoiceSettings.objects.get().graphic)
+    lines = [{"description": f"Line {index} <img src='https://example.invalid/image'/> " + "字" * 445,
+              "quantity": "1.005", "unit_price": "11"} for index in range(100)]
+    url, draft = create(client, org, {
+        "bill_to": {"name": contact["first_name"], "address": ADDRESS}, "invoice_date": "2028-02-28",
+        "lines": lines, "notes": "Žółć Αθήνα Київ שלום مرحبا नमस्ते สวัสดี বাংলা\n" + "A" * 1800,
+        "payment_instructions": "Payment information\n" + "B" * 1970,
+    })
+    assert draft["has_graphic"]
+    draft_pdf = client.get(url + "pdf/draft/?revision=1")
+    assert_private(draft_pdf, 200)
+    assert draft_pdf["X-Invoice-Revision"] == "1"
+    assert draft_pdf["Content-Disposition"].startswith("inline;")
+    assert draft_pdf["Content-Type"] == "application/pdf"
+    assert draft_pdf["X-Content-Type-Options"] == "nosniff"
+    assert client.get(url + "pdf/draft/?revision=1&download=1")["Content-Disposition"].startswith("attachment;")
+    pages = pdf_pages(draft_pdf.content)
+    assert len(pages) > 2
+    page_texts = [page.extract_text() for page in pages]
+    assert all("DRAFT" in text for text in page_texts)
+    assert all(text.count("Description") <= 1 for text in page_texts)
+    assert "Quantity" in page_texts[0]
+    text = "\n".join(page_texts)
+    assert all(value in text for value in ("Café Central", "Zoë", "字", "Žółć", "Αθήνα", "Київ"))
+    assert "example.invalid" in text and "Invoice number:" not in text
+    assert not IssuedPDF.objects.exists() and InvoiceSettings.objects.get().next_number == 1
+    assert client.get(url + "pdf/").json()["code"] == "invoice_state_conflict"
+    assert client.get(url + "pdf/original/").json()["code"] == "invoice_state_conflict"
+    issued = issue(client, url)
+    stored = bytes(IssuedPDF.objects.get().content)
+    assert MAX_PDF_BYTES > len(stored) > 0
+    assert all("DRAFT" not in page.extract_text() for page in pdf_pages(stored))
+    assert_private(client.delete(contact_url + contact["id"] + "/"), 204)
+    assert_private(client.delete(graphic_url), 204)
+    send_json(client, settings_url, {"letterhead": {"business_name": "Updated"}}, 200, "patch")
+    monkeypatch.setattr(documents, "render", lambda *_: pytest.fail("Stored PDF must be reused."))
+    assert client.get(url).json() == issued
+    assert client.get(url + "pdf/").content == stored
+    assert client.get(url + "pdf/draft/?revision=1").json()["code"] == "invoice_state_conflict"
+    send_json(client, url + "void/", {}, 200)
+    derivative = client.get(url + "pdf/")
+    assert_private(derivative, 200)
+    assert derivative.content != stored and len(derivative.content) < MAX_PDF_BYTES
+    marked = pdf_pages(derivative.content)
+    assert len(marked) == len(pages)
+    assert all("VOID" in page.extract_text() for page in marked)
+    assert all(tuple(left.mediabox) == tuple(right.mediabox) for left, right in zip(marked, pages))
+    original = client.get(url + "pdf/original/")
+    assert original.content == stored and original["Content-Disposition"].endswith('invoice-1-original.pdf"')
+    assert bytes(IssuedPDF.objects.get().content) == stored
+
+
+@pytest.mark.parametrize(("fmt", "size", "expected"), [("PNG", (2001, 1), 400), ("GIF", (5, 5), 400), ("JPEG", (20, 20), 200)])
+def test_graphic_validation_and_draft_actions(scope, fmt, size, expected):
+    org, client = scope
+    url, _ = create(client, org, {})
+    assert send_json(client, url, {"revision": 1, "graphic_action": "use_current"}, 400, "patch")["errors"]
+    output = BytesIO()
+    Image.new("RGB", size).save(output, fmt)
+    graphic = SimpleUploadedFile("image.file", output.getvalue())
+    response = client.post(root(org) + "settings/graphic/", {"graphic": graphic}, format="multipart")
+    assert_private(response, expected)
+    if expected == 200:
+        updated = send_json(client, url, {"revision": 1, "graphic_action": "use_current"}, 200, "patch")
+        assert updated["has_graphic"]
+        assert not send_json(client, url, {"revision": 2, "graphic_action": "remove"}, 200, "patch")["has_graphic"]
+
+
+def test_email_replay_failure_retry_unknown_and_void(scope, delivery, monkeypatch):
+    org, client = scope
+    url, draft = create(client, org)
+    email_url = url + "email/"
+    payload = {"operation_id": str(uuid4()), "recipient": "alternate@example.com"}
+    assert send_json(client, email_url, payload, 409)["code"] == "invoice_state_conflict"
+    issue(client, url)
+    assert send_json(client, email_url, {**payload, "recipient": "wrong"}, 400)["code"] == "invalid_request"
+    assert send_json(client, email_url, {**payload, "operation_id": 123}, 400)["code"] == "invalid_request"
+    assert not EmailAttempt.objects.exists()
+    stored = client.get(url + "pdf/").content
+    with monkeypatch.context() as patch:
+        patch.setattr(email_delivery.MemoryBackend, "send_messages", lambda *_: 0)
+        failed = send_json(client, email_url, payload, 201)
+        assert failed["status"] == "failed"
+        assert send_json(client, email_url, payload, 200) == failed
+    second = {**payload, "operation_id": str(uuid4())}
+    sent = send_json(client, email_url, second, 201)
+    assert sent["status"] == "submitted"
+    assert send_json(client, email_url, second, 200) == sent
+    assert len(mail.outbox) == 1
+    message = mail.outbox[0]
+    assert message.to == [payload["recipient"]]
+    assert message.attachments == [("invoice-1.pdf", stored, "application/pdf")]
+    mime_pdf = list(message.message().iter_attachments())[0]
+    assert mime_pdf.get_payload(decode=True) == stored
+    assert send_json(client, email_url, {**second, "recipient": "conflict@example.com"}, 409)["code"] == "operation_id_conflict"
+    other_url, _ = create(client, org)
+    assert send_json(client, other_url + "email/", second, 409)["code"] == "operation_id_conflict"
+    other_operator = add_operator(org, "other-invoice-sender", "staff")
+    assert send_json(other_operator, email_url, second, 409)["code"] == "operation_id_conflict"
+
+    def lost_connection(*args, **kwargs):
+        raise OSError("PRIVATE transport detail")
+
+    third = {**payload, "operation_id": str(uuid4())}
+    with monkeypatch.context() as patch:
+        patch.setattr(email_delivery.MemoryBackend, "send_messages", lost_connection)
+        assert send_json(client, email_url, third, 201)["status"] == "unknown"
+    resend = {**payload, "operation_id": str(uuid4())}
+    assert send_json(client, email_url, resend, 201)["status"] == "submitted"
+    assert len(mail.outbox) == 2
+    send_json(client, url + "void/", {}, 200)
+    assert send_json(client, email_url, second, 200) == sent
+    assert send_json(client, email_url, {**payload, "operation_id": str(uuid4())}, 409)["code"] == "invoice_state_conflict"
+    events = OrganizationAuditEvent.objects.filter(action__startswith="invoicing.email.", target_identifier=draft["id"])
+    assert events.count() == 8 and events.values("operation_id").distinct().count() == 8
+    assert set(events.values_list("action", flat=True)) == {"invoicing.email.requested", "invoicing.email.resolved"}
+    assert "example.com" not in str(list(events.values_list("after_state", flat=True)))
+
+
+def test_non_delivery_and_lost_outcome(scope, settings, monkeypatch, caplog):
+    org, client = scope
+    url, _ = create(client, org)
+    issue(client, url)
+    payload = {"operation_id": str(uuid4()), "recipient": "private-transport@example.com"}
+    settings.MAILERS = {"default": {"BACKEND": "accounts.mail.ReadableConsoleEmailBackend"}}
+    assert send_json(client, url + "email/", payload, 503)["code"] == "invoice_email_unavailable"
+    assert not EmailAttempt.objects.exists()
+    settings.MAILERS = {"default": {"BACKEND": LOC_MEM}}
+
+    def fail(*args, **kwargs):
+        raise IntegrityError("private-transport@example.com")
+
+    original_audit = services.append_audit_event
+
+    def fail_outcome_audit(**kwargs):
+        if kwargs["action"] == "invoicing.email.resolved":
+            fail()
+        return original_audit(**kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(email_delivery.services, "append_audit_event", fail_outcome_audit)
+        assert send_json(client, url + "email/", payload, 500)["code"] == "invoicing_unavailable"
+    assert len(mail.outbox) == 1
+    assert EmailAttempt.objects.get().status == "pending"
+    assert send_json(client, url + "email/", payload, 200)["status"] == "pending"
+    assert send_json(client, url + "void/", {}, 409)["code"] == "invoice_email_in_progress"
+    assert send_json(client, url + "email/", {**payload, "operation_id": str(uuid4())}, 409)["code"] == "invoice_email_in_progress"
+    EmailAttempt.objects.update(requested_at=timezone.now() - timedelta(days=1))
+    assert client.get(url).json()["last_email_attempt"]["status"] == "unknown"
+    assert send_json(client, url + "email/", payload, 200)["status"] == "unknown"
+    send_json(client, url + "void/", {}, 200)
+    assert EmailAttempt.objects.get().status == "unknown"
+    assert "private-transport@example.com" not in caplog.text
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_numbering_and_lifecycle_contention(scope):
+    org, owner = scope
+    manager = add_operator(org, "invoice-concurrent-manager", "manager")
+    url, _ = create(owner, org)
+    second, _ = create(owner, org)
+    first, other = run_in_parallel(lambda: issue(owner, url), lambda: issue(manager, second))
+    assert {first["number"], other["number"]} == {1, 2}
+    url, _ = create(owner, org)
+
+    def editing():
+        return owner.patch(url, {"revision": 1, "notes": "Edited"}, format="json").status_code
+
+    def issuing():
+        return manager.post(url + "issue/", {"revision": 1}, format="json").status_code
+
+    assert sorted(run_in_parallel(editing, issuing)) == [200, 409]
+    url, _ = create(owner, org)
+    deleted, issued = run_in_parallel(
+        lambda: owner.delete(url + "?revision=1").status_code, issuing,
+    )
+    assert (deleted, issued) in {(204, 404), (409, 200)}
+    url, _ = create(owner, org)
+    once, replayed = run_in_parallel(lambda: issue(owner, url), lambda: issue(manager, url))
+    assert once["number"] == replayed["number"]
+    assert IssuedPDF.objects.filter(invoice_id=once["id"]).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_email_reservation_blocks_send_and_void(scope, delivery, monkeypatch):
+    org, owner = scope
+    staff = add_operator(org, "invoice-concurrent-staff", "staff")
+    url, _ = create(owner, org)
+    issue(owner, url)
+    reserved = Event()
+    checked = Event()
+    transport = email_delivery.MemoryBackend.send_messages
+
+    def hold(self, messages):
+        assert not transaction.get_connection().in_atomic_block
+        reserved.set()
+        assert checked.wait(timeout=8)
+        return transport(self, messages)
+
+    monkeypatch.setattr(email_delivery.MemoryBackend, "send_messages", hold)
+    payload = {"operation_id": str(uuid4()), "recipient": "transport@example.com"}
+
+    def compete():
+        assert reserved.wait(timeout=8)
+        try:
+            assert send_json(staff, url + "email/", payload, 200)["status"] == "pending"
+            new = send_json(staff, url + "email/", {**payload, "operation_id": str(uuid4())}, 409)
+            assert new["code"] == "invoice_email_in_progress"
+            assert send_json(owner, url + "void/", {}, 409)["code"] == "invoice_email_in_progress"
+        finally:
+            checked.set()
+
+    run_in_parallel(lambda: send_json(staff, url + "email/", payload, 201), compete)
+    assert len(mail.outbox) == 1
+    assert EmailAttempt.objects.get().status == "submitted"
+
+
+def test_json_and_db_constraints(scope):
+    org, client = scope
+    assert_private(client.post(root(org), '{"notes":"one","notes":"two"}', content_type="application/json"), 400)
+    assert_private(client.post(root(org), '[]', content_type="application/json"), 400)
+    assert_private(client.post(root(org), b"", content_type="application/json"), 400)
+    assert_private(client.post(root(org), '{"notes":"\\u0000"}', content_type="application/json"), 400)
+    url, draft = create(client, org)
+    issue(client, url)
+    for changes in ({"number": 0}, {"status": "draft"}, {"tax_mode": "other"}, {"total_due": "-1"}):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            Invoice.objects.filter(pk=draft["id"]).update(**changes)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        IssuedPDF.objects.filter(invoice_id=draft["id"]).update(content=b"x" * (MAX_PDF_BYTES + 1))
+
+
+def test_void_overlay_preserves_rotated_page_boxes(scope):
+    org, client = scope
+    url, _ = create(client, org)
+    issue(client, url)
+    writer = PdfWriter(clone_from=BytesIO(client.get(url + "pdf/").content))
+    page = writer.pages[0]
+    page.rotate(90)
+    page.cropbox.lower_left = (12, 15)
+    page.cropbox.upper_right = (600, 780)
+    buffer = BytesIO()
+    writer.write(buffer)
+    marked = pdf_pages(documents.mark_void(buffer.getvalue()))[0]
+    assert marked.rotation == 90
+    assert tuple(marked.mediabox) == tuple(page.mediabox)
+    assert tuple(marked.cropbox) == tuple(page.cropbox)
+    assert "VOID" in marked.extract_text()

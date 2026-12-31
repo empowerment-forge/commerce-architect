@@ -1,0 +1,301 @@
+"""Fixed-layout private invoice rendering. Document text and images are supplied as data."""
+
+import logging
+import re
+from functools import lru_cache
+from io import BytesIO
+from itertools import groupby
+from pathlib import Path
+from unicodedata import bidirectional, category
+
+from bidi import algorithm
+from PIL import Image as Raster
+from pypdf import PdfReader, PdfWriter, Transformation
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import ShapedStr, TTFont, shapeStr
+from reportlab.pdfgen.canvas import Canvas
+from reportlab.platypus import Flowable, LongTable, SimpleDocTemplate, Spacer, Table, TableStyle
+
+from .composition import adjustment_detail, terms_text
+from .errors import InvoiceError
+from .models import MAX_PDF_BYTES, Mode
+
+
+logger = logging.getLogger(__name__)
+FONT_ROOT = Path("/usr/share/fonts/truetype")
+FONT_FILES = {
+    "Invoice": "dejavu/DejaVuSans.ttf",
+    "InvoiceBold": "dejavu/DejaVuSans-Bold.ttf",
+    "InvoiceCJK": "droid/DroidSansFallbackFull.ttf",
+    "InvoiceDevanagari": "noto/NotoSansDevanagari-Regular.ttf",
+    "InvoiceThai": "noto/NotoSansThai-Regular.ttf",
+    "InvoiceBengali": "noto/NotoSansBengali-Regular.ttf",
+}
+INK = colors.HexColor("#182536")
+RULE = colors.HexColor("#d7dfe8")
+MARGIN = 42
+WIDTH = letter[0] - 2 * MARGIN - 12  # Default frame padding.
+
+
+@lru_cache(maxsize=1)
+def register_fonts():
+    for name, path in FONT_FILES.items():
+        pdfmetrics.registerFont(TTFont(name, str(FONT_ROOT / path)))
+
+
+def font_for(character, preferred):
+    for name in (preferred, "Invoice", "InvoiceCJK", "InvoiceDevanagari", "InvoiceThai", "InvoiceBengali"):
+        if ord(character) in pdfmetrics.getFont(name).face.charWidths:
+            return name, character
+    return preferred, "□"
+
+
+def visual_runs(text, preferred):
+    if not any(bidirectional(ch) in {"R", "AL", "AN"} for ch in text):
+        for font, chars in groupby((font_for(ch, preferred) for ch in text), key=lambda entry: entry[0]):
+            yield font, "".join(character for _, character in chars)
+        return
+
+    # Use the Unicode bidi algorithm for run order. Shape logical RTL run text with HarfBuzz.
+    storage = algorithm.get_empty_storage()
+    storage["base_level"] = algorithm.get_base_level(text)
+    storage["base_dir"] = ("L", "R")[storage["base_level"]]
+    algorithm.get_embedding_levels(text, storage)
+    for index, entry in enumerate(storage["chars"]):
+        entry["index"] = index
+    algorithm.explicit_embed_and_overrides(storage)
+    algorithm.resolve_weak_types(storage)
+    algorithm.resolve_neutral_types(storage, False)
+    algorithm.resolve_implicit_levels(storage, False)
+    algorithm.reorder_resolved_levels(storage, False)
+    algorithm.apply_mirroring(storage, False)
+    for (level, font), entries in groupby(
+        storage["chars"], key=lambda entry: (entry["level"], font_for(entry["ch"], preferred)[0]),
+    ):
+        logical = sorted(entries, key=lambda entry: entry["index"])
+        # HarfBuzz mirrors RTL punctuation itself.
+        yield font, "".join(font_for(text[entry["index"]] if level % 2 else entry["ch"], font)[1] for entry in logical)
+
+
+class DocumentText(Flowable):
+    """Wrap literal text and draw supported scripts with embedded local fonts."""
+
+    def __init__(self, text, style, wrapped=None):
+        super().__init__()
+        self.style = style
+        self.text = "".join(ch for ch in str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
+                            if ch == "\n" or category(ch) not in {"Cc", "Cs", "Cf"} or ch in "\u200c\u200d")
+        self.wrapped = wrapped
+
+    def wrap(self, width, height):
+        if self.wrapped is None:
+            font, size = self.style.fontName, self.style.fontSize
+            lines = []
+            for paragraph in self.text.split("\n"):
+                line, used = "", 0
+                for token in re.findall(r"\S+|[^\S\n]+", paragraph):
+                    glyphs = [(ch, pdfmetrics.stringWidth(display, face, size))
+                              for ch in token for face, display in [font_for(ch, font)]]
+                    length = sum(advance for _, advance in glyphs)
+                    if used + length > width and line:
+                        lines.append(line.rstrip())
+                        line, used = "", 0
+                    if length <= width:
+                        if line or token.strip():
+                            line += token
+                            used += length
+                        continue
+                    for ch, advance in glyphs:
+                        if used + advance > width and line:
+                            lines.append(line)
+                            line, used = "", 0
+                        line += ch
+                        used += advance
+                lines.append(line.rstrip())
+            self.wrapped = lines
+        self.width = width
+        self.height = len(self.wrapped) * self.style.leading
+        return width, self.height
+
+    def split(self, width, height):
+        count = int(height / self.style.leading)
+        if count < 1:
+            return []
+        return [DocumentText("", self.style, part) for part in (self.wrapped[:count], self.wrapped[count:]) if part]
+
+    def draw(self):
+        size = self.style.fontSize
+        y = self.height - size
+        self.canv.setFillColor(INK)
+        for line in self.wrapped:
+            shaped = []
+            for font, run in visual_runs(line, self.style.fontName):
+                text = shapeStr(run, font, size)
+                width = (sum(glyph.x_advance for glyph in text.__shapeData__) * size / 1000
+                         if isinstance(text, ShapedStr) else pdfmetrics.stringWidth(text, font, size))
+                shaped.append((font, text, width))
+            x = self.width - sum(run[2] for run in shaped) if self.style.alignment == 2 else 0
+            for font, text, width in shaped:
+                self.canv.setFont(font, size)
+                self.canv.drawString(x, y, text)
+                x += width
+            y -= self.style.leading
+
+
+class BoundedPDF(BytesIO):
+    def write(self, data):
+        if self.tell() + len(data) > MAX_PDF_BYTES:
+            raise InvoiceError("invoice_pdf_too_large")
+        return super().write(data)
+
+
+class Graphic(Flowable):
+    def __init__(self, content):
+        super().__init__()
+        with Raster.open(BytesIO(content)) as image:
+            image.thumbnail((600, 240))
+            self.image = ImageReader(image.copy())
+            self.width, self.height = (dimension / 3 for dimension in image.size)
+
+    def draw(self):
+        self.canv.drawImage(self.image, 0, 0, self.width, self.height, mask="auto")
+
+
+def stamp(canvas, width, height, mark):
+    canvas.saveState()
+    canvas.setFillColor(colors.HexColor("#9a261e"))
+    canvas.setFont("InvoiceBold", 14)
+    canvas.drawRightString(width - MARGIN, height - 29, mark)
+    canvas.restoreState()
+
+
+def party_content(party, *names):
+    address = party.get("address", {})
+    return [
+        *(party.get(name) for name in names), address.get("line1"), address.get("line2"),
+        " ".join(address[field] for field in ("locality", "region", "postal_code") if address.get(field)),
+        address.get("country"), party.get("phone"), party.get("email"),
+    ]
+
+
+def render(invoice, lines, *, draft=False):
+    try:
+        register_fonts()
+        return _render(invoice, lines, draft)
+    except InvoiceError:
+        raise
+    except Exception:
+        # Some renderer exceptions contain document text.
+        logger.error("Invoice PDF rendering failed.")
+        raise InvoiceError("invoice_pdf_failed") from None
+
+
+def _render(invoice, lines, draft):
+    regular = ParagraphStyle("InvoiceBody", fontName="Invoice", fontSize=9, leading=13)
+    bold = ParagraphStyle("InvoiceLabel", parent=regular, fontName="InvoiceBold")
+    numeric = ParagraphStyle("InvoiceNumbers", parent=regular, alignment=2)
+    numeric_label = ParagraphStyle("InvoiceNumericLabel", parent=bold, alignment=2)
+    title = ParagraphStyle("InvoiceTitle", parent=bold, fontSize=24, leading=31)
+    story = [DocumentText("Invoice", title)]
+    if invoice.graphic:
+        story.extend([Graphic(invoice.graphic), Spacer(1, 8)])
+    if invoice.number:
+        story.append(DocumentText(f"Invoice number: {invoice.number}", bold))
+    for label, value in (
+        ("Invoice date", invoice.invoice_date), ("Reference", invoice.reference_number),
+        ("Terms", terms_text(invoice.terms)), ("Due date", invoice.due_date),
+    ):
+        if value:
+            story.append(DocumentText(f"{label}: {value}", regular))
+
+    for label, values in (
+        ("From", party_content(invoice.letterhead, "business_name")),
+        ("Bill to", party_content(invoice.bill_to, "name", "company_name")),
+    ):
+        story.extend([Spacer(1, 12), DocumentText(label, bold)])
+        story.extend(DocumentText(value, regular) for value in values if value)
+
+    if lines:
+        rows = [[DocumentText("Description", bold), *(
+            DocumentText(label, numeric_label) for label in ("Quantity", "Unit price", "Amount")
+        )]]
+        for line in lines:
+            rows.append([
+                DocumentText(" ".join(line["description"].split()), regular),
+                DocumentText(format(line["quantity"], ".3f"), numeric),
+                DocumentText(f'${line["unit_price"]:,.2f}', numeric),
+                DocumentText(f'${line["extended_amount"]:,.2f}', numeric),
+            ])
+        items = LongTable(rows, colWidths=[WIDTH - 242, 62, 90, 90], repeatRows=1)
+        items.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#edf2f7")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
+        ]))
+        story.extend([Spacer(1, 14), items])
+    totals = [("Subtotal", invoice.subtotal)]
+    for name in ("discount", "tax"):
+        adjustment = adjustment_detail(invoice, name)
+        unit = f'{adjustment["value"]}%' if adjustment["mode"] == Mode.PERCENTAGE else f'${adjustment["value"]}'
+        totals.append((f'{name.title()} ({adjustment["mode"]}, {unit})', getattr(invoice, f"{name}_amount")))
+        if name == "discount":
+            totals.append(("Discounted subtotal", invoice.discounted_subtotal))
+    totals.append(("Total due (USD)", invoice.total_due))
+    totals_table = Table(
+        [[DocumentText(label, bold), DocumentText(f"${amount:,.2f}", numeric)] for label, amount in totals],
+        colWidths=[190, 114], hAlign="RIGHT",
+    )
+    totals_table.setStyle(TableStyle([("LINEABOVE", (0, -1), (-1, -1), 0.8, RULE)]))
+    story.extend([Spacer(1, 12), totals_table])
+    for label, value in (("Notes", invoice.notes), ("Payment instructions", invoice.payment_instructions)):
+        if value.strip():
+            story.extend([Spacer(1, 12), DocumentText(label, bold), DocumentText(value, regular)])
+
+    def page(canvas, document):
+        canvas.setTitle("Invoice")
+        canvas.setFillColor(INK)
+        canvas.setFont("Invoice", 8)
+        canvas.drawRightString(letter[0] - MARGIN, 24, f"Page {document.page}")
+        if draft:
+            stamp(canvas, *letter, "DRAFT")
+
+    output = BoundedPDF()
+    document = SimpleDocTemplate(
+        output, pagesize=letter, topMargin=48, leftMargin=MARGIN, rightMargin=MARGIN, bottomMargin=42,
+        pageCompression=1,
+    )
+    document.build(story, onFirstPage=page, onLaterPages=page)
+    return output.getvalue()
+
+
+def mark_void(content):
+    try:
+        register_fonts()
+        writer = PdfWriter(clone_from=BytesIO(content))
+        overlays = {}
+        for page in writer.pages:
+            # Draw in visible coordinates, then map back into the original crop box.
+            box = page.cropbox
+            width, height = float(box.width), float(box.height)
+            rotation = page.rotation % 360
+            size = (height, width) if rotation in {90, 270} else (width, height)
+            dx, dy = {0: (0, 0), 90: (width, 0), 180: (width, height), 270: (0, height)}[rotation]
+            if size not in overlays:
+                layer = BytesIO()
+                canvas = Canvas(layer, pagesize=size)
+                stamp(canvas, *size, "VOID")
+                canvas.save()
+                overlays[size] = PdfReader(layer).pages[0]
+            transform = Transformation().rotate(rotation).translate(float(box.left) + dx, float(box.bottom) + dy)
+            page.merge_transformed_page(overlays[size], transform)
+        result = BoundedPDF()
+        writer.write(result)
+        return result.getvalue()
+    except InvoiceError:
+        raise
+    except Exception:
+        logger.error("Invoice PDF derivation failed.")
+        raise InvoiceError("invoice_pdf_failed") from None

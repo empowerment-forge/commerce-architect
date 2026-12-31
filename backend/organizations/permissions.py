@@ -25,6 +25,17 @@ CONTACTS_VIEW = "contacts.view"
 CONTACTS_EDIT = "contacts.edit"
 CONTACTS_DELETE = "contacts.delete"
 
+INVOICES_VIEW = "invoices.view"
+INVOICES_EDIT = "invoices.edit"
+INVOICES_ISSUE = "invoices.issue"
+INVOICES_VOID = "invoices.void"
+INVOICES_SEND = "invoices.send"
+INVOICES_CONFIGURE = "invoices.configure"
+
+_INVOICE_EDITOR = {INVOICES_VIEW, INVOICES_EDIT, INVOICES_SEND}
+_INVOICE_ISSUER = _INVOICE_EDITOR | {INVOICES_ISSUE}
+_INVOICE_ADMINISTRATOR = _INVOICE_ISSUER | {INVOICES_VOID, INVOICES_CONFIGURE}
+
 ALL_PERMISSIONS = frozenset(
     {
         ORGANIZATION_VIEW,
@@ -45,7 +56,7 @@ ALL_PERMISSIONS = frozenset(
         PRODUCTS_EDIT,
         IMAGES_MANAGE,
         PRESENTATION_MANAGE,
-    }
+    } | _INVOICE_ADMINISTRATOR
 )
 
 
@@ -70,7 +81,7 @@ ROLE_PERMISSIONS = MappingProxyType(
                 PRODUCTS_EDIT,
                 IMAGES_MANAGE,
                 PRESENTATION_MANAGE,
-            }
+            } | _INVOICE_ADMINISTRATOR
         ),
         OrganizationMembership.ROLE_MANAGER: frozenset(
             {
@@ -82,10 +93,10 @@ ROLE_PERMISSIONS = MappingProxyType(
                 PRODUCTS_VIEW,
                 PRODUCTS_EDIT,
                 IMAGES_MANAGE,
-            }
+            } | _INVOICE_ISSUER
         ),
         OrganizationMembership.ROLE_STAFF: frozenset(
-            {ORGANIZATION_VIEW, ORGANIZATION_MEMBERS_LEAVE, PRODUCTS_VIEW, CONTACTS_VIEW, CONTACTS_EDIT}
+            {ORGANIZATION_VIEW, ORGANIZATION_MEMBERS_LEAVE, PRODUCTS_VIEW, CONTACTS_VIEW, CONTACTS_EDIT} | _INVOICE_EDITOR
         ),
     }
 )

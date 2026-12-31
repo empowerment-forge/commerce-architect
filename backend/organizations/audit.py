@@ -24,6 +24,15 @@ ALLOWED_AUDIT_ACTIONS = frozenset(
         "contacts.contact.created",
         "contacts.contact.updated",
         "contacts.contact.deleted",
+        "invoicing.settings.updated",
+        "invoicing.invoice.created",
+        "invoicing.invoice.updated",
+        "invoicing.invoice.deleted",
+        "invoicing.invoice.duplicated",
+        "invoicing.invoice.issued",
+        "invoicing.invoice.voided",
+        "invoicing.email.requested",
+        "invoicing.email.resolved",
     }
 )
 ALLOWED_AUDIT_TARGET_TYPES = frozenset(
@@ -35,6 +44,8 @@ ALLOWED_AUDIT_TARGET_TYPES = frozenset(
         "product_commerce_configuration",
         "ciam_configuration",
         "contact",
+        "invoice",
+        "invoice_settings",
     }
 )
 _FORBIDDEN_STATE_KEY_PARTS = frozenset(
@@ -99,6 +110,10 @@ def append_audit_event(
         raise ValueError("Audit state must be an object.")
     if target_type == "contact" and (before_state or after_state or reason):
         raise ValueError("Contact audit events cannot contain state or a reason.")
+    if target_type in {"invoice", "invoice_settings"}:
+        safe_keys = {"status", "revision", "number", "source_id", "attempt_id"} if target_type == "invoice" else set()
+        if reason or before_state.keys() - safe_keys or after_state.keys() - safe_keys:
+            raise ValueError("Invoicing audit events require allowlisted metadata.")
     _assert_safe_state(before_state)
     _assert_safe_state(after_state)
     if operation_id is None:

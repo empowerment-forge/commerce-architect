@@ -1,4 +1,4 @@
-export type ManagementArea = "contacts" | "organization" | "capabilities";
+export type ManagementArea = "contacts" | "invoicing" | "organization" | "capabilities";
 
 export type OperatorOrganization = {
   id: number;
