@@ -1,4 +1,4 @@
-from django.urls import path, re_path
+from django.urls import include, path, re_path
 
 from .capability_views import CapabilityListView, CIAMDetailView, CIAMTransitionView, ProductCommerceTransitionView
 from .views import (
@@ -8,6 +8,7 @@ from .views import (
 
 
 urlpatterns = [
+    re_path(r"^organizations/(?P<organization_id>[1-9][0-9]*)/contacts/", include("contacts.urls")),
     path("first-owner-invitations/preview/", FirstOwnerPreviewView.as_view(), name="first-owner-preview"),
     path("first-owner-invitations/register/", FirstOwnerRegistrationView.as_view(), name="first-owner-registration"),
     path("first-owner-invitations/accept/", FirstOwnerAcceptanceView.as_view(), name="first-owner-acceptance"),

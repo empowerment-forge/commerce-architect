@@ -25,7 +25,7 @@ type RequestOptions = {
   cache?: RequestCache;
   expectedStatus?: number;
   recentAuthentication?: string;
-  method?: "GET" | "POST" | "PATCH";
+  method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
   token?: string | null;
   credentials?: RequestCredentials;
@@ -79,6 +79,8 @@ export async function apiRequest<T>(
     ...(signal && { signal }),
     ...(cache && { cache }),
   });
+
+  if (response.status === 204 && (expectedStatus === undefined || expectedStatus === 204)) return null as T;
 
   let responseBody: unknown;
   try {

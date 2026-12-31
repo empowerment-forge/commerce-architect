@@ -103,6 +103,8 @@ def test_membership_ownership_is_immutable_and_pair_is_unique():
         (
             OrganizationMembership.ROLE_ADMINISTRATOR,
             {
+                "contacts.view",
+                "contacts.edit",
                 "organization.view",
                 "organization.settings.view",
                 "organization.settings.edit",
@@ -115,22 +117,28 @@ def test_membership_ownership_is_immutable_and_pair_is_unique():
                 "product_commerce.products.view",
                 "product_commerce.products.edit",
                 "product_commerce.images.manage",
+                "contacts.delete",
                 "product_commerce.presentation.manage",
             },
         ),
         (
             OrganizationMembership.ROLE_MANAGER,
             {
+                "contacts.view",
+                "contacts.edit",
                 "organization.view",
                 "organization.members.leave",
                 "product_commerce.products.view",
                 "product_commerce.products.edit",
                 "product_commerce.images.manage",
+                "contacts.delete",
             },
         ),
         (
             OrganizationMembership.ROLE_STAFF,
             {
+                "contacts.view",
+                "contacts.edit",
                 "organization.view",
                 "organization.members.leave",
                 "product_commerce.products.view",

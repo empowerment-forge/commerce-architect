@@ -5,6 +5,7 @@ import { ApiError } from "../api/client";
 import type { AuthenticatedRequester } from "../api/client";
 import { getOperatorAccessContext } from "../api/operator";
 import type { ManagementArea, OperatorOrganization } from "../types/operator";
+import { ContactsArea } from "./ContactsArea";
 import { CIAMCard } from "./CIAMCard";
 import { ProductCommerceCard } from "./ProductCommerceCard";
 import { createProductCommerceProof } from "./productCommerceProof";
@@ -22,10 +23,12 @@ type AccessResult = {
 );
 
 const areaPermissions = {
-  organization: "organization.view",
+  contacts: "contacts.view",
   capabilities: "organization.capabilities.view",
+  organization: "organization.view",
 };
-const areaLabels = { organization: "Organization", capabilities: "Capabilities" };
+const areaLabels = { contacts: "Contacts", capabilities: "Capabilities", organization: "Organization" };
+const areaOrder: ManagementArea[] = ["contacts", "capabilities", "organization"];
 const roleLabels = {
   owner: "Owner",
   administrator: "Administrator",
@@ -105,11 +108,12 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
   const organization = selection
     ? organizations.find(({ id }) => id === selection.organizationId)
     : organizations.length === 1 ? organizations[0] : undefined;
-  const areas = organization?.areas.filter((area) => organization.permissions.includes(areaPermissions[area])) ?? [];
-  const defaultArea = areas.includes("capabilities") ? "capabilities" : "organization";
-  const requestedArea = selection?.area ?? defaultArea;
-  const area = check.authorizationLost && !areas.includes(requestedArea) ? defaultArea : requestedArea;
-  const unavailable = Boolean((selection || organization) && !areas.includes(area));
+  const areas = areaOrder.filter((area) =>
+    organization?.areas.includes(area) && organization.permissions.includes(areaPermissions[area]));
+  const requestedArea = selection?.area;
+  const canFallback = !requestedArea || requestedArea === "contacts" || check.authorizationLost;
+  const area = requestedArea && areas.includes(requestedArea) ? requestedArea : canFallback ? areas[0] : undefined;
+  const unavailable = Boolean((selection || organization) && !area);
 
   return renderPage(
     <div className="space-y-5">
@@ -136,7 +140,7 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
         </div>
       )}
       {unavailable && <p role="alert">The selected management context is unavailable.</p>}
-      {organization && !unavailable && (
+      {organization && area && (
         <>
           <div>
             <h2 className="break-words text-xl font-semibold">{organization.name}</h2>
@@ -156,8 +160,20 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
             ))}
           </nav>
           <section className="rounded-xl border border-slate-200 bg-white p-5">
-            <h3 className="text-lg font-semibold">{areaLabels[area]}</h3>
-            {area === "organization" ? (
+            {area !== "contacts" && <h3 className="text-lg font-semibold">{areaLabels[area]}</h3>}
+            {area === "contacts" ? (
+              <ContactsArea
+                key={organization.id}
+                organizationId={organization.id}
+                permissions={organization.permissions}
+                request={request}
+                onSignInAgain={onSignInAgain}
+                onAuthorizationLost={() => setCheck({
+                  selection: { organizationId: organization.id, area: "contacts" },
+                  authorizationLost: true,
+                })}
+              />
+            ) : area === "organization" ? (
               <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
                 <dt>Organization ID</dt><dd>{organization.id}</dd>
                 <dt>Organization status</dt><dd>Active</dd>

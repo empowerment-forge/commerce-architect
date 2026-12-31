@@ -2,16 +2,13 @@
 
 from dataclasses import asdict, dataclass
 
-from django.contrib.auth import get_user_model
 from django.db import IntegrityError, OperationalError, transaction
 
-from accounts.models import AccountSecurityState
-
 from .audit import append_audit_event
-from .authorization import OperatorAuthorizationDenied, resolve_operator_authorization
+from .authorization import OperatorAuthorizationDenied, lock_operator_write, resolve_operator_authorization
 from .bootstrap import first_owner_pending
 from .installation import InstallationUninitialized, get_primary_organization
-from .models import CIAMConfiguration, Organization, OrganizationAuditEvent, OrganizationMembership
+from .models import CIAMConfiguration, Organization, OrganizationAuditEvent
 from .permissions import ORGANIZATION_CAPABILITIES_MANAGE, ORGANIZATION_CAPABILITIES_VIEW
 from .reauthentication import CIAM_CONFIGURATION_PURPOSE, verify_recent_authentication
 
@@ -79,14 +76,7 @@ def read_capability(*, request, organization_id):
 def _apply_transition(request, organization_id, transition, operation_id, recent_auth_proof):
     # Match the Product Commerce authorization lock order. The Organization
     # lock also serializes first writes when there is no CIAM row yet.
-    actor = get_user_model().objects.select_for_update().filter(pk=request.user.pk).first()
-    if actor is None:
-        raise OperatorAuthorizationDenied
-    AccountSecurityState.objects.select_for_update().filter(user=actor).first()
-    organization = Organization.objects.select_for_update().filter(pk=organization_id).first()
-    if organization is None:
-        raise OperatorAuthorizationDenied
-    OrganizationMembership.objects.select_for_update().filter(organization=organization, user=actor).first()
+    actor, organization = lock_operator_write(request, organization_id)
     resolve_operator_authorization(request, organization_id, ORGANIZATION_CAPABILITIES_MANAGE)
     if not verify_recent_authentication(
         request=request, organization_id=organization_id,

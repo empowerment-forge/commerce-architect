@@ -303,6 +303,7 @@ INSTALLED_APPS = [
     'accounts',
     'catalog',
     'organizations',
+    'contacts',
 ]
 
 STATICFILES_DIRS = [
