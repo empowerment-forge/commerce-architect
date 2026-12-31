@@ -11,6 +11,7 @@ from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 from PIL import Image, PngImagePlugin
 from pypdf import PdfReader, PdfWriter
+from reportlab.pdfgen.canvas import Canvas
 from rest_framework.test import APIClient
 
 from accounts.models import AccountSecurityState
@@ -58,6 +59,13 @@ def issue(client, url, revision=1):
 
 def pdf_pages(data):
     return PdfReader(BytesIO(data)).pages
+
+
+def assert_watermark(page, mark):
+    assert mark in page.extract_text()
+    transforms = [operands for operands, operator in page.get_contents().operations if operator == b"cm"]
+    assert any(matrix[0] and matrix[1] and matrix[2] and matrix[3] for matrix in transforms)
+    assert any(0 < state.get("/ca", 1) < 1 for state in page["/Resources"]["/ExtGState"].values())
 
 
 def add_operator(org, name, role):
@@ -348,6 +356,9 @@ def test_pdf_multipage_original_contact_and_graphic_snapshots(scope, monkeypatch
     assert len(pages) > 2
     page_texts = [page.extract_text() for page in pages]
     assert all("DRAFT" in text for text in page_texts)
+    for page in pages:
+        assert_watermark(page, "DRAFT")
+    assert PdfReader(BytesIO(draft_pdf.content)).metadata.title == "Draft Invoice"
     assert all(text.count("Description") <= 1 for text in page_texts)
     assert "Quantity" in page_texts[0]
     text = "\n".join(page_texts)
@@ -373,11 +384,72 @@ def test_pdf_multipage_original_contact_and_graphic_snapshots(scope, monkeypatch
     assert derivative.content != stored and len(derivative.content) < MAX_PDF_BYTES
     marked = pdf_pages(derivative.content)
     assert len(marked) == len(pages)
-    assert all("VOID" in page.extract_text() for page in marked)
+    for page in marked:
+        assert_watermark(page, "VOID")
+    assert PdfReader(BytesIO(derivative.content)).metadata.title == "Invoice 000001 — Void"
     assert all(tuple(left.mediabox) == tuple(right.mediabox) for left, right in zip(marked, pages))
     original = client.get(url + "pdf/original/")
     assert original.content == stored and original["Content-Disposition"].endswith('invoice-1-original.pdf"')
     assert bytes(IssuedPDF.objects.get().content) == stored
+
+
+@pytest.mark.parametrize(("number", "display"), [(1, "000001"), (1234567, "1234567")])
+def test_official_pdf_presentation_keeps_numeric_api_and_download_headers(scope, number, display):
+    org, client = scope
+    send_json(client, root(org) + "settings/", {"starting_number": number}, 200, "patch")
+    url, _ = create(client, org, {
+        **BASIC,
+        "lines": [
+            {"description": "Service", "quantity": "1.000", "unit_price": "1200"},
+            {"description": "Travel", "quantity": "2.250", "unit_price": "1"},
+        ],
+        "discount": {"mode": "percentage", "value": "12.5000"},
+        "tax": {"mode": "percentage", "value": "7.2501"},
+    })
+    detail = issue(client, url)
+    assert detail["number"] == number
+    assert detail["lines"][1]["quantity"] == "2.250"
+    assert detail["discount"]["value"] == "12.5000"
+    response = client.get(url + "pdf/?download=1")
+    assert_private(response, 200)
+    assert response["Content-Disposition"] == f'attachment; filename="invoice-{number}.pdf"'
+    pdf = PdfReader(BytesIO(response.content))
+    assert pdf.metadata.title == f"Invoice {display}"
+    text = pdf.pages[0].extract_text()
+    assert f"Invoice number: {display}" in text
+    assert all(item in text for item in ("$1,200.00", "$2.25", "12.50%", "7.2501%", "2.25"))
+    assert all(item not in text for item in ("DRAFT", "VOID", "1.000", "2.250", "12.5000%"))
+
+
+def test_pre_enhancement_pdf_retains_original_presentation_and_bytes(scope, delivery, monkeypatch):
+    org, client = scope
+    legacy = BytesIO()
+    canvas = Canvas(legacy)
+    canvas.setTitle("Invoice")
+    canvas.drawString(50, 700, "Invoice number: 1")
+    canvas.save()
+    original = legacy.getvalue()
+
+    url, _ = create(client, org, {
+        **BASIC, "letterhead": {**LETTERHEAD, "business_name": "Café\nCentral"},
+    })
+    with monkeypatch.context() as patch:
+        patch.setattr(documents, "render", lambda *_: original)
+        issue(client, url)
+    send_json(client, root(org) + "settings/", {"letterhead": {"business_name": "New company"}}, 200, "patch")
+    assert client.get(url + "pdf/").content == original
+    send_json(client, url + "email/", {"operation_id": str(uuid4()), "recipient": "legacy@example.com"}, 201)
+    message = mail.outbox[0]
+    assert message.subject == "Invoice 000001 — Café Central"
+    assert message.body.endswith("\n\nCafé Central")
+    assert message.attachments == [("invoice-000001.pdf", original, "application/pdf")]
+    send_json(client, url + "void/", {}, 200)
+    void_pdf = PdfReader(BytesIO(client.get(url + "pdf/").content))
+    assert void_pdf.pdf_header == "%PDF-1.4"
+    assert "Invoice number: 1" in void_pdf.pages[0].extract_text()
+    assert_watermark(void_pdf.pages[0], "VOID")
+    assert client.get(url + "pdf/original/").content == original
+    assert bytes(IssuedPDF.objects.get().content) == original
 
 
 @pytest.mark.parametrize(("fmt", "size", "expected"), [("PNG", (2001, 1), 400), ("GIF", (5, 5), 400), ("JPEG", (20, 20), 200)])
@@ -419,8 +491,11 @@ def test_email_replay_failure_retry_unknown_and_void(scope, delivery, monkeypatc
     assert len(mail.outbox) == 1
     message = mail.outbox[0]
     assert message.to == [payload["recipient"]]
-    assert message.attachments == [("invoice-1.pdf", stored, "application/pdf")]
+    assert message.subject == "Invoice 000001 — Café Central"
+    assert message.body == "Thank you for your business. Please find Invoice 000001 attached.\n\nCafé Central"
+    assert message.attachments == [("invoice-000001.pdf", stored, "application/pdf")]
     mime_pdf = list(message.message().iter_attachments())[0]
+    assert mime_pdf.get_filename() == "invoice-000001.pdf"
     assert mime_pdf.get_payload(decode=True) == stored
     assert send_json(client, email_url, {**second, "recipient": "conflict@example.com"}, 409)["code"] == "operation_id_conflict"
     other_url, _ = create(client, org)

@@ -19,6 +19,7 @@ from organizations.permissions import INVOICES_SEND
 from . import services
 from .errors import InvoiceError
 from .models import AttemptStatus, EmailAttempt, Status
+from .presentation import display_number
 
 
 logger = logging.getLogger(__name__)
@@ -129,14 +130,17 @@ def handoff(connection, attempt, number):
     try:
         if isinstance(connection, SMTPBackend):
             connection.open()
-        content = services.official_bytes(attempt.invoice)
+        invoice = attempt.invoice
+        content = services.official_bytes(invoice)
+        identifier = f"Invoice {display_number(number)}"
+        business = " ".join(invoice.letterhead["business_name"].split())
         message = EmailMessage(
-            subject=f"Invoice {number}",
-            body=f"Attached is invoice {number}.",
+            subject=f"{identifier} — {business}",
+            body=f"Thank you for your business. Please find {identifier} attached.\n\n{business}",
             from_email=settings.DEFAULT_FROM_EMAIL,
             to=[attempt.recipient],
         )
-        message.attach(f"invoice-{number}.pdf", content, "application/pdf")
+        message.attach(f"invoice-{display_number(number)}.pdf", content, "application/pdf")
         try:
             accepted = connection.send_messages([message])
         except (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused, smtplib.SMTPDataError):

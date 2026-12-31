@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Feedback } from "../components/Feedback";
 import { addressFields, contactMethods } from "../api/contacts";
 import type { ContactAddress, ContactDraft } from "../api/contacts";
 
@@ -27,7 +28,7 @@ function Field({ id, label, error, children }: {
     <div>
       <label className="block text-sm font-medium" htmlFor={id}>{label}</label>
       {children}
-      {message && <p className="text-sm text-red-800" id={`${id}-error`}>{message}</p>}
+      {message && <Feedback tone="error" announce={false} id={`${id}-error`}>{message}</Feedback>}
     </div>
   );
 }
@@ -60,7 +61,7 @@ function EntryFields<T extends Entry>({ collection, title, entries, blank, chang
         return (
           <fieldset className="space-y-2 rounded border border-slate-200 p-3" key={prefix}>
             <legend>{title} {index + 1}</legend>
-            {errorMessages(rawError) && <p className="text-sm text-red-800">{errorMessages(rawError)}</p>}
+            {errorMessages(rawError) && <Feedback tone="error" announce={false}>{errorMessages(rawError)}</Feedback>}
             <Field id={`${prefix}-label`} label="Label" error={itemErrors.label}>
               <select className={contactInput} id={`${prefix}-label`} value={entry.label}
                 {...errorProps(`${prefix}-label`, itemErrors.label)} onChange={(event) => update("label", event.target.value)}>
@@ -75,7 +76,7 @@ function EntryFields<T extends Entry>({ collection, title, entries, blank, chang
           </fieldset>
         );
       })}
-      {errorMessages(errors) && <p className="text-sm text-red-800">{errorMessages(errors)}</p>}
+      {errorMessages(errors) && <Feedback tone="error" announce={false}>{errorMessages(errors)}</Feedback>}
       <button className={contactButton} type="button" disabled={entries.length >= 20}
         onClick={() => change([...entries, blank])}>Add {title.toLowerCase()}</button>
     </div>
@@ -149,7 +150,7 @@ export function ContactForm({ draft, change, cancel, save, pending, message, err
         </div>
       </fieldset>
       {pending && <p role="status">Saving contact…</p>}
-      {message && <p role="alert" className="text-red-800">{message} {errorMessages(errors.non_field_errors)}</p>}
+      {message && <Feedback tone="error">{message} {errorMessages(errors.non_field_errors)}</Feedback>}
     </form>
   );
 }

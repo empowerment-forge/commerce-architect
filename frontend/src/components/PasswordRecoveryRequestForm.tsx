@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Feedback } from "./Feedback";
 import type { FormEvent } from "react";
 
 import { requestPasswordReset } from "../api/auth";
@@ -52,8 +53,8 @@ export function PasswordRecoveryRequestForm({ onCancel }: Props) {
           <button className="rounded-md border border-slate-300 px-4 py-2 font-medium" onClick={onCancel} type="button">Back to sign in</button>
         </div>
       </form>
-      {message && <p className="mt-4 text-sm text-emerald-700" role="status">{message}</p>}
-      {error && <p className="mt-4 text-sm text-red-700" role="alert">{error}</p>}
+      {message && <Feedback tone="success" className="mt-4">{message}</Feedback>}
+      {error && <Feedback tone="error" className="mt-4">{error}</Feedback>}
     </section>
   );
 }

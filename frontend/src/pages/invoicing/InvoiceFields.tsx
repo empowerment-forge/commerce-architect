@@ -1,7 +1,10 @@
 import type { ReactNode } from "react";
 import { addressFields } from "../../api/contacts";
 import type { Adjustment, BillTo, Invoice, InvoiceFields as Draft, Letterhead, Terms } from "../../api/invoices";
+import { Feedback } from "../../components/Feedback";
 import { contactButton as button, contactInput as input } from "../ContactForm";
+import type { BillingName } from "./billingName";
+import { fixedAdjustmentValue } from "./invoicePresentation";
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="block text-sm font-medium">{label}{children}</label>;
@@ -61,15 +64,6 @@ function TermsFields({ terms, change }: { terms: Terms; change: (terms: Terms) =
   );
 }
 
-function fixedAdjustmentValue(value: string): string {
-  const parts = /^([0-9]+)(?:\.([0-9]{1,4}))?$/.exec(value);
-  if (!parts) return value;
-  const [, whole, fraction = ""] = parts;
-  // Keep any nonzero precision beyond cents for the operator to edit.
-  if (/[1-9]/.test(fraction.slice(2))) return value;
-  return `${whole}.${fraction.slice(0, 2).padEnd(2, "0")}`;
-}
-
 function AdjustmentFields({ name, adjustment, change }: {
   name: string; adjustment: Adjustment; change: (adjustment: Adjustment) => void;
 }) {
@@ -108,26 +102,36 @@ export function Totals({ invoice }: { invoice: Invoice }) {
   </dl>;
 }
 
-export function InvoiceComposition({ invoice, draft, change, busy, dirty }: {
+export function InvoiceComposition({
+  invoice, draft, change, busy, dirty, billingName, changeBillingName, reviewName, openGraphicSettings,
+}: {
   invoice: Invoice; draft: Draft; change: (draft: Draft) => void; busy: boolean; dirty: boolean;
+  billingName: BillingName; changeBillingName: (name: BillingName) => void; reviewName: boolean;
+  openGraphicSettings?: () => void;
 }) {
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => change({ ...draft, [key]: value });
   return (
     <fieldset className="min-w-0 space-y-4" disabled={busy}>
       <PartyFields title="Bill to" party={draft.bill_to} change={(value) => set("bill_to", value)}>
         <div className="grid gap-2 sm:grid-cols-2">
-          <TextField label="Individual name" maxLength={255} value={draft.bill_to.name}
-            change={(name) => set("bill_to", { ...draft.bill_to, name })} />
+          <TextField label="First name" maxLength={255} value={billingName.first_name}
+            change={(first_name) => changeBillingName({ ...billingName, first_name })} />
+          <TextField label="Last name" maxLength={255} value={billingName.last_name}
+            change={(last_name) => changeBillingName({ ...billingName, last_name })} />
           <TextField label="Company name" maxLength={255} value={draft.bill_to.company_name}
             change={(company_name) => set("bill_to", { ...draft.bill_to, company_name })} />
         </div>
+        {reviewName && <Feedback tone="warning" polite>Review the suggested first and last names. The saved billing name is “{invoice.bill_to.name}”.</Feedback>}
       </PartyFields>
       <LetterheadFields party={draft.letterhead} change={(value) => set("letterhead", value)} />
       <Field label="Draft graphic"><select className={input} value={draft.graphic_action ?? ""}
         onChange={(event) => set("graphic_action", (event.target.value || undefined) as Draft["graphic_action"])}>
-        <option value="">{invoice.has_graphic ? "Keep saved graphic" : "Keep without a graphic"}</option>
-        <option value="use_current">Use current Organization graphic</option><option value="remove">Remove graphic</option>
+        <option value="">{invoice.has_graphic ? "Retain the draft’s saved graphic" : "Keep this draft without a graphic"}</option>
+        <option value="use_current">Use the current Invoicing settings graphic</option>
+        <option value="remove">Remove the draft graphic</option>
       </select></Field>
+      <p className="text-sm">Owners and Administrators can upload or replace the default graphic in Invoicing settings. Select the current settings graphic and save to copy it to this draft.</p>
+      {openGraphicSettings && <button className={button} type="button" onClick={openGraphicSettings}>Open Invoicing settings</button>}
       <div className="grid gap-2 sm:grid-cols-2">
         <TextField label="Invoice date" type="date" value={draft.invoice_date} change={(value) => set("invoice_date", value || null)} />
         <TextField label="Reference number" value={draft.reference_number} maxLength={100}

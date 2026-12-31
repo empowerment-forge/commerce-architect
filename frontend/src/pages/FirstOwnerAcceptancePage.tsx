@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Feedback } from "../components/Feedback";
 import type { FormEvent, ReactNode } from "react";
 
 import { ApiError, SessionExpiredError } from "../api/client";
@@ -114,9 +115,9 @@ export function FirstOwnerAcceptancePage({
       <h1 className="text-2xl font-bold">Accept Organization ownership</h1>
       {preview && <p>You were invited to become the first Owner of <strong>{preview.organization_name}</strong> using <strong>{preview.email}</strong>.</p>}
       {invitation === null ? (
-        <p role="alert">Reopen the invitation from your email to continue.</p>
+        <Feedback tone="error">Reopen the invitation from your email to continue.</Feedback>
       ) : previewError ? (
-        <p role="alert">{previewError}</p>
+        <Feedback tone="error">{previewError}</Feedback>
       ) : invitation && (restoring || !preview ? (
         <p role="status">{restoring ? "Restoring your session…" : "Checking your invitation…"}</p>
       ) : user ? (
@@ -163,7 +164,7 @@ export function FirstOwnerAcceptancePage({
           }} type="button">{signIn ? "Create a new account" : "Sign in to an existing account"}</button>
         </>
       ))}
-      {error && <p className="text-red-700" role="alert">{error}</p>}
+      {error && <Feedback tone="error">{error}</Feedback>}
       <a className="inline-block font-medium text-blue-700 underline" href="/manage">Go to Management</a>
     </main>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Feedback } from "../components/Feedback";
 import type { FormEvent, ReactNode } from "react";
 
 import type { CommerceAction } from "../api/productCommerce";
@@ -137,11 +138,11 @@ export function CapabilityPasswordDialog({
             visibilityLabel="Hold to show current password"
           />
         </div>
-        {error && <p className="text-sm text-red-800" role="alert">{error}</p>}
+        {error && <Feedback tone="error">{error}</Feedback>}
         {seconds > 0 && (
-          <p className="text-sm" role="status">
+          <Feedback tone="warning" polite>
             {cooldown?.fallback ? "Too many attempts. Try again in a minute." : `Too many attempts. Try again in ${seconds} seconds.`}
-          </p>
+          </Feedback>
         )}
         {pending && <p className="text-sm" role="status">Confirming your password…</p>}
         <div className="flex flex-wrap justify-end gap-2">

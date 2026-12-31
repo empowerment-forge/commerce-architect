@@ -1,17 +1,20 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { AuthenticatedRequester } from "../../api/client";
+import { Feedback } from "../../components/Feedback";
 import { invoiceApi } from "../../api/invoices";
 import type { InvoiceSettings, Letterhead } from "../../api/invoices";
 import { contactButton as button, contactInput as input } from "../ContactForm";
 import { Field, LetterheadFields } from "./InvoiceFields";
 import { errorMessage, fieldMessages, useInvoiceOperation } from "./useInvoiceOperation";
 
-export function InvoiceSettingsPanel({ organizationId, request, onAccessError, back }: {
-  organizationId: number; request: AuthenticatedRequester; onAccessError: (error: unknown) => boolean; back: () => void;
+export function InvoiceSettingsPanel({ organizationId, request, onAccessError, back, backLabel = "Back to invoices" }: {
+  organizationId: number; request: AuthenticatedRequester; onAccessError: (error: unknown) => boolean; back: () => void; backLabel?: string;
 }) {
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState<{ generation: number; settings: InvoiceSettings | null }>();
   const accessError = useEffectEvent(onAccessError);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
   useEffect(() => {
     const controller = new AbortController();
     invoiceApi(request, organizationId, controller.signal).settings().then(
@@ -25,10 +28,10 @@ export function InvoiceSettingsPanel({ organizationId, request, onAccessError, b
   const current = loaded?.generation === generation ? loaded.settings : undefined;
   return (
     <div className="space-y-4">
-      <button className={button} type="button" onClick={back}>Back to invoices</button>
-      <h3 className="text-lg font-semibold">Invoicing settings</h3>
+      <button className={button} type="button" onClick={() => back()}>{backLabel}</button>
+      <h3 className="text-lg font-semibold" tabIndex={-1} ref={heading}>Invoicing settings</h3>
       {current === undefined && <p role="status">Loading settings…</p>}
-      {current === null && <div><p role="alert">Could not load invoicing settings.</p>
+      {current === null && <div><Feedback tone="error">Could not load invoicing settings.</Feedback>
         <button className={button} type="button" onClick={() => setGeneration(generation + 1)}>Retry settings</button></div>}
       {current && <SettingsForm initial={current} organizationId={organizationId} request={request} onAccessError={onAccessError} />}
     </div>
@@ -43,14 +46,12 @@ function SettingsForm({ initial, organizationId, request, onAccessError }: {
   const [starting, setStarting] = useState(String(initial.starting_number));
   const fileInput = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File>();
-  const [message, setMessage] = useState("");
-  const [errors, setErrors] = useState<string[]>([]);
+  const [message, setMessage] = useState<{ text: string; errors?: string[] }>();
   const operation = useInvoiceOperation();
 
   function submit(action: "settings" | "upload" | "remove") {
     void operation.run(async (signal) => {
-      setMessage("");
-      setErrors([]);
+      setMessage(undefined);
       const api = invoiceApi(request, organizationId, signal);
       let next: InvoiceSettings;
       if (action === "upload" && file) {
@@ -72,11 +73,10 @@ function SettingsForm({ initial, organizationId, request, onAccessError }: {
         setFile(undefined);
         if (fileInput.current) fileInput.current.value = "";
       }
-      setMessage(action === "settings" ? "Settings saved." : action === "upload" ? "Graphic saved." : "Graphic removed.");
+      setMessage({ text: action === "settings" ? "Settings saved." : action === "upload" ? "Graphic saved." : "Graphic removed." });
     }, (error) => {
       if (onAccessError(error)) return;
-      setMessage(errorMessage(error));
-      setErrors(fieldMessages(error));
+      setMessage({ text: errorMessage(error), errors: fieldMessages(error) });
     });
   }
 
@@ -105,8 +105,11 @@ function SettingsForm({ initial, organizationId, request, onAccessError }: {
         </fieldset>
       </form>
       {operation.pending && <p role="status">Saving settings…</p>}
-      {message && <p role={errors.length ? "alert" : "status"}>{message}</p>}
-      {errors.length > 0 && <ul className="list-disc pl-5">{errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
+      {message && <Feedback tone={message.errors ? "error" : "success"}>
+        <p>{message.text}</p>
+        {message.errors && message.errors.length > 0 &&
+          <ul className="list-disc pl-5">{message.errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
+      </Feedback>}
     </div>
   );
 }

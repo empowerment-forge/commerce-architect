@@ -1,4 +1,5 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { Feedback } from "../components/Feedback";
 
 import { ApiError } from "../api/client";
 import type { AuthenticatedRequester } from "../api/client";
@@ -75,7 +76,7 @@ export function ProductCommerceCard({
   const [capability, setCapability] = useState<CommerceCapability | null>(null);
   const [dialogIntent, setDialogIntent] = useState<Intent | null>(null);
   const [retryIntent, setRetryIntent] = useState<Intent | null>(null);
-  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [message, setMessage] = useState<{ text: string; tone: "success" | "error" | "warning" } | null>(null);
   const [passwordPending, setPasswordPending] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const requestInFlight = useRef<AbortController | null>(null);
@@ -96,7 +97,7 @@ export function ProductCommerceCard({
       onAuthorizationLost();
     } else {
       setPhase("error");
-      setMessage({ text: "Operator authorization failed.", error: true });
+      setMessage({ text: "Operator authorization failed.", tone: "error" });
     }
     return true;
   }
@@ -125,7 +126,7 @@ export function ProductCommerceCard({
     } catch (error) {
       if (!signal.aborted && !authorizationLost(error, recheck)) {
         setPhase("error");
-        setMessage({ text: failure, error: true });
+        setMessage({ text: failure, tone: "error" });
       }
       return null;
     }
@@ -141,14 +142,14 @@ export function ProductCommerceCard({
     refreshReason.current = null;
     if (reason && "saved" in reason) {
       const text = sameState(current.state, reason.saved) ? "Product Commerce configuration saved." : recorded;
-      setMessage({ text, error: false });
+      setMessage({ text, tone: "success" });
     } else if (reason && "uncertain" in reason) {
       const unchanged = stillAvailable(reason.uncertain, current) &&
         reason.uncertain.availability === actionAvailability(current.actions);
       if (unchanged) setRetryIntent(reason.uncertain);
-      setMessage({ text: unchanged ? uncertain : changed, error: true });
+      setMessage({ text: unchanged ? uncertain : changed, tone: "warning" });
     } else if (reason && "feedback" in reason) {
-      setMessage({ text: reason.feedback, error: true });
+      setMessage({ text: reason.feedback, tone: "error" });
     }
   }
 
@@ -217,7 +218,7 @@ export function ProductCommerceCard({
             openPassword(intent);
           } else {
             endIntent();
-            if (current) setMessage({ text: changed, error: true });
+            if (current) setMessage({ text: changed, tone: "warning" });
           }
           return;
         }
@@ -319,9 +320,7 @@ export function ProductCommerceCard({
       </h4>
       {phase === "loading" && <p role="status">Loading Product Commerce configuration…</p>}
       {phase === "saving" && <p role="status">Saving Product Commerce configuration…</p>}
-      {message && <p className={message.error ? "text-sm text-red-800" : "text-sm"} role={message.error ? "alert" : "status"}>
-        {message.text}
-      </p>}
+      {message && <Feedback tone={message.tone}>{message.text}</Feedback>}
       {phase === "error" && (
         <button
           className={secondaryButton}

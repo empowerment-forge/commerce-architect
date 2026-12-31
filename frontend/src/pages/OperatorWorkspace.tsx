@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Feedback } from "../components/Feedback";
 import type { ReactNode } from "react";
 
 import { ApiError } from "../api/client";
@@ -97,7 +98,7 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
   if (current.status === "error") {
     return renderPage(
       <div className="space-y-3">
-        <p role="alert">Management access could not be checked. Try again.</p>
+        <Feedback tone="error">Management access could not be checked. Try again.</Feedback>
         <button className={buttonStyle} onClick={() => setCheck({ ...check })} type="button">
           Try again
         </button>
@@ -141,7 +142,7 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
           </select>
         </div>
       )}
-      {unavailable && <p role="alert">The selected management context is unavailable.</p>}
+      {unavailable && <Feedback tone="error">The selected management context is unavailable.</Feedback>}
       {organization && area && (
         <>
           <div>

@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Feedback } from "../components/Feedback";
 
 import { ApiError, SessionExpiredError } from "../api/client";
 import type { AuthenticatedRequester } from "../api/client";
@@ -64,7 +65,7 @@ export function ContactsArea({ organizationId, permissions, request, onAuthoriza
   const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const [errors, setErrors] = useState<Record<string, unknown>>({});
   const mutation = useRef<AbortController | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -73,12 +74,12 @@ export function ContactsArea({ organizationId, permissions, request, onAuthoriza
     setLocation(target);
     setConfirm(false);
     setFeedback("");
-    setNotice("");
+    setNotice(undefined);
     setErrors({});
   };
   const unavailable = () => {
     go({ kind: "list" });
-    setNotice("This contact is unavailable.");
+    setNotice({ text: "This contact is unavailable.", error: true });
   };
   const handleAccessError = (error: unknown) => {
     if (error instanceof SessionExpiredError) return true;
@@ -145,12 +146,12 @@ export function ContactsArea({ organizationId, permissions, request, onAuthoriza
         await api.remove(contact.id);
         if (controller.signal.aborted) return;
         go({ kind: "list" });
-        setNotice("Contact deleted.");
+        setNotice({ text: "Contact deleted." });
       } else {
         const saved = await api.save(contact, draft);
         if (controller.signal.aborted) return;
         go({ kind: "detail", contact: saved });
-        setNotice("Contact saved.");
+        setNotice({ text: "Contact saved." });
       }
       setDraft(contactDraft());
     } catch (error) {
@@ -182,14 +183,14 @@ export function ContactsArea({ organizationId, permissions, request, onAuthoriza
   return (
     <div className="min-w-0 space-y-3">
       <h3 className="break-words text-lg font-semibold" tabIndex={-1} ref={heading}>{headingText}</h3>
-      {notice && <p role="status">{notice}</p>}
+      {notice && <Feedback tone={notice.error ? "error" : "success"}>{notice.text}</Feedback>}
       {location.kind === "list" && (
         <>
           <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-0 flex-1 basis-48">
               <label className="block text-sm font-medium" htmlFor="contact-search">Search contacts</label>
               <input className={contactInput} id="contact-search" type="search" autoComplete="off" value={query} maxLength={255}
-                onChange={(event) => { setResult(null); setQuery(event.target.value); setPage(1); setNotice(""); }} />
+                onChange={(event) => { setResult(null); setQuery(event.target.value); setPage(1); setNotice(undefined); }} />
             </div>
             {canEdit && <button className={contactButton} type="button" onClick={() => {
               setDraft(contactDraft());
@@ -233,7 +234,7 @@ export function ContactsArea({ organizationId, permissions, request, onAuthoriza
       </p>}
       {current && !current.data && (
         <>
-          <p role="alert">Contacts could not be loaded.</p>
+          <Feedback tone="error">Contacts could not be loaded.</Feedback>
           <button className={contactButton} type="button" onClick={() => setLocation({ ...location })}>Try again</button>
         </>
       )}
@@ -265,7 +266,7 @@ export function ContactsArea({ organizationId, permissions, request, onAuthoriza
             </fieldset>
           )}
           {pending && <p role="status">Deleting contact…</p>}
-          {feedback && <p role="alert">{feedback}</p>}
+          {feedback && <Feedback tone="error">{feedback}</Feedback>}
         </>
       )}
       {canEdit && location.kind === "form" && (

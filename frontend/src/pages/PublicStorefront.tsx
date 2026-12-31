@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useState } from "react";
+import { Feedback } from "../components/Feedback";
 import type { ReactNode } from "react";
 
 import { getInstallationDescription, getPublicCustomerIdentity } from "../api/storefront";
@@ -64,7 +65,7 @@ export function PublicStorefront({ renderShell }: {
             <p role="status">Loading storefront…</p>
           ) : (
             <>
-              <p role="alert">Unable to load the storefront right now.</p>
+              <Feedback tone="error">Unable to load the storefront right now.</Feedback>
               <button
                 className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
                 onClick={() => reload(false)}

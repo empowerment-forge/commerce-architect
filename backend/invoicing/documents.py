@@ -20,9 +20,10 @@ from reportlab.pdfbase.ttfonts import ShapedStr, TTFont, shapeStr
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import Flowable, LongTable, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from .composition import adjustment_detail, terms_text
+from .composition import terms_text
 from .errors import InvoiceError
 from .models import MAX_PDF_BYTES, Mode
+from .presentation import display_number, display_rate
 
 
 logger = logging.getLogger(__name__)
@@ -165,11 +166,15 @@ class Graphic(Flowable):
         self.canv.drawImage(self.image, 0, 0, self.width, self.height, mask="auto")
 
 
-def stamp(canvas, width, height, mark):
+def watermark(canvas, width, height, mark):
     canvas.saveState()
-    canvas.setFillColor(colors.HexColor("#9a261e"))
-    canvas.setFont("InvoiceBold", 14)
-    canvas.drawRightString(width - MARGIN, height - 29, mark)
+    canvas.translate(width / 2, height / 2)
+    canvas.rotate(38)
+    canvas.setFillGray(0)
+    canvas.setFillAlpha(0.17)
+    font_size = min(width, height) * 0.17
+    canvas.setFont("InvoiceBold", font_size)
+    canvas.drawCentredString(0, -font_size * 0.35, mark)
     canvas.restoreState()
 
 
@@ -200,11 +205,13 @@ def _render(invoice, lines, draft):
     numeric = ParagraphStyle("InvoiceNumbers", parent=regular, alignment=2)
     numeric_label = ParagraphStyle("InvoiceNumericLabel", parent=bold, alignment=2)
     title = ParagraphStyle("InvoiceTitle", parent=bold, fontSize=24, leading=31)
+    number = display_number(invoice.number) if invoice.number else None
+    pdf_title = "Draft Invoice" if draft else f"Invoice {number}"
     story = [DocumentText("Invoice", title)]
     if invoice.graphic:
         story.extend([Graphic(invoice.graphic), Spacer(1, 8)])
-    if invoice.number:
-        story.append(DocumentText(f"Invoice number: {invoice.number}", bold))
+    if number:
+        story.append(DocumentText(f"Invoice number: {number}", bold))
     for label, value in (
         ("Invoice date", invoice.invoice_date), ("Reference", invoice.reference_number),
         ("Terms", terms_text(invoice.terms)), ("Due date", invoice.due_date),
@@ -226,7 +233,7 @@ def _render(invoice, lines, draft):
         for line in lines:
             rows.append([
                 DocumentText(" ".join(line["description"].split()), regular),
-                DocumentText(format(line["quantity"], ".3f"), numeric),
+                DocumentText(format(line["quantity"], ".3f").rstrip("0").rstrip("."), numeric),
                 DocumentText(f'${line["unit_price"]:,.2f}', numeric),
                 DocumentText(f'${line["extended_amount"]:,.2f}', numeric),
             ])
@@ -238,9 +245,9 @@ def _render(invoice, lines, draft):
         story.extend([Spacer(1, 14), items])
     totals = [("Subtotal", invoice.subtotal)]
     for name in ("discount", "tax"):
-        adjustment = adjustment_detail(invoice, name)
-        unit = f'{adjustment["value"]}%' if adjustment["mode"] == Mode.PERCENTAGE else f'${adjustment["value"]}'
-        totals.append((f'{name.title()} ({adjustment["mode"]}, {unit})', getattr(invoice, f"{name}_amount")))
+        mode, value = getattr(invoice, f"{name}_mode"), getattr(invoice, f"{name}_value")
+        unit = f"{display_rate(value)}%" if mode == Mode.PERCENTAGE else f"${value:,.2f}"
+        totals.append((f"{name.title()} ({mode}, {unit})", getattr(invoice, f"{name}_amount")))
         if name == "discount":
             totals.append(("Discounted subtotal", invoice.discounted_subtotal))
     totals.append(("Total due (USD)", invoice.total_due))
@@ -255,12 +262,12 @@ def _render(invoice, lines, draft):
             story.extend([Spacer(1, 12), DocumentText(label, bold), DocumentText(value, regular)])
 
     def page(canvas, document):
-        canvas.setTitle("Invoice")
+        canvas.setTitle(pdf_title)
         canvas.setFillColor(INK)
         canvas.setFont("Invoice", 8)
         canvas.drawRightString(letter[0] - MARGIN, 24, f"Page {document.page}")
         if draft:
-            stamp(canvas, *letter, "DRAFT")
+            watermark(canvas, *letter, "DRAFT")
 
     output = BoundedPDF()
     document = SimpleDocTemplate(
@@ -275,6 +282,11 @@ def mark_void(content):
     try:
         register_fonts()
         writer = PdfWriter(clone_from=BytesIO(content))
+        # Transparency requires PDF 1.4 even when the stored original predates it.
+        if writer.pdf_header in {"%PDF-1.0", "%PDF-1.1", "%PDF-1.2", "%PDF-1.3"}:
+            writer.pdf_header = "%PDF-1.4"
+        title = writer.metadata.title if writer.metadata else None
+        writer.add_metadata({"/Title": f"{title or 'Invoice'} — Void"})
         overlays = {}
         for page in writer.pages:
             # Draw in visible coordinates, then map back into the original crop box.
@@ -286,7 +298,7 @@ def mark_void(content):
             if size not in overlays:
                 layer = BytesIO()
                 canvas = Canvas(layer, pagesize=size)
-                stamp(canvas, *size, "VOID")
+                watermark(canvas, *size, "VOID")
                 canvas.save()
                 overlays[size] = PdfReader(layer).pages[0]
             transform = Transformation().rotate(rotation).translate(float(box.left) + dx, float(box.bottom) + dy)
