@@ -14,7 +14,7 @@ Commerce Architect is designed to be the authoritative system of record for invo
 
 Invoicing and Contacts are always-available, separate Management tabs, not toggleable capabilities. Tab order is Contacts, Invoicing, Capabilities, Organization. Contacts is the initial default tab.
 
-Implement Contacts first, as described in [CONTACTS.md](../CONTACTS.md).
+Implement Contacts first, as described in [CONTACTS.md](../contacts/CONTACTS.md).
 
 ### 2.3. Invoice creation and retrieval
 
