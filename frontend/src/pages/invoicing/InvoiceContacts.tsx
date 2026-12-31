@@ -5,6 +5,9 @@ import { contactsApi } from "../../api/contacts";
 import type { Contact, ContactDraft } from "../../api/contacts";
 import type { BillTo } from "../../api/invoices";
 import { ContactForm, contactButton as button, contactInput as input } from "../ContactForm";
+import { combineBillingName } from "./billingName";
+import type { BillingName } from "./billingName";
+import { Feedback } from "../../components/Feedback";
 import { Field } from "./InvoiceFields";
 
 type Props = {
@@ -31,7 +34,7 @@ function billingFrom(contact: Contact, choices: Choice): BillTo {
     region: selected.region, postal_code: selected.postal_code, country: selected.country,
   };
   return {
-    name: [contact.first_name, contact.last_name].filter(Boolean).join(" "),
+    name: combineBillingName(contact),
     company_name: contact.company_name,
     phone: contact.phone_numbers[Number.parseInt(choices.phone, 10)]?.value ?? "",
     email: contact.email_addresses[Number.parseInt(choices.email, 10)]?.value ?? "",
@@ -40,7 +43,7 @@ function billingFrom(contact: Contact, choices: Choice): BillTo {
 }
 
 export function InvoiceContactPicker({ organizationId, request, onAccessError, apply, close }: Props & {
-  apply: (billTo: BillTo) => void; close: () => void;
+  apply: (billTo: BillTo, names: BillingName) => void; close: () => void;
 }) {
   const [filters, setFilters] = useState({ query: "", page: 1 });
   const [inputValue, setInputValue] = useState("");
@@ -102,7 +105,7 @@ export function InvoiceContactPicker({ organizationId, request, onAccessError, a
               </select>
             </Field>;
           })}
-          <button className={button} type="button" onClick={() => apply(billingFrom(contact, choices))}>Use billing details</button>
+          <button className={button} type="button" onClick={() => apply(billingFrom(contact, choices), { first_name: contact.first_name, last_name: contact.last_name })}>Use billing details</button>
           <button className={button} type="button" onClick={() => setContact(undefined)}>Choose another contact</button>
         </>
       ) : (
@@ -119,7 +122,10 @@ export function InvoiceContactPicker({ organizationId, request, onAccessError, a
               onClick={() => setFilters({ query: inputValue, page: 1 })}>Search contacts</button>
           </div>
           {result === undefined && <p role="status">Loading contacts…</p>}
-          {result === null && <button className={button} type="button" onClick={() => setFilters({ ...filters })}>Retry contacts</button>}
+          {result === null && <>
+            <Feedback tone="error">Could not load contacts.</Feedback>
+            <button className={button} type="button" onClick={() => setFilters({ ...filters })}>Retry contacts</button>
+          </>}
           {result && <>
             {result.results.length === 0 && <p>No matching contacts.</p>}
             <ul className="space-y-1">
@@ -136,16 +142,15 @@ export function InvoiceContactPicker({ organizationId, request, onAccessError, a
         </>
       )}
       <button className={button} type="button" onClick={close}>Close contact picker</button>
-      {notice && <p role="alert">{notice}</p>}
+      {notice && <Feedback tone="error">{notice}</Feedback>}
     </section>
   );
 }
 
-function contactDraft(billing: BillTo): ContactDraft {
+function contactDraft(billing: BillTo, names: BillingName): ContactDraft {
   const address = billing.address;
   return {
-    first_name: billing.name ?? "",
-    last_name: "",
+    ...names,
     company_name: billing.company_name ?? "",
     preferred_contact_method: "unspecified",
     notes: "",
@@ -158,10 +163,10 @@ function contactDraft(billing: BillTo): ContactDraft {
   };
 }
 
-export function SaveBillingContact({ organizationId, request, onAccessError, billing, close }: Props & {
-  billing: BillTo; close: (saved: boolean) => void;
+export function SaveBillingContact({ organizationId, request, onAccessError, billing, names, close }: Props & {
+  billing: BillTo; names: BillingName; close: (saved: boolean) => void;
 }) {
-  const [draft, setDraft] = useState(() => contactDraft(billing));
+  const [draft, setDraft] = useState(() => contactDraft(billing, names));
   const [feedback, setFeedback] = useState<{ message: string; errors: Record<string, unknown> }>({ message: "", errors: {} });
   const pending = useRef<AbortController | null>(null);
   const [saving, setSaving] = useState(false);

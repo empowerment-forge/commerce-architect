@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Feedback } from "./components/Feedback";
 import type { FormEvent, ReactNode } from "react";
 
 import {
@@ -77,9 +78,11 @@ function registrationGlobalError(error: ApiError): string {
 function FieldErrors({ field, errors }: { field: RegistrationField; errors?: string[] }) {
   if (!errors?.length) return null;
   return (
-    <ul className="mt-1 list-disc pl-5 text-sm font-normal text-red-700" id={`${field}-errors`} role="alert">
-      {errors.map((message, index) => <li key={`${field}-${index}`}>{message}</li>)}
-    </ul>
+    <Feedback tone="error" className="mt-1" id={`${field}-errors`}>
+      <ul className="list-disc pl-5 font-normal">
+        {errors.map((message, index) => <li key={`${field}-${index}`}>{message}</li>)}
+      </ul>
+    </Feedback>
   );
 }
 
@@ -211,8 +214,8 @@ function AuthPanel({ onClose, onLogin, operator = false, signInOnly = false }: A
           {busy ? "Working…" : mode === "login" ? "Sign in" : "Register"}
         </button>
       </form>
-      {message && <p className="mt-4 text-sm text-emerald-700" role="status">{message}</p>}
-      {error && <p className="mt-4 text-sm text-red-700" role="alert">{error}</p>}
+      {message && <Feedback tone="success" className="mt-4">{message}</Feedback>}
+      {error && <Feedback tone="error" className="mt-4">{error}</Feedback>}
       {registrationEmail ? (
         <KnownEmailResend email={registrationEmail} />
       ) : recoveryOpen ? (
@@ -415,8 +418,8 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
             <input autoComplete="tel" className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" defaultValue={user.phone} inputMode="tel" name="phone" />
           </label>
           <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={profileBusy} type="submit">{profileBusy ? "Updating…" : "Update information"}</button>
-          {profileMessage && <p className="text-sm text-emerald-700" role="status">{profileMessage}</p>}
-          {profileError && <p className="text-sm text-red-700" role="alert">{profileError}</p>}
+          {profileMessage && <Feedback tone="success">{profileMessage}</Feedback>}
+          {profileError && <Feedback tone="error">{profileError}</Feedback>}
         </form>
         <form className="mt-6 space-y-4 border-t border-slate-200 pt-6" onSubmit={submitEmail}>
           <h3 className="text-lg font-semibold">Email</h3>
@@ -425,8 +428,8 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
             <input className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" name="email" required type="email" />
           </label>
           <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={emailBusy} type="submit">{emailBusy ? "Changing…" : "Send verification to new email"}</button>
-          {emailMessage && <p className="text-sm text-emerald-700" role="status">{emailMessage}</p>}
-          {emailError && <p className="text-sm text-red-700" role="alert">{emailError}</p>}
+          {emailMessage && <Feedback tone="success">{emailMessage}</Feedback>}
+          {emailError && <Feedback tone="error">{emailError}</Feedback>}
         </form>
         <form className="mt-6 space-y-4 border-t border-slate-200 pt-6" onSubmit={submitPassword}>
           <h3 className="text-lg font-semibold">Password</h3>
@@ -443,7 +446,7 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
             <PasswordInput autoComplete="new-password" id="account-confirm-password" name="new_password_confirmation" required visibilityLabel="Hold to show new password confirmation" />
           </div>
           <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={passwordBusy} type="submit">{passwordBusy ? "Changing…" : "Change password"}</button>
-          {passwordError && <p className="text-sm text-red-700" role="alert">{passwordError}</p>}
+          {passwordError && <Feedback tone="error">{passwordError}</Feedback>}
         </form>
       </section>
     );
@@ -467,8 +470,8 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
               </button>
             )}
           </p>
-          {resendMessage && <p className="mt-2 text-sm text-emerald-700" role="status">{resendMessage}</p>}
-          {resendError && <p className="mt-2 text-sm text-red-700" role="alert">{resendError}</p>}
+          {resendMessage && <Feedback tone="success" className="mt-2">{resendMessage}</Feedback>}
+          {resendError && <Feedback tone="error" className="mt-2">{resendError}</Feedback>}
         </div>
         <div aria-label="Account actions" className="flex flex-wrap gap-3" role="group">
           <button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium" onClick={() => { clearFeedback(); setSettingsOpen(true); }} type="button">Update account</button>
@@ -533,7 +536,7 @@ function ManagementReadiness({ children, renderPage }: {
   if (readiness === "uninitialized") return renderPage(<p>This site is currently being prepared.</p>);
   return renderPage(
     <div className="space-y-3">
-      <p role="alert">Management is temporarily unavailable. Try again.</p>
+      <Feedback tone="error">Management is temporarily unavailable. Try again.</Feedback>
       <button
         className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
         onClick={() => {
@@ -741,7 +744,7 @@ function App() {
           </div>
         </header>
         <main className="mx-auto max-w-6xl space-y-5 px-4 py-8 sm:px-6">
-          {sessionMessage && <p role={sessionMessageSuccess ? "status" : "alert"}>{sessionMessage}</p>}
+          {sessionMessage && <Feedback tone={sessionMessageSuccess ? "success" : "error"}>{sessionMessage}</Feedback>}
           {authorized && user && visiblePanel === "account" && (
             <AccountPanel
               request={authenticatedRequest}
@@ -762,7 +765,7 @@ function App() {
       <FirstOwnerAcceptancePage
         authPanel={
           <>
-            {sessionMessage && <p role="alert">{sessionMessage}</p>}
+            {sessionMessage && <Feedback tone="error">{sessionMessage}</Feedback>}
             <AuthPanel onLogin={completeLogin} signInOnly />
           </>
         }
@@ -786,7 +789,7 @@ function App() {
     if (managementDenied) {
       return renderManagementPage(
         <div className="space-y-3">
-          <p role="alert">You do not have access to the management workspace.</p>
+          <Feedback tone="error">You do not have access to the management workspace.</Feedback>
           <p>Sign out to use a different account.</p>
           <button
             className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
@@ -801,7 +804,7 @@ function App() {
     if (restoreFailed) {
       return renderManagementPage(
         <div className="space-y-3">
-          <p role="alert">Your session could not be restored. Try again.</p>
+          <Feedback tone="error">Your session could not be restored. Try again.</Feedback>
           <button
             className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
             onClick={() => {
@@ -884,12 +887,9 @@ function App() {
       </header>
       {showControls && customerIdentityEnabled && <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6" hidden={!publicPanelVisible}>
         {publicPanelVisible && sessionMessage && (
-          <p
-            className={`mb-4 text-sm ${sessionMessageSuccess ? "text-emerald-700" : "text-red-700"}`}
-            role={sessionMessageSuccess ? "status" : "alert"}
-          >
+          <Feedback className="mb-4" tone={sessionMessageSuccess ? "success" : "error"}>
             {sessionMessage}
-          </p>
+          </Feedback>
         )}
         {publicPanelVisible && visiblePanel === "account" && user && accessToken && (
           <AccountPanel

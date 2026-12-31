@@ -30,8 +30,8 @@ const apiError = (status: number, code: string, detail: string, errors?: object)
 const pageOf = (invoice: Invoice, page = 1, has_more = false) => ({ results: [invoice], page, has_more });
 const pdf = new Blob(["%PDF test"], { type: "application/pdf" });
 const contacts = {
-  id: "a1111111-2222-4333-aaaa-111111111111", display_name: "Ada Lovelace",
-  first_name: "Ada", last_name: "Lovelace", company_name: "Analytical Engines",
+  id: "a1111111-2222-4333-aaaa-111111111111", display_name: "Ada Augusta Lovelace",
+  first_name: "Ada Augusta", last_name: "Lovelace", company_name: "Analytical Engines",
   phone_numbers: [{ label: "work", value: "123456" }],
   email_addresses: [{ label: "work", value: "work@example.com" }, { label: "home", value: "home@example.com" }],
   postal_addresses: [{ label: "work", line1: "11 Example", locality: "London", country: "UK" }],
@@ -69,12 +69,12 @@ it("preserves the list filters and page and puts search text in a POST body", as
       return pageOf(issued, page, page === 1);
     }
   });
-  await screen.findByRole("button", { name: "Invoice 7 · Billing name" });
+  await screen.findByRole("button", { name: "Invoice 000007 · Billing name" });
   await user.selectOptions(screen.getByLabelText("Invoice status"), "issued");
   await user.type(screen.getByRole("searchbox", { name: "Search invoices" }), "Private search");
   await user.click(screen.getByRole("button", { name: "Search" }));
   await user.click(await screen.findByRole("button", { name: "Next page" }));
-  await open(user, "Invoice 7 · Billing name");
+  await open(user, "Invoice 000007 · Billing name");
   await user.click(await screen.findByRole("button", { name: "Back to invoices" }));
   expect(screen.getByRole("searchbox")).toHaveValue("Private search");
   expect(screen.getByLabelText("Invoice status")).toHaveValue("issued");
@@ -144,25 +144,23 @@ it("saves compatible percentage adjustments as exact two-place fixed amounts", a
   }));
 });
 
-it("preserves a sub-cent percentage input when switching modes", async () => {
-  const invoice: Invoice = { ...draft, tax: { mode: "percentage", value: "7.2501", amount: "0.64" } };
+it.each([
+  ["7.2501", "7.25"], ["7.2549", "7.25"], ["7.2550", "7.26"], ["99.9950", "100.00"],
+])("rounds %s half up to %s when switching to fixed mode", async (rate, amount) => {
+  const invoice: Invoice = { ...draft, tax: { mode: "percentage", value: rate, amount: "0.64" } };
   const { user, request } = setup(invoice, (path, options) => {
-    if (path === url && options?.method === "PATCH") {
-      throw apiError(400, "invalid_request", "The request is invalid.", {
-        tax: { value: ["A fixed amount allows up to two decimal places."] },
-      });
-    }
+    if (path === url && options?.method === "PATCH") return {
+      ...invoice, revision: 2, tax: { mode: "fixed", value: amount, amount },
+    };
   });
   await open(user);
   await user.selectOptions(await screen.findByLabelText("Tax mode"), "fixed");
-  expect(screen.getByLabelText("Tax value")).toHaveValue("7.2501");
+  expect(screen.getByLabelText("Tax value")).toHaveValue(amount);
   await user.click(screen.getByRole("button", { name: "Save draft" }));
-  expect(await screen.findByText(/A fixed amount allows up to two decimal places/)).toBeVisible();
+  expect(await screen.findByText("Draft saved.")).toBeVisible();
   expect(request).toHaveBeenCalledWith(url, expect.objectContaining({
-    method: "PATCH", body: { revision: 1, tax: { mode: "fixed", value: "7.2501" } },
+    method: "PATCH", body: { revision: 1, tax: { mode: "fixed", value: amount } },
   }));
-  await user.selectOptions(screen.getByLabelText("Tax mode"), "percentage");
-  expect(screen.getByLabelText("Tax value")).toHaveValue("7.2501");
 });
 
 it("copies selected contact entries and preserves draft edits when independent contact save fails", async () => {
@@ -175,23 +173,26 @@ it("copies selected contact entries and preserves draft edits when independent c
   });
   await open(user);
   await user.click(await screen.findByRole("button", { name: "Choose contact" }));
-  await user.click(await screen.findByRole("button", { name: "Ada Lovelace" }));
+  await user.click(await screen.findByRole("button", { name: "Ada Augusta Lovelace" }));
   expect(await screen.findByLabelText("Contact phone")).toHaveValue("0");
   expect(screen.getByLabelText("Contact email")).toHaveValue("");
   await user.selectOptions(screen.getByLabelText("Contact email"), "1");
   await user.click(screen.getByRole("button", { name: "Use billing details" }));
-  expect(screen.getByLabelText("Individual name")).toHaveValue("Ada Lovelace");
+  expect(screen.getByLabelText("First name")).toHaveValue("Ada Augusta");
+  expect(screen.getByLabelText("Last name")).toHaveValue("Lovelace");
   expect(screen.getByLabelText("Bill to address line 1")).toHaveValue("11 Example");
   expect(screen.getByLabelText("Bill to email")).toHaveValue("home@example.com");
   await user.click(screen.getByRole("button", { name: "Use manual billing entry" }));
   await user.click(screen.getByRole("button", { name: "Save to Contacts" }));
   const contactForm = screen.getByRole("region", { name: "Save to Contacts" });
-  expect(within(contactForm).getByLabelText("First name")).toHaveValue("Ada Lovelace");
+  expect(within(contactForm).getByLabelText("First name")).toHaveValue("Ada Augusta");
+  expect(within(contactForm).getByLabelText("Last name")).toHaveValue("Lovelace");
   expect(within(contactForm).getByLabelText("Company name")).toHaveValue("Analytical Engines");
   await user.click(within(contactForm).getByRole("button", { name: "Save contact" }));
   expect(await within(contactForm).findByText("Check the name.")).toBeVisible();
   await user.click(within(contactForm).getByRole("button", { name: "Cancel" }));
-  expect(screen.getByLabelText("Individual name")).toHaveValue("Ada Lovelace");
+  expect(screen.getByLabelText("First name")).toHaveValue("Ada Augusta");
+  expect(screen.getByLabelText("Last name")).toHaveValue("Lovelace");
   expect(request.mock.calls.some(([path, options]) => path === url && options?.method === "PATCH")).toBe(false);
 });
 
@@ -207,33 +208,40 @@ it("shows the latest revision before letting an operator restore unsaved fields 
   await user.type(await screen.findByLabelText("Notes"), "Unsaved notes");
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   expect(await screen.findByRole("heading", { name: /revision 2/ })).toBeVisible();
+  expect(screen.getByText("Review the latest revision.").closest("[role=alert]")).toHaveClass("bg-amber-50");
   expect(screen.getByLabelText("Notes")).toHaveValue("New saved notes");
   await user.click(screen.getByRole("button", { name: "Restore my unsaved fields" }));
   expect(screen.getByLabelText("Notes")).toHaveValue("Unsaved notes");
 });
 
 it.each([
-  [draft, "draft/?revision=1", "Draft PDF · saved revision 1"],
-  [issued, "", "Official PDF"],
-  [voided, "", "Void PDF"],
-] as const)("fetches and revokes the %s preview", async (invoice, path, heading) => {
+  [draft, "draft/?revision=1", "Draft PDF · saved revision 1", "Draft invoice PDF preview", "invoice-draft-11111111.pdf"],
+  [issued, "", "Official PDF", "Invoice 000007 official PDF preview", "invoice-000007.pdf"],
+  [voided, "", "Void PDF", "Invoice 000007 void PDF preview", "invoice-000007-void.pdf"],
+] as const)("fetches and revokes the %s preview", async (invoice, path, heading, title, filename) => {
   const createURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:private-invoice");
   const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
-  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  const downloads: string[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    downloads.push(this.download);
+  });
   const { user, request, unmount } = setup(invoice, (route) => route.startsWith(url + "pdf/") ? pdf : undefined);
-  await open(user, invoice.number ? "Invoice 7 · Billing name" : undefined);
+  await open(user, invoice.number ? "Invoice 000007 · Billing name" : undefined);
   await user.click(await screen.findByRole("button", { name: "Preview PDF" }));
   expect(await screen.findByText(heading)).toBeVisible();
-  expect(screen.getByTitle("Invoice PDF preview")).toHaveAttribute("src", "blob:private-invoice");
+  expect(screen.getByTitle(title)).toHaveAttribute("src", "blob:private-invoice");
   expect(request).toHaveBeenCalledWith(url + "pdf/" + path, expect.objectContaining({ binary: true }));
   await user.click(screen.getByRole("button", { name: "Close PDF" }));
   expect(revoke).toHaveBeenCalledWith("blob:private-invoice");
+  await user.click(screen.getByRole("button", { name: "Download PDF" }));
+  await waitFor(() => expect(downloads).toEqual([filename]));
   if (invoice.status === "void") {
     await user.click(screen.getByRole("button", { name: "Download original historical PDF" }));
     expect(request).toHaveBeenLastCalledWith(url + "pdf/original/", expect.objectContaining({ binary: true }));
+    await waitFor(() => expect(downloads).toEqual([filename, "invoice-000007-original.pdf"]));
   }
   await user.click(screen.getByRole("button", { name: "Preview PDF" }));
-  await screen.findByTitle("Invoice PDF preview");
+  await screen.findByTitle(title);
   unmount();
   expect(createURL).toHaveBeenCalledWith(pdf);
   expect(revoke.mock.calls.length).toBeGreaterThanOrEqual(2);
@@ -260,10 +268,10 @@ it("requires confirmation for issue and void and exposes Staff email without tho
   await user.click(await screen.findByRole("button", { name: "Issue invoice" }));
   expect(request.mock.calls.some(([path]) => path.endsWith("/issue/"))).toBe(false);
   await user.click(screen.getByRole("button", { name: "Confirm issue" }));
-  expect(await screen.findByRole("heading", { name: "Invoice 7 · Issued" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Invoice 000007 · Issued" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Void invoice" }));
   await user.click(screen.getByRole("button", { name: "Confirm void" }));
-  expect(await screen.findByRole("heading", { name: "Invoice 7 · Void" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Invoice 000007 · Void" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Email invoice" })).toBeNull();
 });
 
@@ -276,7 +284,7 @@ it("refreshes after uncertain email and reuses the operation ID only for replay"
       return { ...options?.body as object, status: "submitted", requested_at: draft.created_at, resolved_at: draft.created_at };
     }
   });
-  await open(user, "Invoice 7 · Billing name");
+  await open(user, "Invoice 000007 · Billing name");
   expect(screen.queryByRole("button", { name: "Void invoice" })).toBeNull();
   await user.click(await screen.findByRole("button", { name: "Email invoice" }));
   expect(screen.getByLabelText("Recipient")).toHaveValue("bill@example.com");
@@ -288,6 +296,7 @@ it("refreshes after uncertain email and reuses the operation ID only for replay"
   await user.click(recovery);
   await user.click(screen.getByRole("button", { name: "Confirm same request" }));
   expect(await screen.findByText("Last email attempt: Accepted for delivery")).toBeVisible();
+  expect(screen.getByText("Last email attempt: Accepted for delivery").closest("[role=status]")).toHaveClass("bg-emerald-50");
   expect(operations[1]).toEqual(operations[0]);
   await user.click(screen.getByRole("button", { name: "Resend email" }));
   await user.click(screen.getByRole("button", { name: "Confirm send" }));
@@ -313,7 +322,7 @@ it("discards an old search and ignores a PDF that arrives after an Organization 
   fireEvent.change(search, { target: { value: "new" } });
   await user.click(screen.getByRole("button", { name: "Search" }));
   await act(async () => resolveSearch(pageOf(issued)));
-  expect(screen.queryByRole("button", { name: "Invoice 7 · Billing name" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Invoice 000007 · Billing name" })).toBeNull();
   await open(user);
   await user.click(await screen.findByRole("button", { name: "Preview PDF" }));
   rerender(<InvoicingArea key={11} {...props} organizationId={11} />);
@@ -355,12 +364,135 @@ it("warns before intentionally resending after unknown handoff", async () => {
     requested_at: draft.created_at, resolved_at: draft.updated_at,
   } };
   const { user, request } = setup(invoice, (path) => path === url + "email/" ? invoice.last_email_attempt : undefined);
-  await open(user, "Invoice 7 · Billing name");
+  await open(user, "Invoice 000007 · Billing name");
   await user.click(await screen.findByRole("button", { name: "Email invoice" }));
-  expect(screen.getByText(/may send a duplicate email/)).toBeVisible();
+  expect(screen.getByText(/may send a duplicate email/).closest("[role=alert]")).toHaveClass("bg-amber-50");
   expect(request.mock.calls.some(([path]) => path.endsWith("/email/"))).toBe(false);
   await user.click(screen.getByRole("button", { name: "Confirm send" }));
   await waitFor(() => expect(request).toHaveBeenLastCalledWith(url + "email/", expect.objectContaining({
     body: { recipient: "bill@example.com", operation_id: expect.not.stringMatching(/^11111111-1111-4111-8111-111111111111$/) },
   })));
+});
+
+
+it.each([false, true])("returns from settings to the invoice list (saved=%s)", async (save) => {
+  let settings = { letterhead: draft.letterhead, starting_number: 5, starting_number_locked: false, has_graphic: false };
+  const { user, props, unmount } = setup(draft, (path, options) => {
+    if (path !== root + "settings/") return;
+    if (options?.method === "PATCH") settings = { ...settings, ...options.body as object };
+    return settings;
+  }, admin);
+  await user.click(await screen.findByRole("button", { name: "Invoicing settings" }));
+  const business = await screen.findByLabelText("Business name");
+  if (save) {
+    await user.clear(business);
+    await user.type(business, "Saved Business");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect((await screen.findByText("Settings saved.")).closest("[role=status]")).toHaveClass("bg-emerald-50");
+  }
+  await user.click(screen.getByRole("button", { name: "Back to invoices" }));
+  expect(await screen.findByRole("button", { name: "Draft · Billing name" })).toBeVisible();
+  unmount();
+  render(<InvoicingArea {...props} />);
+  await user.click(await screen.findByRole("button", { name: "Invoicing settings" }));
+  expect(await screen.findByLabelText("Business name")).toHaveValue(save ? "Saved Business" : "Business");
+  await user.click(screen.getByRole("button", { name: "Back to invoices" }));
+  expect(await screen.findByRole("heading", { name: "Invoicing" })).toBeVisible();
+});
+
+it.each([[7, "000007", "7"], [1234567, "1234567", "1234567"]])(
+  "shows invoice %s as %s and uses the existing numeric search",
+  async (number, display, query) => {
+    const invoice = { ...issued, number };
+    const { user, request } = setup(invoice, (path) => path === root + "search/" ? pageOf(invoice) : undefined);
+    await screen.findByRole("button", { name: `Invoice ${display} · Billing name` });
+    await user.type(screen.getByRole("searchbox"), display);
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(request).toHaveBeenCalledWith(root + "search/", expect.objectContaining({
+      method: "POST", body: { query, page: 1 },
+    }));
+    expect(screen.getByRole("searchbox")).toHaveValue(display);
+  },
+);
+
+it("opens graphic settings only with the grant and preserves draft edits across the settings visit", async () => {
+  const settingsPath = root + "settings/";
+  const settings = { letterhead: draft.letterhead, starting_number: 5, starting_number_locked: false, has_graphic: true };
+  const { user, request } = setup(draft, (path, options) => {
+    if (path === settingsPath) return settings;
+    if (path === url && options?.method === "PATCH") return { ...draft, revision: 2, notes: "Unsaved", has_graphic: true };
+  }, admin);
+  await open(user);
+  await user.type(await screen.findByLabelText("Notes"), "Unsaved");
+  const graphic = screen.getByLabelText("Draft graphic");
+  expect(within(graphic).getByRole("option", { name: "Keep this draft without a graphic" })).toBeVisible();
+  expect(within(graphic).getByRole("option", { name: "Remove the draft graphic" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Open Invoicing settings" }));
+  expect(await screen.findByLabelText("Choose graphic")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Back to draft" }));
+  expect(screen.getByLabelText("Notes")).toHaveValue("Unsaved");
+  await user.selectOptions(screen.getByLabelText("Draft graphic"), "use_current");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByRole("heading", { name: /revision 2/ })).toBeVisible();
+  expect(request).toHaveBeenLastCalledWith(url, expect.objectContaining({
+    method: "PATCH", body: { revision: 1, notes: "Unsaved", graphic_action: "use_current" },
+  }));
+  expect(screen.getByRole("option", { name: "Retain the draft’s saved graphic" })).toBeVisible();
+});
+
+it("maps manual billing names to the existing invoice and Contacts fields without requiring a last name", async () => {
+  const invoice: Invoice = { ...draft, bill_to: { company_name: "Acme" } };
+  const { user, request } = setup(invoice, (path, options) => {
+    if (path === url && options?.method === "PATCH") {
+      return { ...invoice, revision: 2, bill_to: { name: "Cher", company_name: "Acme" } };
+    }
+    if (path === contactRoot && options?.method === "POST") return { ...contacts, first_name: "Cher", last_name: "" };
+  });
+  await open(user);
+  expect(await screen.findByLabelText("Company name")).toHaveValue("Acme");
+  expect(screen.queryByRole("button", { name: "Open Invoicing settings" })).toBeNull();
+  await user.type(screen.getByLabelText("First name"), "Cher");
+  await user.click(screen.getByRole("button", { name: "Save to Contacts" }));
+  const contact = screen.getByRole("region", { name: "Save to Contacts" });
+  expect(within(contact).getByLabelText("First name")).toHaveValue("Cher");
+  expect(within(contact).getByLabelText("Last name")).toHaveValue("");
+  await user.click(within(contact).getByRole("button", { name: "Save contact" }));
+  expect(await screen.findByText("Contact saved.")).toBeVisible();
+  expect(request).toHaveBeenLastCalledWith(contactRoot, expect.objectContaining({
+    method: "POST", body: expect.objectContaining({ first_name: "Cher", last_name: "", company_name: "Acme" }),
+  }));
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByRole("heading", { name: /revision 2/ })).toBeVisible();
+  expect(request).toHaveBeenLastCalledWith(url, expect.objectContaining({
+    method: "PATCH", body: { revision: 1, bill_to: { name: "Cher", company_name: "Acme" } },
+  }));
+});
+
+it("offers a review of a reopened name without changing it on an unrelated save", async () => {
+  const invoice: Invoice = { ...draft, bill_to: { name: "María  de la Cruz" } };
+  const { user, request } = setup(invoice, (path, options) => {
+    if (path === url && options?.method === "PATCH") return { ...invoice, revision: 2, notes: "Note" };
+  });
+  await open(user);
+  expect(await screen.findByLabelText("First name")).toHaveValue("María");
+  expect(screen.getByLabelText("Last name")).toHaveValue("de la Cruz");
+  expect(screen.getByText(/Review the suggested first and last names/)).toBeVisible();
+  await user.type(screen.getByLabelText("Notes"), "Note");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByRole("heading", { name: /revision 2/ })).toBeVisible();
+  expect(request).toHaveBeenLastCalledWith(url, expect.objectContaining({
+    method: "PATCH", body: { revision: 1, notes: "Note" },
+  }));
+});
+
+it("shows a settings failure without field errors as an error", async () => {
+  const settings = { letterhead: draft.letterhead, starting_number: 5, starting_number_locked: false, has_graphic: false };
+  const { user } = setup(draft, (path, options) => {
+    if (path !== root + "settings/") return;
+    if (options?.method === "PATCH") throw apiError(409, "invoice_numbering_locked", "The starting number is locked.");
+    return settings;
+  }, admin);
+  await user.click(await screen.findByRole("button", { name: "Invoicing settings" }));
+  await user.click(await screen.findByRole("button", { name: "Save settings" }));
+  expect((await screen.findByText("The starting number is locked.")).closest("[role=alert]")).toHaveClass("bg-red-50");
 });

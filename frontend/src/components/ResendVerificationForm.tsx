@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Feedback } from "./Feedback";
 import type { FormEvent } from "react";
 
 import { resendVerification } from "../api/auth";
@@ -90,8 +91,8 @@ export function ResendVerificationForm({
           </button>
         )}
       </div>
-      {message && <p className="mt-3 text-sm text-emerald-700" role="status">{message}</p>}
-      {error && <p className="mt-3 text-sm text-red-700" role="alert">{error}</p>}
+      {message && <Feedback tone="success" className="mt-3">{message}</Feedback>}
+      {error && <Feedback tone="error" className="mt-3">{error}</Feedback>}
     </form>
   );
 }

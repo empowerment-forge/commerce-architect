@@ -3,9 +3,12 @@ import { ApiError, SessionExpiredError } from "../api/client";
 import type { AuthenticatedRequester } from "../api/client";
 import { invoiceApi, invoiceStatuses } from "../api/invoices";
 import type { Invoice, InvoicePage, InvoiceStatus } from "../api/invoices";
+import { Feedback } from "../components/Feedback";
+import type { FeedbackTone } from "../components/Feedback";
 import { contactButton as button, contactInput as input } from "./ContactForm";
 import { InvoiceEditor } from "./invoicing/InvoiceEditor";
 import { Field } from "./invoicing/InvoiceFields";
+import { invoiceNumber, invoiceSearch } from "./invoicing/invoicePresentation";
 import { InvoiceSettingsPanel } from "./invoicing/InvoiceSettingsPanel";
 import { errorMessage, uncertain, useInvoiceOperation } from "./invoicing/useInvoiceOperation";
 
@@ -21,7 +24,7 @@ export function InvoicingArea({ organizationId, request, permissions, onAuthoriz
   const [filters, setFilters] = useState<Filters>({ query: "", page: 1, status: "" });
   const [search, setSearch] = useState("");
   const [result, setResult] = useState<Result>();
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ text: string; tone: FeedbackTone }>();
   const heading = useRef<HTMLHeadingElement>(null);
   const operation = useInvoiceOperation();
 
@@ -41,7 +44,7 @@ export function InvoicingArea({ organizationId, request, permissions, onAuthoriz
   const handleReadError = useEffectEvent((error: unknown, target: Location, applied: Filters) => {
     if (onAccessError(error)) return;
     if (target.kind === "open" && error instanceof ApiError && error.status === 404) {
-      back("This invoice is unavailable.");
+      back("This invoice is unavailable.", false, "error");
     } else {
       setResult({ location: target, filters: applied, value: null });
     }
@@ -51,7 +54,7 @@ export function InvoicingArea({ organizationId, request, permissions, onAuthoriz
     if (location.kind !== "list" && location.kind !== "open") return;
     const controller = new AbortController();
     const api = invoiceApi(request, organizationId, controller.signal);
-    const load = location.kind === "open" ? api.detail(location.id) : api.list(filters.query, filters.page, filters.status);
+    const load = location.kind === "open" ? api.detail(location.id) : api.list(invoiceSearch(filters.query), filters.page, filters.status);
     load.then(
       (value) => { if (!controller.signal.aborted) setResult({ location, filters, value }); },
       (error: unknown) => { if (!controller.signal.aborted) handleReadError(error, location, filters); },
@@ -59,17 +62,17 @@ export function InvoicingArea({ organizationId, request, permissions, onAuthoriz
     return () => controller.abort();
   }, [location, filters, request, organizationId]);
 
-  function back(text = "", showRecentDrafts = false) {
+  function back(text = "", showRecentDrafts = false, tone: FeedbackTone = showRecentDrafts ? "warning" : "success") {
     if (showRecentDrafts) {
       setSearch("");
       setFilters({ query: "", page: 1, status: "draft" });
     }
-    setNotice(text);
+    setNotice(text ? { text, tone } : undefined);
     setLocation({ kind: "list" });
   }
 
   function open(invoice: Invoice) {
-    setNotice("");
+    setNotice(undefined);
     setLocation({ kind: "invoice", invoice });
   }
 
@@ -80,7 +83,7 @@ export function InvoicingArea({ organizationId, request, permissions, onAuthoriz
     }, (error) => {
       if (onAccessError(error)) return;
       if (uncertain(error)) back("Creation could not be confirmed. Check the refreshed list before starting another draft.", true);
-      else setNotice(errorMessage(error));
+      else setNotice({ text: errorMessage(error), tone: "error" });
     });
   }
 
@@ -93,7 +96,7 @@ export function InvoicingArea({ organizationId, request, permissions, onAuthoriz
     <div className="space-y-3">
       <button className={button} type="button" onClick={() => back()}>Back to invoices</button>
       {current === null ? <>
-        <p role="alert">Could not load the invoice.</p>
+        <Feedback tone="error">Could not load the invoice.</Feedback>
         <button className={button} type="button" onClick={() => setLocation({ ...location })}>Retry invoice</button>
       </> : <p role="status">Loading invoice…</p>}
     </div>
@@ -122,10 +125,10 @@ export function InvoicingArea({ organizationId, request, permissions, onAuthoriz
           {Object.entries(invoiceStatuses).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
         </select></Field>
       </form>
-      {notice && <p role="status">{notice}</p>}
+      {notice && <Feedback tone={notice.tone}>{notice.text}</Feedback>}
       {operation.pending && <p role="status">Creating draft…</p>}
       {current === undefined && <p role="status">Loading invoices…</p>}
-      {current === null && <div><p role="alert">Could not load invoices.</p>
+      {current === null && <div><Feedback tone="error">Could not load invoices.</Feedback>
         <button className={button} type="button" onClick={() => setLocation({ kind: "list" })}>Retry invoices</button></div>}
       {page && <>
         {!page.results.length && <p>{filters.query || filters.status || filters.page > 1
@@ -134,7 +137,7 @@ export function InvoicingArea({ organizationId, request, permissions, onAuthoriz
           {page.results.map((row) => <li className="rounded border border-slate-200 p-3" key={row.id}>
             <button type="button" className="max-w-full break-words text-left font-semibold text-blue-900 underline"
               disabled={operation.pending} onClick={() => setLocation({ kind: "open", id: row.id })}>
-              {row.number === null ? "Draft" : `Invoice ${row.number}`}{row.bill_to_display_name ? ` · ${row.bill_to_display_name}` : ""}
+              {row.number === null ? "Draft" : `Invoice ${invoiceNumber(row.number)}`}{row.bill_to_display_name ? ` · ${row.bill_to_display_name}` : ""}
             </button>
             <p className="break-words text-sm text-slate-700">{row.number !== null && `${invoiceStatuses[row.status]} · `}
               {row.invoice_date && `${row.invoice_date} · `}{row.reference_number && `${row.reference_number} · `}

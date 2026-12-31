@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState } from "react";
+import { Feedback } from "../components/Feedback";
 
 import { ApiError } from "../api/client";
 import { getProducts } from "../api/products";
@@ -61,9 +62,7 @@ export function ProductListPage({ onUnavailable }: { onUnavailable: () => void }
       )}
 
       {!isLoading && error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-8 text-center text-red-700">
-          {error}
-        </div>
+        <Feedback tone="error">{error}</Feedback>
       )}
 
       {!isLoading && !error && products.length === 0 && (

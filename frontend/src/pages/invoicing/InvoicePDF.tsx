@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import type { AuthenticatedRequester } from "../../api/client";
+import { Feedback } from "../../components/Feedback";
 import { invoiceApi } from "../../api/invoices";
 import type { Invoice } from "../../api/invoices";
 import { contactButton as button } from "../ContactForm";
+import { invoiceNumber } from "./invoicePresentation";
 import { errorMessage, useInvoiceOperation } from "./useInvoiceOperation";
 
 export function InvoicePDF({ invoice, organizationId, request, disabled, onAccessError, onConflict }: {
@@ -12,7 +14,7 @@ export function InvoicePDF({ invoice, organizationId, request, disabled, onAcces
 }) {
   const operation = useInvoiceOperation();
   const [preview, setPreview] = useState<{ url: string; print: boolean }>();
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<{ text: string; warning?: boolean }>();
   const urls = useRef(new Set<string>());
   const iframe = useRef<HTMLIFrameElement>(null);
 
@@ -27,9 +29,13 @@ export function InvoicePDF({ invoice, organizationId, request, disabled, onAcces
     if (preview && urls.current.delete(preview.url)) URL.revokeObjectURL(preview.url);
   }, [preview]);
 
+  const number = invoice.number === null ? null : invoiceNumber(invoice.number);
+  const previewTitle = number === null ? "Draft invoice PDF preview"
+    : `Invoice ${number} ${invoice.status === "void" ? "void" : "official"} PDF preview`;
+
   function fetchPDF(action: "preview" | "download" | "print" | "original") {
     void operation.run(async (signal) => {
-      setMessage("");
+      setMessage(undefined);
       const mode = action === "print" ? "preview" : action;
       const pdf = await invoiceApi(request, organizationId, signal).pdf(invoice, mode);
       if (signal.aborted) return;
@@ -37,7 +43,7 @@ export function InvoicePDF({ invoice, organizationId, request, disabled, onAcces
       urls.current.add(url);
       if (action === "download" || action === "original") {
         const suffix = action === "original" ? "-original" : invoice.status === "void" ? "-void" : "";
-        const name = invoice.status === "draft" ? `invoice-draft-${invoice.id}` : `invoice-${invoice.number}${suffix}`;
+        const name = number === null ? `invoice-draft-${invoice.id.slice(0, 8)}` : `invoice-${number}${suffix}`;
         const link = document.createElement("a");
         link.href = url;
         link.download = `${name}.pdf`;
@@ -55,7 +61,7 @@ export function InvoicePDF({ invoice, organizationId, request, disabled, onAcces
         await onConflict();
         return;
       }
-      setMessage(errorMessage(error));
+      setMessage({ text: errorMessage(error) });
     });
   }
   return (
@@ -68,20 +74,20 @@ export function InvoicePDF({ invoice, organizationId, request, disabled, onAcces
           onClick={() => fetchPDF("original")}>Download original historical PDF</button>}
       </div>
       {operation.pending && <p role="status">Retrieving PDF…</p>}
-      {message && <p role="alert">{message}</p>}
+      {message && <Feedback tone={message.warning ? "warning" : "error"}>{message.text}</Feedback>}
       {preview && <>
         <div className="flex flex-wrap items-center gap-2">
           <p>{invoice.status === "draft" ? `Draft PDF · saved revision ${invoice.revision}` : `${invoice.status === "void" ? "Void" : "Official"} PDF`}</p>
           <button className={button} type="button" onClick={() => { operation.cancel(); setPreview(undefined); }}>Close PDF</button>
         </div>
-        <iframe key={preview.url} ref={iframe} src={preview.url} title="Invoice PDF preview"
+        <iframe key={preview.url} ref={iframe} src={preview.url} title={previewTitle}
           className="h-[65vh] min-h-64 w-full rounded border" onLoad={() => {
             if (!preview.print) return;
             try {
               iframe.current?.contentWindow?.focus();
               iframe.current?.contentWindow?.print();
             } catch {
-              setMessage("Use Print in the PDF viewer.");
+              setMessage({ text: "Use Print in the PDF viewer.", warning: true });
             }
           }} />
         {preview.print && <p>Use the PDF viewer’s print control if the print dialog does not open.</p>}
