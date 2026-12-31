@@ -21,9 +21,16 @@ PRODUCTS_EDIT = "product_commerce.products.edit"
 IMAGES_MANAGE = "product_commerce.images.manage"
 PRESENTATION_MANAGE = "product_commerce.presentation.manage"
 
+CONTACTS_VIEW = "contacts.view"
+CONTACTS_EDIT = "contacts.edit"
+CONTACTS_DELETE = "contacts.delete"
+
 ALL_PERMISSIONS = frozenset(
     {
         ORGANIZATION_VIEW,
+        CONTACTS_VIEW,
+        CONTACTS_EDIT,
+        CONTACTS_DELETE,
         ORGANIZATION_SETTINGS_VIEW,
         ORGANIZATION_SETTINGS_EDIT,
         ORGANIZATION_MEMBERS_VIEW,
@@ -48,6 +55,9 @@ ROLE_PERMISSIONS = MappingProxyType(
         OrganizationMembership.ROLE_ADMINISTRATOR: frozenset(
             {
                 ORGANIZATION_VIEW,
+                CONTACTS_VIEW,
+                CONTACTS_EDIT,
+                CONTACTS_DELETE,
                 ORGANIZATION_SETTINGS_VIEW,
                 ORGANIZATION_SETTINGS_EDIT,
                 ORGANIZATION_MEMBERS_VIEW,
@@ -65,6 +75,9 @@ ROLE_PERMISSIONS = MappingProxyType(
         OrganizationMembership.ROLE_MANAGER: frozenset(
             {
                 ORGANIZATION_VIEW,
+                CONTACTS_VIEW,
+                CONTACTS_EDIT,
+                CONTACTS_DELETE,
                 ORGANIZATION_MEMBERS_LEAVE,
                 PRODUCTS_VIEW,
                 PRODUCTS_EDIT,
@@ -72,7 +85,7 @@ ROLE_PERMISSIONS = MappingProxyType(
             }
         ),
         OrganizationMembership.ROLE_STAFF: frozenset(
-            {ORGANIZATION_VIEW, ORGANIZATION_MEMBERS_LEAVE, PRODUCTS_VIEW}
+            {ORGANIZATION_VIEW, ORGANIZATION_MEMBERS_LEAVE, PRODUCTS_VIEW, CONTACTS_VIEW, CONTACTS_EDIT}
         ),
     }
 )

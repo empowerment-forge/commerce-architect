@@ -42,6 +42,7 @@ function mockSession({
   ciamDetail = () => reply({ organization_id: 10, key: "ciam", state: { configured: false, is_enabled: false }, actions: [] }),
   reauth = () => reply({ proof: "ciam-proof", expires_in: 300 }),
   ciamTransition = () => reply({}, 400),
+  contacts = () => reply({}, 404),
 }: {
   signedIn?: boolean;
   access?: () => Response | Promise<Response>;
@@ -53,8 +54,12 @@ function mockSession({
   ciamDetail?: () => Response;
   reauth?: (init?: RequestInit) => Response;
   ciamTransition?: (init?: RequestInit) => Response;
+  contacts?: (path: string, init?: RequestInit) => Response | Promise<Response>;
 } = {}) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    if (/^\/api\/operator\/organizations\/\d+\/contacts\//.test(String(input))) {
+      return contacts(String(input), init);
+    }
     switch (String(input)) {
       case "/api/auth/refresh/":
         return refresh ? refresh() : signedIn ? reply({ access: "restored" }) : reply({}, 401);
@@ -523,4 +528,267 @@ it.each([false, true])("changes CIAM to %s and follows View site with the operat
   render(<App />);
   expect(await screen.findByText("Signed in as alice")).toBeVisible();
   expect(fetch.mock.calls.filter(([path]) => path === managementSignIn)).toHaveLength(1);
+});
+
+const harborContacts: OperatorOrganization = {
+  ...harbor,
+  areas: ["organization", "capabilities", "contacts"],
+  permissions: [...harbor.permissions, "contacts.view", "contacts.edit", "contacts.delete"],
+};
+const orchardContacts: OperatorOrganization = {
+  ...orchard,
+  areas: ["organization", "contacts"],
+  permissions: [...orchard.permissions, "contacts.view", "contacts.edit"],
+};
+const harborList = "/api/operator/organizations/10/contacts/";
+const orchardList = "/api/operator/organizations/11/contacts/";
+const ada = {
+  id: "3f592db6-c3ad-4146-a55b-55f096a0fd19",
+  first_name: "Ada", last_name: "Lovelace", company_name: "Analytical Engines", display_name: "Ada Lovelace",
+  preferred_contact_method: "email", notes: "First line\nSecond line",
+  phone_numbers: [{ label: "mobile", value: "+1 234 567 8900" }],
+  email_addresses: [{ label: "work", value: "ada@example.com" }],
+  postal_addresses: [{ label: "home", line1: "First Street", line2: "", locality: "", region: "", postal_code: "", country: "UK" }],
+};
+const contactRow = {
+  id: ada.id, first_name: ada.first_name, last_name: ada.last_name,
+  company_name: ada.company_name, display_name: ada.display_name,
+};
+const contactsPage = (results = [contactRow], page = 1, has_more = false) => reply({ results, page, has_more });
+
+describe("Contacts in Management", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.history.replaceState({}, "", "/manage");
+  });
+
+  it("opens Contacts after sign-in with both optional capabilities disabled and orders available areas", async () => {
+    const fetch = mockSession({
+      signedIn: false,
+      customerIdentity: () => false,
+      access: () => reply({ organizations: [harborContacts] }),
+      contacts: () => contactsPage(),
+    });
+    render(<App />);
+    const user = await submitLogin();
+    expect(await screen.findByRole("button", { name: /Ada Lovelace/ })).toBeVisible();
+    const tabs = within(screen.getByRole("navigation", { name: "Management areas" })).getAllByRole("button");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Contacts", "Capabilities", "Organization"]);
+    expect(tabs[0]).toHaveAttribute("aria-current", "page");
+    await user.click(tabs[1]);
+    expect(await screen.findByText("Customer accounts: Disabled")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Invoicing" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Contacts" }));
+    expect(await screen.findByRole("searchbox", { name: "Search contacts" })).toBeVisible();
+    expect(fetch.mock.calls.some(([path]) => String(path).startsWith("/api/catalog/"))).toBe(false);
+  });
+
+  it("keeps search in the request body and restores search and page after opening detail", async () => {
+    const contacts = vi.fn((path: string, init?: RequestInit) => {
+      if (path === harborList + "search/") {
+        const { query, page } = JSON.parse(String(init?.body));
+        return contactsPage(query === "unknown" ? [] : [contactRow], page, page === 1);
+      }
+      return path.includes(ada.id) ? reply(ada) : contactsPage();
+    });
+    mockSession({ access: () => reply({ organizations: [harborContacts] }), contacts });
+    const user = userEvent.setup();
+    render(<App />);
+    const search = await screen.findByRole("searchbox", { name: "Search contacts" });
+    await user.type(search, "unknown");
+    expect(await screen.findByText("No matching contacts.")).toBeVisible();
+    await user.clear(search);
+    await user.type(search, "ada@example.com");
+    await user.click(await screen.findByRole("button", { name: "Next page" }));
+    await user.click(await screen.findByRole("button", { name: /Ada Lovelace/ }));
+    expect(await screen.findByText("ada@example.com")).toBeVisible();
+    expect(screen.getByText("First line Second line")).toBeVisible();
+    expect(screen.getByText("First Street UK")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Back to contacts" }));
+    expect(screen.getByRole("searchbox")).toHaveValue("ada@example.com");
+    expect(await screen.findByText("Page 2")).toBeVisible();
+    expect(contacts).toHaveBeenLastCalledWith(harborList + "search/", expect.objectContaining({
+      method: "POST", cache: "no-store", body: JSON.stringify({ query: "ada@example.com", page: 2 }),
+    }));
+    expect(window.location.href).not.toContain("ada");
+  });
+
+  it("lets Staff create and edit, maps repeatable-field errors and retains the draft", async () => {
+    let firstSave = true;
+    let currentContact = { ...ada };
+    const contacts = vi.fn((_path: string, init?: RequestInit) => {
+      if (init?.method === "POST" && firstSave) {
+        firstSave = false;
+        return reply({ code: "invalid_request", errors: { phone_numbers: [{ value: ["Enter a valid phone."] }] } }, 400);
+      }
+      if (init?.method === "POST" || init?.method === "PATCH") {
+        const draft = JSON.parse(String(init.body));
+        currentContact = { ...currentContact, ...draft, display_name: draft.first_name || currentContact.display_name };
+        return reply(currentContact, init.method === "POST" ? 201 : 200);
+      }
+      return contactsPage([]);
+    });
+    mockSession({ access: () => reply({ organizations: [orchardContacts] }), contacts });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Add contact" }));
+    await user.type(screen.getByLabelText("First name"), "Ada");
+    await user.click(screen.getByRole("button", { name: "Add phone" }));
+    const phone = within(screen.getByRole("group", { name: "Phone 1" })).getByLabelText("Phone");
+    await user.type(phone, "12");
+    await user.click(screen.getByRole("button", { name: "Save contact" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Check the contact fields");
+    expect(phone).toHaveAccessibleDescription("Enter a valid phone.");
+    expect(phone).toHaveValue("12");
+    await user.type(phone, "3");
+    await user.click(screen.getByRole("button", { name: "Save contact" }));
+    expect(await screen.findByText("Contact saved.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Remove phone 1" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("123")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("Notes"), "Updated note");
+    await user.click(screen.getByRole("button", { name: "Save contact" }));
+    expect(await screen.findByText("Updated note")).toBeVisible();
+    expect(contacts).toHaveBeenLastCalledWith(orchardList + ada.id + "/", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ notes: "Updated note" }) }));
+  });
+
+  it.each([204, 404])("confirms deletion, retries recoverable failures, and refreshes the list after HTTP %s", async (status) => {
+    const deleting = deferredResponse();
+    let deletes = 0;
+    let removed = false;
+    const contacts = vi.fn((path: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        deletes += 1;
+        if (deletes === 1) return deleting.promise;
+        removed = true;
+        return status === 204 ? new Response(null, { status }) : reply({ code: "contact_not_found" }, status);
+      }
+      return path.includes(ada.id) ? reply(ada) : contactsPage(removed ? [] : [contactRow]);
+    });
+    mockSession({ access: () => reply({ organizations: [harborContacts] }), contacts });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /Ada Lovelace/ }));
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(deletes).toBe(0);
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    const confirm = screen.getByRole("button", { name: "Confirm delete" });
+    await user.dblClick(confirm);
+    expect(confirm).toBeDisabled();
+    expect(deletes).toBe(1);
+    await act(() => deleting.resolve(reply({}, 503)));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Contact could not be deleted");
+    expect(screen.getByText("ada@example.com")).toBeVisible();
+    await user.click(confirm);
+    expect(await screen.findByText(status === 204 ? "Contact deleted." : "This contact is unavailable.")).toBeVisible();
+    expect(await screen.findByText("No contacts yet.")).toBeVisible();
+    expect(screen.queryByText("ada@example.com")).toBeNull();
+  });
+
+  it("ignores superseded search and Organization responses and clears scoped state", async () => {
+    const stale = deferredResponse();
+    const oldOrg = deferredResponse();
+    const contacts = vi.fn((path: string, init?: RequestInit) => {
+      if (path === harborList + "search/") {
+        const { query } = JSON.parse(String(init?.body));
+        if (query === "prior") return stale.promise;
+        if (query === "old org") return oldOrg.promise;
+      }
+      return contactsPage([]);
+    });
+    mockSession({ access: () => reply({ organizations: [harborContacts, orchardContacts] }), contacts });
+    const user = userEvent.setup();
+    render(<App />);
+    const chooser = await screen.findByLabelText("Organization to manage");
+    await user.selectOptions(chooser, "10");
+    const search = await screen.findByRole("searchbox");
+    await user.type(search, "prior");
+    await waitFor(() => expect(contacts).toHaveBeenLastCalledWith(harborList + "search/", expect.anything()));
+    const priorSignal = contacts.mock.calls.at(-1)?.[1]?.signal;
+    await user.clear(search);
+    await user.type(search, "latest");
+    expect(await screen.findByText("No matching contacts.")).toBeVisible();
+    await act(() => stale.resolve(contactsPage()));
+    expect(priorSignal?.aborted).toBe(true);
+    expect(screen.queryByText(ada.display_name)).toBeNull();
+    await user.clear(search);
+    await user.type(search, "old org");
+    await waitFor(() => expect(contacts.mock.calls.at(-1)?.[1]?.body).toContain("old org"));
+    const oldSignal = contacts.mock.calls.at(-1)?.[1]?.signal;
+    await user.selectOptions(screen.getByLabelText("Organization to manage"), "11");
+    expect(await screen.findByText("No contacts yet.")).toBeVisible();
+    await act(() => oldOrg.resolve(contactsPage()));
+    expect(oldSignal?.aborted).toBe(true);
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+    expect(screen.queryByText(ada.display_name)).toBeNull();
+  });
+
+  it.each(["contacts.edit", "contacts.view"])("clears the draft and rechecks context after losing %s", async (grant) => {
+    let revoked = false;
+    mockSession({
+      access: () => reply({ organizations: [revoked ? {
+        ...harborContacts,
+        permissions: harborContacts.permissions.filter((permission) => permission !== grant),
+      } : harborContacts] }),
+      contacts: (_path, init) => {
+        if (init?.method === "POST") {
+          revoked = true;
+          return reply({ code: "operator_not_authorized" }, 403);
+        }
+        return contactsPage([]);
+      },
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Add contact" }));
+    await user.type(screen.getByLabelText("Company name"), "Private draft");
+    await user.click(screen.getByRole("button", { name: "Save contact" }));
+    expect(await screen.findByRole("heading", { name: grant === "contacts.view" ? "Capabilities" : "Contacts" })).toBeVisible();
+    expect(screen.queryByDisplayValue("Private draft")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add contact" })).toBeNull();
+  });
+
+  it("clears contact data after a terminal 401 and returns to Management sign-in", async () => {
+    const refresh = vi.fn().mockReturnValueOnce(reply({ access: "restored" })).mockReturnValue(reply({}, 401));
+    mockSession({
+      refresh,
+      access: () => reply({ organizations: [harborContacts] }),
+      contacts: (path) => path.includes(ada.id) ? reply({}, 401) : contactsPage(),
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /Ada Lovelace/ }));
+    expect(await screen.findByRole("heading", { name: "Operator sign-in" })).toBeVisible();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.queryByText(ada.display_name)).toBeNull();
+  });
+});
+
+it("recovers from list and detail read failures and returns to the list when a contact disappears", async () => {
+  window.history.replaceState({}, "", "/manage");
+  let listAttempts = 0;
+  let detailAttempts = 0;
+  mockSession({
+    access: () => reply({ organizations: [harborContacts] }),
+    contacts: (path) => {
+      if (!path.includes(ada.id)) {
+        listAttempts += 1;
+        if (listAttempts === 1) return reply({}, 503);
+        return contactsPage(listAttempts === 2 ? [contactRow] : []);
+      }
+      detailAttempts += 1;
+      return detailAttempts === 1 ? reply({}, 503) : reply({ code: "contact_not_found" }, 404);
+    },
+  });
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Try again" }));
+  await user.click(await screen.findByRole("button", { name: /Ada Lovelace/ }));
+  await user.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("This contact is unavailable.")).toBeVisible();
+  expect(await screen.findByText("No contacts yet.")).toBeVisible();
 });

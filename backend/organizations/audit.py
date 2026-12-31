@@ -21,6 +21,9 @@ ALLOWED_AUDIT_ACTIONS = frozenset(
         "organization.settings.updated",
         "product_commerce.configuration.updated",
         "ciam.configuration.updated",
+        "contacts.contact.created",
+        "contacts.contact.updated",
+        "contacts.contact.deleted",
     }
 )
 ALLOWED_AUDIT_TARGET_TYPES = frozenset(
@@ -31,6 +34,7 @@ ALLOWED_AUDIT_TARGET_TYPES = frozenset(
         "organization_settings",
         "product_commerce_configuration",
         "ciam_configuration",
+        "contact",
     }
 )
 _FORBIDDEN_STATE_KEY_PARTS = frozenset(
@@ -93,6 +97,8 @@ def append_audit_event(
     after_state = {} if after_state is None else after_state
     if not isinstance(before_state, dict) or not isinstance(after_state, dict):
         raise ValueError("Audit state must be an object.")
+    if target_type == "contact" and (before_state or after_state or reason):
+        raise ValueError("Contact audit events cannot contain state or a reason.")
     _assert_safe_state(before_state)
     _assert_safe_state(after_state)
     if operation_id is None:
