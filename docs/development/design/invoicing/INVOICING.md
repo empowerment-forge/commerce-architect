@@ -11,17 +11,19 @@ Add a capability to Commerce Architect that enables authorized operators to crea
 
 ### 2.1. Transaction ownership
 
-Commerce Architect is the authoritative system of record for invoices and associated commercial transactions. External providers facilitate payment processing without owning the platform's invoices, customers or commercial history.
+Commerce Architect is designed to be the authoritative system of record for invoices and associated commercial transactions. External providers facilitate payment processing without owning the platform's invoices, customers or commercial history.
 
 ### 2.2. Customer and contact management
 
-The customer contact list is an internal, always-available part of Commerce Architect, accessible only through the Management workspace by authorized operators. Customers may be individuals or businesses and need not possess authenticated user accounts. Contact management may be implemented before invoicing.
+The customer contact list is an internal, always-available part of Commerce Architect, accessible only through the Management workspace by authorized operators. Customers may be individuals or businesses and need not possess authenticated user accounts. The Contacts tab provides a searchable list of individual and business contacts, including their preferred method of contact (email, text, voice, etc.). Contact management is included in the initial invoicing MVP and may be implemented first.
 
 ### 2.3. Invoice creation and retrieval
 
 Invoicing is an always-available part of Commerce Architect, not a capability that can be toggled on or off. Contacts and Invoicing are separate tabs in the main Management workspace, alongside Organization and Capabilities.
 
-Authorized operators can create invoices directly, select or establish customers, enter custom descriptions of goods and services, specify quantities, rates and charges, establish payment terms, issue and deliver invoices, retrieve historical invoices and review outstanding balances. No existing product, service, order, quote or booking is required.
+The initial implementation goal is the invoicing MVP, including the Contacts tab. When creating an invoice, an authorized operator can enter new contact information directly in the invoice form or select an existing contact to populate the invoice contact information.
+
+Authorized operators can create invoices directly, enter custom descriptions of goods and services, specify quantities, rates and charges, establish payment terms, issue and deliver invoices, retrieve historical invoices and review outstanding balances. No existing product, service, order, quote or booking is required.
 
 ### 2.4. Payment terms
 
