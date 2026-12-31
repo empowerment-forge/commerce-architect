@@ -6,22 +6,16 @@ Provide authorized operators with a simple, searchable contact list within the M
 
 ## 2. Management workspace
 
-Contacts is always available and is not a toggleable capability.
+Contacts is core Management functionality. Default to Contacts when an authorized operator enters Management.
 
-Display the Management tabs in this order:
-
-1. Contacts
-2. Invoicing
-3. Capabilities
-4. Organization
-
-Default to Contacts when entering Management for the initial release.
+- After CT-01, show **Contacts**, **Capabilities**, **Organization** in that order, subject to access.
+- After INV-01, show **Contacts**, **Invoicing**, **Capabilities**, **Organization** in that order, subject to access. Introduce the Invoicing tab with its functionality.
 
 ## 3. Contact information
 
 A contact may represent an individual or a business.
 
-Proposed initial fields:
+The initial fields are:
 
 - First and last name
 - Company or business name
@@ -40,11 +34,12 @@ Support multiple phone numbers, email addresses and postal addresses with famili
 - Add a contact.
 - Select a contact to view its details.
 - Edit existing contact information.
+- Delete a contact after confirming the action.
 
-Contact information is internal to Management and accessible only to authorized operators within the organization. A contact does not require a platform user account.
+Owner, Administrator, Manager and Staff can view, create and edit contacts within their Organization. Owner, Administrator and Manager can also delete contacts. Record deletions in the existing audit history without contact details. Contact information is internal to Management. A contact can exist independently of a platform user account.
 
 ## 5. Invoicing integration
 
-Invoicing can select an existing contact and populate the invoice's contact information, or accept contact information entered directly on the invoice form.
+Implement Contacts before Invoicing. Operators can select an existing contact to populate the invoice's billing information or enter it directly on the invoice form. Offer to save manually entered billing information to Contacts.
 
-Implement Contacts before invoicing. Whether newly entered invoice contact information is saved to Contacts remains a separate design decision.
+Invoices retain their own billing information. Deleting a contact leaves invoices and other commercial records intact. [Contacts implementation requirements](CT-01.md) · [Invoicing design](../invoicing/INVOICING.md)
