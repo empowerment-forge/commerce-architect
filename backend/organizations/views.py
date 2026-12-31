@@ -20,7 +20,7 @@ from accounts.views import set_refresh_cookie
 
 from .authorization import OperatorAuthorizationDenied, list_operator_contexts, require_management_sign_in
 from .bootstrap import accept_invitation, preview_invitation, register_first_owner
-from .permissions import CONTACTS_VIEW, ORGANIZATION_CAPABILITIES_VIEW
+from .permissions import CONTACTS_VIEW, INVOICES_VIEW, ORGANIZATION_CAPABILITIES_VIEW
 
 
 class ManagementTokenSerializer(SessionTokenObtainPairSerializer):
@@ -78,6 +78,8 @@ class OperatorAccessContextView(APIView):
         organizations = []
         for context in contexts:
             areas = ["contacts"] if CONTACTS_VIEW in context.permissions else []
+            if INVOICES_VIEW in context.permissions:
+                areas.append("invoicing")
             if ORGANIZATION_CAPABILITIES_VIEW in context.permissions:
                 areas.append("capabilities")
             areas.append("organization")

@@ -5,6 +5,7 @@ import { ApiError } from "../api/client";
 import type { AuthenticatedRequester } from "../api/client";
 import { getOperatorAccessContext } from "../api/operator";
 import type { ManagementArea, OperatorOrganization } from "../types/operator";
+import { InvoicingArea } from "./InvoicingArea";
 import { ContactsArea } from "./ContactsArea";
 import { CIAMCard } from "./CIAMCard";
 import { ProductCommerceCard } from "./ProductCommerceCard";
@@ -24,11 +25,12 @@ type AccessResult = {
 
 const areaPermissions = {
   contacts: "contacts.view",
+  invoicing: "invoices.view",
   capabilities: "organization.capabilities.view",
   organization: "organization.view",
 };
-const areaLabels = { contacts: "Contacts", capabilities: "Capabilities", organization: "Organization" };
-const areaOrder: ManagementArea[] = ["contacts", "capabilities", "organization"];
+const areaLabels = { contacts: "Contacts", invoicing: "Invoicing", capabilities: "Capabilities", organization: "Organization" };
+const areaOrder: ManagementArea[] = ["contacts", "invoicing", "capabilities", "organization"];
 const roleLabels = {
   owner: "Owner",
   administrator: "Administrator",
@@ -160,7 +162,7 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
             ))}
           </nav>
           <section className="rounded-xl border border-slate-200 bg-white p-5">
-            {area !== "contacts" && <h3 className="text-lg font-semibold">{areaLabels[area]}</h3>}
+            {area !== "contacts" && area !== "invoicing" && <h3 className="text-lg font-semibold">{areaLabels[area]}</h3>}
             {area === "contacts" ? (
               <ContactsArea
                 key={organization.id}
@@ -170,6 +172,18 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
                 onSignInAgain={onSignInAgain}
                 onAuthorizationLost={() => setCheck({
                   selection: { organizationId: organization.id, area: "contacts" },
+                  authorizationLost: true,
+                })}
+              />
+            ) : area === "invoicing" ? (
+              <InvoicingArea
+                key={organization.id}
+                organizationId={organization.id}
+                permissions={organization.permissions}
+                request={request}
+                onSignInAgain={onSignInAgain}
+                onAuthorizationLost={() => setCheck({
+                  selection: { organizationId: organization.id, area: "invoicing" },
                   authorizationLost: true,
                 })}
               />

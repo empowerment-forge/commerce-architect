@@ -104,6 +104,12 @@ def test_membership_ownership_is_immutable_and_pair_is_unique():
             OrganizationMembership.ROLE_ADMINISTRATOR,
             {
                 "contacts.view",
+                "invoices.view",
+                "invoices.edit",
+                "invoices.issue",
+                "invoices.void",
+                "invoices.send",
+                "invoices.configure",
                 "contacts.edit",
                 "organization.view",
                 "organization.settings.view",
@@ -125,6 +131,10 @@ def test_membership_ownership_is_immutable_and_pair_is_unique():
             OrganizationMembership.ROLE_MANAGER,
             {
                 "contacts.view",
+                "invoices.view",
+                "invoices.edit",
+                "invoices.issue",
+                "invoices.send",
                 "contacts.edit",
                 "organization.view",
                 "organization.members.leave",
@@ -138,6 +148,9 @@ def test_membership_ownership_is_immutable_and_pair_is_unique():
             OrganizationMembership.ROLE_STAFF,
             {
                 "contacts.view",
+                "invoices.view",
+                "invoices.edit",
+                "invoices.send",
                 "contacts.edit",
                 "organization.view",
                 "organization.members.leave",

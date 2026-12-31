@@ -43,6 +43,7 @@ function mockSession({
   reauth = () => reply({ proof: "ciam-proof", expires_in: 300 }),
   ciamTransition = () => reply({}, 400),
   contacts = () => reply({}, 404),
+  invoices = () => reply({ results: [], page: 1, has_more: false }),
 }: {
   signedIn?: boolean;
   access?: () => Response | Promise<Response>;
@@ -55,10 +56,14 @@ function mockSession({
   reauth?: (init?: RequestInit) => Response;
   ciamTransition?: (init?: RequestInit) => Response;
   contacts?: (path: string, init?: RequestInit) => Response | Promise<Response>;
+  invoices?: (path: string, init?: RequestInit) => Response | Promise<Response>;
 } = {}) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     if (/^\/api\/operator\/organizations\/\d+\/contacts\//.test(String(input))) {
       return contacts(String(input), init);
+    }
+    if (/^\/api\/operator\/organizations\/\d+\/invoices\//.test(String(input))) {
+      return invoices(String(input), init);
     }
     switch (String(input)) {
       case "/api/auth/refresh/":
@@ -581,6 +586,28 @@ describe("Contacts in Management", () => {
     await user.click(screen.getByRole("button", { name: "Contacts" }));
     expect(await screen.findByRole("searchbox", { name: "Search contacts" })).toBeVisible();
     expect(fetch.mock.calls.some(([path]) => String(path).startsWith("/api/catalog/"))).toBe(false);
+  });
+
+  it("opens Contacts first and makes Invoicing the second destination when granted", async () => {
+    mockSession({
+      customerIdentity: () => false,
+      contacts: () => contactsPage(),
+      access: () => reply({ organizations: [{
+        ...harborContacts,
+        areas: [...harborContacts.areas, "invoicing"],
+        permissions: [...harborContacts.permissions, "invoices.view", "invoices.edit"],
+      }] }),
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    expect(await screen.findByRole("button", { name: /Ada Lovelace/ })).toBeVisible();
+    const tabs = within(screen.getByRole("navigation", { name: "Management areas" })).getAllByRole("button");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Contacts", "Invoicing", "Capabilities", "Organization"]);
+    expect(tabs[0]).toHaveAttribute("aria-current", "page");
+    await user.click(tabs[1]);
+    expect(await screen.findByText("No invoices yet.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "New draft" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Invoicing settings" })).toBeNull();
   });
 
   it("keeps search in the request body and restores search and page after opening detail", async () => {
