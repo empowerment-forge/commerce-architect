@@ -21,8 +21,12 @@ from tests.test_operator_reauthentication import authenticated_client
 
 DESCRIPTION = "/api/installation/description/"
 PRODUCTS = "/api/products/"
-EMPTY = {"sections": []}
-VISIBLE = {"sections": [{"type": "product_commerce", "data_url": PRODUCTS}]}
+DEFAULT_HEADER = {
+    "website_title": "Commerce Architect",
+    "website_description": "Authentication and catalog development surface",
+}
+EMPTY = {"sections": [], **DEFAULT_HEADER}
+VISIBLE = {"sections": [{"type": "product_commerce", "data_url": PRODUCTS}], **DEFAULT_HEADER}
 CATALOG_UNAVAILABLE = {
     "code": "catalog_not_configured",
     "detail": "The storefront catalog is not configured.",

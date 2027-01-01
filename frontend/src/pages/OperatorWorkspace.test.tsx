@@ -32,6 +32,7 @@ function reply(body: unknown, status = 200) {
 }
 
 function mockSession({
+  websiteSettings = () => reply({}, 404),
   signedIn = true,
   access = () => reply({ organizations: [harbor] }),
   refresh,
@@ -45,6 +46,7 @@ function mockSession({
   contacts = () => reply({}, 404),
   invoices = () => reply({ results: [], page: 1, has_more: false }),
 }: {
+  websiteSettings?: (init?: RequestInit) => Response;
   signedIn?: boolean;
   access?: () => Response | Promise<Response>;
   refresh?: () => Response | Promise<Response>;
@@ -77,6 +79,7 @@ function mockSession({
       case ciamPath + "transitions/": return ciamTransition(init);
       case customerIdentityPath: return reply({ is_enabled: customerIdentity() });
       case "/api/operator/access-context/": return access();
+      case "/api/operator/organizations/10/website-settings/": return websiteSettings(init);
       case "/api/operator/organizations/10/capabilities/": return reply({
         organization_id: 10,
         capabilities: [{
@@ -110,6 +113,43 @@ describe("Management at /manage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     window.history.replaceState({}, "", "/manage");
+  });
+
+  it("shows field errors, saves website settings, and reloads the saved values on reopening", async () => {
+    let settings = { website_title: "Commerce Architect", website_description: "Default description" };
+    mockSession({
+      access: () => reply({ organizations: [{ ...harbor, website_settings_available: true }] }),
+      websiteSettings: (init) => {
+        if (init?.method === "PUT") {
+          const next = JSON.parse(String(init.body)) as typeof settings;
+          if (!next.website_title.trim()) return reply({ website_title: ["This field may not be blank."] }, 400);
+          settings = { website_title: next.website_title.trim(), website_description: next.website_description.trim() };
+        }
+        return reply(settings);
+      },
+    });
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Organization" }));
+    const title = await screen.findByRole("textbox", { name: "Website title" });
+    const description = screen.getByRole("textbox", { name: "Website description" });
+    const save = screen.getByRole("button", { name: "Save website settings" });
+    expect(title).toHaveValue("Commerce Architect");
+    await user.clear(title);
+    await user.type(title, " ");
+    await user.click(save);
+    expect(await screen.findByText("This field may not be blank.")).toBeVisible();
+    expect(title).toHaveAttribute("aria-invalid", "true");
+    await user.type(title, " Harbor Supply ");
+    await user.clear(description);
+    await user.click(save);
+    expect(await screen.findByText("Website settings saved.")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Commerce Architect Management" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Harbor" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Capabilities" }));
+    await user.click(await screen.findByRole("button", { name: "Organization" }));
+    expect(await screen.findByRole("textbox", { name: "Website title" })).toHaveValue("Harbor Supply");
+    expect(screen.getByRole("textbox", { name: "Website description" })).toHaveValue("");
   });
 
   it("signs in an Owner without rendering public authentication or fetching products", async () => {

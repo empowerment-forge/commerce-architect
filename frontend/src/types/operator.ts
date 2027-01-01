@@ -7,6 +7,7 @@ export type OperatorOrganization = {
   role: "owner" | "administrator" | "manager" | "staff";
   permissions: string[];
   areas: ManagementArea[];
+  website_settings_available?: boolean;
 };
 
 export type OperatorAccessContext = {

@@ -15,6 +15,7 @@ import {
 } from "./api/auth";
 import type { AuthUser } from "./api/auth";
 import { getOperatorAccessContext, signInToManagement } from "./api/operator";
+import type { WebsiteHeader } from "./api/storefront";
 import { getInstallationDescription } from "./api/storefront";
 import { ApiError, createAuthenticatedRequester, SessionExpiredError, SESSION_EXPIRED_MESSAGE } from "./api/client";
 import type { AuthenticatedRequester } from "./api/client";
@@ -820,19 +821,19 @@ function App() {
   const publicPanelVisible = !restoring && !signingOut && visiblePanel !== null;
   const authPanelOpen = publicPanelVisible && visiblePanel === "auth" && !user && !accessToken;
 
-  const renderPublicShell = (showControls: boolean, customerIdentityEnabled: boolean) => (
+  const renderPublicShell = (showControls: boolean, customerIdentityEnabled: boolean, header: WebsiteHeader) => (
     <>
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-start justify-between gap-4 px-4 py-5 sm:px-6">
-          <div>
-            <h1 className="text-2xl font-bold">Commerce Architect</h1>
-            {showControls && <p className="mt-1 text-sm text-slate-600">Authentication and catalog development surface</p>}
+          <div className="min-w-0 break-words">
+            <h1 className="text-2xl font-bold">{header.website_title}</h1>
+            {showControls && header.website_description && <p className="mt-1 text-sm text-slate-600">{header.website_description}</p>}
           </div>
           {showControls && customerIdentityEnabled && !restoring && !signingOut && (
             user && accessToken ? (
               <button
                 aria-expanded={visiblePanel === "account"}
-                className="text-sm font-semibold text-blue-700 underline"
+                className="max-w-[45%] shrink-0 break-words text-sm font-semibold text-blue-700 underline"
                 onClick={toggleAccountPanel}
                 type="button"
               >
@@ -842,7 +843,7 @@ function App() {
               <button
                 aria-controls="public-auth-panel"
                 aria-expanded={authPanelOpen}
-                className="text-sm font-semibold text-blue-700 underline"
+                className="max-w-[45%] shrink-0 break-words text-sm font-semibold text-blue-700 underline"
                 onClick={() => {
                   if (authPanelOpen) closeAuthPanel();
                   else {

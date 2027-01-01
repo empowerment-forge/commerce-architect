@@ -212,6 +212,7 @@ def test_upgrade_enables_existing_organizations_only():
 
         MigrationExecutor(connection).migrate([current])
         assert CIAMConfiguration.objects.get(organization_id=existing.pk).is_enabled
+        MigrationExecutor(connection).migrate(latest)
         assert APIClient().get(PUBLIC).json() == {"is_enabled": True}
         fresh = Organization.objects.create(name="New Organization")
         assert not CIAMConfiguration.objects.filter(organization=fresh).exists()

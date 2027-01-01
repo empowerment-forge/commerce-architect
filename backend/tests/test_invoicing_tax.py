@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 from unicodedata import normalize
 from uuid import uuid4
@@ -131,20 +132,34 @@ def test_example_pdf_history_and_second_rate(scope):
     first = profile(client, org, "First destination", region="Test region")
     second = profile(client, org, "Second destination", "4.00")
     items = [line("25", True, "Goods A"), line("25", True, "Goods B"), line("900", False, "Labor")]
-    url, draft = create(client, org, {**BASIC, "tax_profile_id": first["id"], "lines": items})
+    url, draft = create(client, org, {
+        **BASIC,
+        "bill_to": {"name": "Zoë Smith", "company_name": "Example buyer", "address": BASIC["letterhead"]["address"]},
+        "reference_number": "PO-332", "terms": {"kind": "net_days", "days": 30},
+        "notes": "Thank you for your business.", "payment_instructions": "Pay by bank transfer.",
+        "tax_profile_id": first["id"], "lines": items,
+    })
     assert (draft["taxable_subtotal"], draft["nontaxable_subtotal"], draft["tax"]["amount"], draft["total_due"]) == (
         "50.00", "900.00", "3.50", "953.50",
     )
     draft_pdf = client.get(url + "pdf/draft/?revision=1")
     assert_private(draft_pdf, 200)
-    assert_watermark(pdf_pages(draft_pdf.content)[0], "DRAFT")
+    draft_pages = pdf_pages(draft_pdf.content)
+    assert len(draft_pages) == 1
+    assert_watermark(draft_pages[0], "DRAFT")
     official = issue(client, url)
     assert (official["number"], official["tax"]["value"]) == (1, "7.0000")
     stored = client.get(url + "pdf/").content
-    text = normalize("NFKC", pdf_pages(stored)[0].extract_text())
+    pages = pdf_pages(stored)
+    assert len(pages) == 1
+    text = normalize("NFKC", pages[0].extract_text())
     for label in ("Taxable", "Taxable subtotal", "Discounted taxable subtotal", "First destination", "7.00%", "$953.50"):
         assert label in text
-    assert text.count("\nTaxable\n") == 2
+    assert re.search(r"Description\s+Taxable\s+Quantity", text)
+    assert len(re.findall(r"(?<![\w-])Taxable(?! subtotal)", text)) == 1
+    assert text.count("✓") == 2
+    assert text.count("–") == 1
+    assert "Thank you for your business." in text and "Pay by bank transfer." in text
     duplicate = send_json(client, url + "duplicate/", {}, 201)
     new_url = root(org) + duplicate["id"] + "/"
     assert duplicate["tax_profile"] == official["tax_profile"]

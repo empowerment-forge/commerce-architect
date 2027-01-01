@@ -26,7 +26,7 @@ def restore_catalog_schema():
     """Migration tests earlier in the repository suite use historical schemas."""
     executor = MigrationExecutor(connection)
     executor.migrate([
-        ("organizations", "0001_initial"),
+        *executor.loader.graph.leaf_nodes("organizations"),
         ("catalog", "0005_catalog_operation_receipt"),
     ])
 

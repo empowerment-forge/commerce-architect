@@ -361,10 +361,13 @@ def test_pdf_multipage_original_contact_and_graphic_snapshots(scope, monkeypatch
         assert_watermark(page, "DRAFT")
     assert PdfReader(BytesIO(draft_pdf.content)).metadata.title == "Draft Invoice"
     assert all(text.count("Description") <= 1 for text in page_texts)
-    assert "Quantity" in page_texts[0]
+    assert all("Taxable" in text and "Quantity" in text for text in page_texts if "Line " in text)
     text = "\n".join(page_texts)
     assert all(value in text for value in ("Café Central", "Zoë", "字", "Žółć", "Αθήνα", "Київ"))
     assert "example.invalid" in text and "Invoice number:" not in text
+    for index in range(100):
+        assert text.count(f"Line {index} ") == 1
+    assert text.count("字") == 100 * 445
     assert not IssuedPDF.objects.exists() and InvoiceSettings.objects.get().next_number == 1
     assert client.get(url + "pdf/").json()["code"] == "invoice_state_conflict"
     assert client.get(url + "pdf/original/").json()["code"] == "invoice_state_conflict"

@@ -26,7 +26,7 @@ type RequestOptions = {
   cache?: RequestCache;
   expectedStatus?: number;
   recentAuthentication?: string;
-  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   token?: string | null;
   credentials?: RequestCredentials;

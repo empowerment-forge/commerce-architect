@@ -5,6 +5,7 @@ import re
 from functools import lru_cache
 from io import BytesIO
 from itertools import groupby
+from math import ceil
 from pathlib import Path
 from unicodedata import bidirectional, category
 
@@ -139,7 +140,10 @@ class DocumentText(Flowable):
                 width = (sum(glyph.x_advance for glyph in text.__shapeData__) * size / 1000
                          if isinstance(text, ShapedStr) else pdfmetrics.stringWidth(text, font, size))
                 shaped.append((font, text, width))
-            x = self.width - sum(run[2] for run in shaped) if self.style.alignment == 2 else 0
+            x = 0
+            if self.style.alignment:
+                remaining = self.width - sum(run[2] for run in shaped)
+                x = remaining / 2 if self.style.alignment == 1 else remaining
             for font, text, width in shaped:
                 self.canv.setFont(font, size)
                 self.canv.drawString(x, y, text)
@@ -204,6 +208,8 @@ def _render(invoice, lines, draft):
     bold = ParagraphStyle("InvoiceLabel", parent=regular, fontName="InvoiceBold")
     numeric = ParagraphStyle("InvoiceNumbers", parent=regular, alignment=2)
     numeric_label = ParagraphStyle("InvoiceNumericLabel", parent=bold, alignment=2)
+    taxable_label = ParagraphStyle("InvoiceTaxableLabel", parent=numeric_label, alignment=1)
+    taxable_mark = ParagraphStyle("InvoiceTaxableMark", parent=numeric, alignment=1)
     title = ParagraphStyle("InvoiceTitle", parent=bold, fontSize=24, leading=31)
     number = display_number(invoice.number) if invoice.number else None
     pdf_title = "Draft Invoice" if draft else f"Invoice {number}"
@@ -227,22 +233,30 @@ def _render(invoice, lines, draft):
         story.extend(DocumentText(value, regular) for value in values if value)
 
     if lines:
-        rows = [[DocumentText("Description", bold), *(
-            DocumentText(label, numeric_label) for label in ("Quantity", "Unit price", "Amount")
-        )]]
+        rows = [[
+            DocumentText("Description", bold),
+            DocumentText("Taxable", taxable_label),
+            *(DocumentText(label, numeric_label) for label in ("Quantity", "Unit price", "Amount")),
+        ]]
         for line in lines:
             description = " ".join(line["description"].split())
-            if line["taxable"] is True:
-                description += "\nTaxable"
+            taxable = line["taxable"]
             rows.append([
                 DocumentText(description, regular),
+                DocumentText("✓" if taxable else "–" if taxable is False else "", taxable_mark),
                 DocumentText(format(line["quantity"], ".3f").rstrip("0").rstrip("."), numeric),
                 DocumentText(f'${line["unit_price"]:,.2f}', numeric),
                 DocumentText(f'${line["extended_amount"]:,.2f}', numeric),
             ])
-        items = LongTable(rows, colWidths=[WIDTH - 242, 62, 90, 90], repeatRows=1)
+        other_widths = [
+            8 + ceil(max(pdfmetrics.stringWidth(cell.text, cell.style.fontName, cell.style.fontSize) for cell in column))
+            for column in zip(*(row[1:] for row in rows))
+        ]
+        items = LongTable(rows, colWidths=[WIDTH - sum(other_widths), *other_widths], repeatRows=1)
         items.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#edf2f7")),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 1), (-1, -1), 1), ("BOTTOMPADDING", (0, 1), (-1, -1), 2),
             ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
         ]))
         story.extend([Spacer(1, 14), items])
@@ -271,7 +285,10 @@ def _render(invoice, lines, draft):
         [[DocumentText(label, bold), DocumentText(f"${amount:,.2f}", numeric)] for label, amount in totals],
         colWidths=[250, 114], hAlign="RIGHT",
     )
-    totals_table.setStyle(TableStyle([("LINEABOVE", (0, -1), (-1, -1), 0.8, RULE)]))
+    totals_table.setStyle(TableStyle([
+        ("TOPPADDING", (0, 0), (-1, -2), 1), ("BOTTOMPADDING", (0, 0), (-1, -2), 1),
+        ("LINEABOVE", (0, -1), (-1, -1), 0.8, RULE),
+    ]))
     story.extend([Spacer(1, 12), totals_table])
     if draft and invoice.taxability_review_required:
         story.append(DocumentText("Line taxability must be reviewed before this draft can be issued.", regular))
