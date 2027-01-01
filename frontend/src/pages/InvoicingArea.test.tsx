@@ -296,7 +296,7 @@ it("refreshes after uncertain email and reuses the operation ID only for replay"
   await user.click(recovery);
   await user.click(screen.getByRole("button", { name: "Confirm same request" }));
   expect(await screen.findByText("Last email attempt: Accepted for delivery")).toBeVisible();
-  expect(screen.getByText("Last email attempt: Accepted for delivery").closest("[role=status]")).toHaveClass("bg-emerald-50");
+  expect(screen.getByText("Accepted for delivery").closest("[role=status]")).toHaveClass("bg-emerald-50");
   expect(operations[1]).toEqual(operations[0]);
   await user.click(screen.getByRole("button", { name: "Resend email" }));
   await user.click(screen.getByRole("button", { name: "Confirm send" }));
@@ -476,7 +476,7 @@ it("offers a review of a reopened name without changing it on an unrelated save"
   await open(user);
   expect(await screen.findByLabelText("First name")).toHaveValue("María");
   expect(screen.getByLabelText("Last name")).toHaveValue("de la Cruz");
-  expect(screen.getByText(/Review the suggested first and last names/)).toBeVisible();
+  expect(screen.queryByText(/Review the suggested first and last names/)).toBeNull();
   await user.type(screen.getByLabelText("Notes"), "Note");
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   expect(await screen.findByRole("heading", { name: /revision 2/ })).toBeVisible();
@@ -495,4 +495,77 @@ it("shows a settings failure without field errors as an error", async () => {
   await user.click(await screen.findByRole("button", { name: "Invoicing settings" }));
   await user.click(await screen.findByRole("button", { name: "Save settings" }));
   expect((await screen.findByText("The starting number is locked.")).closest("[role=alert]")).toHaveClass("bg-red-50");
+});
+
+it("submits both blank optional adjustments as zero in their selected modes", async () => {
+  const { user, request } = setup(draft, (path, options) => {
+    if (path === url && options?.method === "PATCH") return {
+      ...draft, revision: 2, discount: { mode: "percentage", value: "0.0000", amount: "0.00" },
+      tax: { mode: "fixed", value: "0.00", amount: "0.00" },
+    };
+  });
+  await open(user);
+  await user.clear(await screen.findByLabelText("Discount value"));
+  await user.clear(screen.getByLabelText("Tax value"));
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByText("Draft saved.")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(url, expect.objectContaining({
+    method: "PATCH",
+    body: { revision: 1, discount: { mode: "percentage", value: "0.00" }, tax: { mode: "fixed", value: "0.00" } },
+  }));
+  expect(screen.getByLabelText("Discount value")).toHaveValue("0.00");
+  expect(screen.getByLabelText("Tax value")).toHaveValue("0.00");
+});
+
+it("formats editable and read-only amounts while preserving a more precise percentage on an unrelated save", async () => {
+  const invoice: Invoice = {
+    ...draft, discount: { mode: "percentage", value: "7.2501", amount: "0.73" },
+    tax: { mode: "percentage", value: "1.0000", amount: "0.09" },
+    lines: [{ ...draft.lines[0], quantity: "1.250", unit_price: "8.00", extended_amount: "10.00" }],
+  };
+  const { user, request, unmount } = setup(invoice, (path, options) => {
+    if (path === url && options?.method === "PATCH") return { ...invoice, revision: 2, notes: "Memo" };
+  });
+  await open(user);
+  expect(await screen.findByLabelText("Discount value")).toHaveValue("7.2501");
+  expect(screen.getByLabelText("Tax value")).toHaveValue("1.00");
+  expect(screen.getByLabelText("Quantity 1")).toHaveValue("1.25");
+  expect(screen.getByLabelText("Unit price 1 (USD)")).toHaveValue("8.00");
+  await user.type(screen.getByLabelText("Notes"), "Memo");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  await screen.findByText("Draft saved.");
+  expect(request).toHaveBeenLastCalledWith(url, expect.objectContaining({
+    method: "PATCH", body: { revision: 1, notes: "Memo" },
+  }));
+  unmount();
+  const read = setup({ ...invoice, status: "issued", number: 7 });
+  await open(read.user, "Invoice 000007 · Billing name");
+  expect(await screen.findByText("1.25 × $8.00 = $10.00")).toBeVisible();
+  expect(screen.getByText("Applied discount (7.2501%)")).toBeVisible();
+  expect(screen.getByText("Applied tax (1.00%)")).toBeVisible();
+});
+
+it("focuses the first server-identified draft field and keeps contextual feedback adjacent", async () => {
+  const { user } = setup(draft, (path, options) => {
+    if (path === url && options?.method === "PATCH") {
+      throw apiError(400, "invalid_request", "The request is invalid.", {
+        tax: { value: ["A fixed amount allows up to two decimal places."] },
+        lines: [{ quantity: ["Enter a positive quantity."] }],
+      });
+    }
+  });
+  await open(user);
+  const quantity = await screen.findByLabelText("Quantity 1");
+  await user.clear(quantity);
+  await user.type(quantity, "0");
+  const save = screen.getByRole("button", { name: "Save draft" });
+  await user.click(save);
+  expect((await screen.findByText("The request is invalid.")).closest("[role=alert]")).toHaveClass("bg-red-50");
+  expect(quantity).toHaveFocus();
+  expect(quantity).toHaveAttribute("aria-invalid", "true");
+  expect(quantity).toHaveAccessibleDescription("Enter a positive quantity.");
+  expect(screen.getByLabelText("Tax value")).toHaveAccessibleDescription(/up to two decimal places/);
+  await user.clear(quantity);
+  await user.type(quantity, "1");
+  expect(quantity).not.toHaveAttribute("aria-invalid");
 });

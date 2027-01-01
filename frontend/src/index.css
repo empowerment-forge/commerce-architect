@@ -11,3 +11,11 @@
     @apply min-h-screen;
   }
 }
+
+@layer base {
+  input[aria-invalid="true"],
+  select[aria-invalid="true"],
+  textarea[aria-invalid="true"] {
+    @apply border-red-700 ring-1 ring-red-700;
+  }
+}

@@ -36,7 +36,9 @@ describe("PasswordRecoveryRequestForm", () => {
 
     await user.type(screen.getByLabelText("Email"), "bad@example.com");
     await user.click(screen.getByRole("button", { name: "Send recovery email" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("valid email");
+    await screen.findByText(/valid email/);
+    expect(screen.getByLabelText("Email", { exact: true })).toHaveAccessibleDescription(/valid email/);
+    expect(screen.getByLabelText("Email", { exact: true })).toHaveFocus();
     await user.clear(screen.getByLabelText("Email"));
     await user.type(screen.getByLabelText("Email"), "good@example.com");
     await user.click(screen.getByRole("button", { name: "Send recovery email" }));

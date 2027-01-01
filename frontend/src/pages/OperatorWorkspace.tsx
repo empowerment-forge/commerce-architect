@@ -98,10 +98,10 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
   if (current.status === "error") {
     return renderPage(
       <div className="space-y-3">
-        <Feedback tone="error">Management access could not be checked. Try again.</Feedback>
         <button className={buttonStyle} onClick={() => setCheck({ ...check })} type="button">
           Try again
         </button>
+        <Feedback tone="error">Management access could not be checked. Try again.</Feedback>
       </div>
     );
   }

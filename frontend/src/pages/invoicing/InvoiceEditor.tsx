@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import type { AuthenticatedRequester } from "../../api/client";
 import { invoiceApi, invoiceStatuses } from "../../api/invoices";
 import type { EmailAttempt, EmailOperation, Invoice, InvoiceFields } from "../../api/invoices";
+import { ValidationForm } from "../../components/ValidationForm";
+import type { FormMessage } from "../../components/ValidationForm";
+import { requestFieldErrors } from "../../components/validationMessages";
+import type { ValidationErrors } from "../../components/validationMessages";
 import { Feedback } from "../../components/Feedback";
 import type { FeedbackTone } from "../../components/Feedback";
 import { contactButton as button, contactInput as input } from "../ContactForm";
@@ -12,8 +16,8 @@ import { InvoicePDF } from "./InvoicePDF";
 import { InvoiceSettingsPanel } from "./InvoiceSettingsPanel";
 import { combineBillingName, suggestBillingName } from "./billingName";
 import type { BillingName } from "./billingName";
-import { invoiceNumber } from "./invoicePresentation";
-import { errorMessage, fieldMessages, uncertain, useInvoiceOperation } from "./useInvoiceOperation";
+import { displayDecimal, invoiceNumber } from "./invoicePresentation";
+import { errorMessage, uncertain, useInvoiceOperation } from "./useInvoiceOperation";
 
 type Action = "issue" | "void" | "delete" | "email";
 const confirmText = {
@@ -38,9 +42,11 @@ function editable(invoice: Invoice): InvoiceFields {
     bill_to: invoice.bill_to,
     letterhead: invoice.letterhead,
     terms: invoice.terms,
-    lines: invoice.lines.map(({ description, quantity, unit_price }) => ({ description, quantity, unit_price })),
-    discount: { mode: invoice.discount.mode, value: invoice.discount.value },
-    tax: { mode: invoice.tax.mode, value: invoice.tax.value },
+    lines: invoice.lines.map(({ description, quantity, unit_price }) => ({
+      description, quantity: displayDecimal(quantity, 0), unit_price: displayDecimal(unit_price, 2),
+    })),
+    discount: { mode: invoice.discount.mode, value: displayDecimal(invoice.discount.value, 2) },
+    tax: { mode: invoice.tax.mode, value: displayDecimal(invoice.tax.value, 2) },
     notes: invoice.notes,
     payment_instructions: invoice.payment_instructions,
   };
@@ -52,28 +58,30 @@ function changesBetween(previous: InvoiceFields, draft: InvoiceFields): Partial<
     .map((key) => [key, draft[key]]));
 }
 
-function Confirmation({ action, recipient, setRecipient, pending, mayDuplicate, replay, confirm, close }: {
+function Confirmation({ action, recipient, setRecipient, pending, mayDuplicate, replay, confirm, close, feedback, errors }: {
   action: Action; recipient: string; setRecipient: (value: string) => void; pending: boolean;
-  mayDuplicate: boolean; replay: boolean; confirm: () => void; close: () => void;
+  mayDuplicate: boolean; replay: boolean; confirm: () => void; close: () => void; feedback?: FormMessage; errors?: ValidationErrors;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   const [title, description, label] = confirmText[action];
-  return <form className="space-y-3 rounded border border-slate-400 p-3" aria-labelledby="invoice-confirmation"
-    autoComplete="off" onSubmit={(event) => { event.preventDefault(); confirm(); }}>
-    <h4 id="invoice-confirmation" tabIndex={-1} ref={heading} className="font-semibold">{title}</h4>
+  return <ValidationForm className="space-y-3 rounded border border-slate-400 p-3" aria-labelledby="invoice-confirmation"
+    autoComplete="off" onSubmit={(event) => { event.preventDefault(); confirm(); }} feedback={feedback} fieldErrors={errors}
+    actions={<>
+      <h4 id="invoice-confirmation" tabIndex={-1} ref={heading} className="font-semibold">{title}</h4>
+      <div className="flex flex-wrap gap-2">
+        <button className={button} type="submit" disabled={pending}>{replay ? "Confirm same request" : label}</button>
+        <button className={button} type="button" disabled={pending} onClick={close}>Cancel confirmation</button>
+      </div>
+    </>}>
     <p>{description}</p>
     {action === "email" && <>
-      {mayDuplicate && <Feedback tone="warning">The previous handoff is uncertain. A new submission may send a duplicate email.</Feedback>}
+      {mayDuplicate && <Feedback tone="warning" reveal={false}>The previous handoff is uncertain. A new submission may send a duplicate email.</Feedback>}
       {replay && <p>This checks or resumes the same request.</p>}
-      <Field label="Recipient"><input className={input} type="email" required maxLength={254} value={recipient}
+      <Field label="Recipient" field="recipient"><input className={input} type="email" required maxLength={254} value={recipient}
         disabled={pending || replay} onChange={(event) => setRecipient(event.target.value)} /></Field>
     </>}
-    <div className="flex flex-wrap gap-2">
-      <button className={button} type="submit" disabled={pending}>{replay ? "Confirm same request" : label}</button>
-      <button className={button} type="button" disabled={pending} onClick={close}>Cancel confirmation</button>
-    </div>
-  </form>;
+  </ValidationForm>;
 }
 
 export function InvoiceEditor({ initial, request, organizationId, permissions, onAccessError, back, open }: {
@@ -83,21 +91,23 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
   const [invoice, setInvoice] = useState(initial);
   const [draft, setDraft] = useState(() => editable(initial));
   const [billingName, setBillingName] = useState(() => suggestBillingName(initial.bill_to.name));
-  const [reviewName, setReviewName] = useState(() => Boolean(suggestBillingName(initial.bill_to.name).last_name));
   const [showSettings, setShowSettings] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const draftFormId = useId();
   useEffect(() => {
     if (!showSettings) heading.current?.focus();
   }, [showSettings]);
   const [manual, setManual] = useState(true);
   const [contact, setContact] = useState<"pick" | "save">();
-  const [message, setMessage] = useState<{ text: string; tone: FeedbackTone; errors?: string[] }>();
+  const [message, setMessage] = useState<(FormMessage & {
+    area?: "draft" | "confirmation"; errors?: ValidationErrors;
+  })>();
   const [confirm, setConfirm] = useState<Action>();
   const [recipient, setRecipient] = useState(initial.bill_to.email ?? "");
   const [recovery, setRecovery] = useState<EmailOperation>();
   const [replay, setReplay] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
-  const [conflict, setConflict] = useState<{ changes: Partial<InvoiceFields>; billingName: BillingName; reviewName: boolean }>();
+  const [conflict, setConflict] = useState<{ changes: Partial<InvoiceFields>; billingName: BillingName }>();
   const operation = useInvoiceOperation();
   const changes = changesBetween(editable(invoice), draft);
   const dirty = Object.keys(changes).length > 0;
@@ -111,9 +121,7 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
     setInvoice(saved);
     setDraft(editable(saved));
     if ((saved.bill_to.name ?? "") !== (draft.bill_to.name ?? "")) {
-      const suggested = suggestBillingName(saved.bill_to.name);
-      setBillingName(suggested);
-      setReviewName(Boolean(suggested.last_name));
+      setBillingName(suggestBillingName(saved.bill_to.name));
     }
     setNeedsRefresh(false);
   }
@@ -121,13 +129,24 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
   async function reload(signal: AbortSignal, preserveEdits: boolean) {
     const saved = await invoiceApi(request, organizationId, signal).detail(invoice.id);
     if (signal.aborted) return;
-    if (preserveEdits && saved.status === "draft" && dirty) setConflict({ changes, billingName, reviewName });
+    if (preserveEdits && saved.status === "draft" && dirty) setConflict({ changes, billingName });
     adopt(saved);
   }
 
-  function fail(error: unknown) {
+  function fail(error: unknown, area?: "draft" | "confirmation") {
     if (!onAccessError(error)) {
-      setMessage({ text: errorMessage(error), errors: fieldMessages(error), tone: "error" });
+      const errors = requestFieldErrors(error);
+      if (area === "draft") {
+        const termsField = draft.terms.kind === "net_days" ? "terms.days"
+          : draft.terms.kind === "fixed_date" ? "terms.date" : "terms.kind";
+        const fields = { bill_to: "bill_to.name", discount: "discount.value", tax: "tax.value", terms: termsField };
+        for (const [group, field] of Object.entries(fields)) {
+          if (!errors[group]) continue;
+          errors[field] = [...(errors[field] ?? []), ...errors[group]];
+          delete errors[group];
+        }
+      }
+      setMessage({ text: errorMessage(error), errors, tone: "error", area });
     }
   }
 
@@ -163,6 +182,11 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
     if (action === "email") {
       send = replay && recovery ? recovery : { operation_id: crypto.randomUUID(), recipient: recipient.trim() };
     }
+    const submittedChanges = { ...changes };
+    for (const key of ["discount", "tax"] as const) {
+      const adjustment = submittedChanges[key];
+      if (adjustment && !adjustment.value.trim()) submittedChanges[key] = { ...adjustment, value: "0.00" };
+    }
     void operation.run(async (signal) => {
       const api = invoiceApi(request, organizationId, signal);
       if (action === "delete") {
@@ -180,12 +204,13 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
         if (signal.aborted) return;
         setInvoice({ ...invoice, last_email_attempt: result });
         setRecovery(undefined);
+        if (result.status !== "pending") setMessage({ text: attemptText[result.status], tone: attemptTone[result.status] });
       } else {
         const saved = action === "issue" ? await api.issue(invoice) : action === "void" ? await api.void(invoice)
-          : await api.save(invoice, changes);
+          : await api.save(invoice, submittedChanges);
         if (signal.aborted) return;
         adopt(saved);
-        setMessage({ text: action === "issue" ? "Invoice issued." : action === "void" ? "Invoice voided." : "Draft saved.", tone: "success" });
+        setMessage({ text: action === "issue" ? "Invoice issued." : action === "void" ? "Invoice voided." : "Draft saved.", tone: "success", area: action === "save" ? "draft" : undefined });
       }
       setConfirm(undefined);
     }, async (error, signal) => {
@@ -200,8 +225,10 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
       } else if (action !== "email" && uncertain(error)) {
         await reviewLatest("That change could not be confirmed. Review the saved invoice before trying again.", signal);
       } else {
-        setConfirm(undefined);
-        fail(error);
+        const area = action === "save" || action === "issue" ? "draft"
+          : action === "email" && requestFieldErrors(error).recipient ? "confirmation" : undefined;
+        if (area !== "confirmation") setConfirm(undefined);
+        fail(error, area);
       }
     });
   }
@@ -210,6 +237,7 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
     setReplay(retrySame);
     if (retrySame && recovery) setRecipient(recovery.recipient);
     else setRecipient(invoice.bill_to.email ?? "");
+    setMessage(undefined);
     setConfirm("email");
   }
 
@@ -222,7 +250,8 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
     <div className="space-y-4">
       <button className={button} type="button" disabled={operation.pending} onClick={() => back()}>Back to invoices</button>
       <h3 className="text-lg font-semibold" tabIndex={-1} ref={heading}>
-        {invoice.status === "draft" ? `Draft invoice · revision ${invoice.revision}` : `Invoice ${invoice.number === null ? "" : invoiceNumber(invoice.number)} · ${invoiceStatuses[invoice.status]}`}
+        {invoice.number === null ? `Draft invoice · revision ${invoice.revision}`
+          : `Invoice ${invoiceNumber(invoice.number)} · ${invoiceStatuses[invoice.status]}`}
       </h3>
       <div className="flex flex-wrap gap-2">
         {canEdit && <button className={button} type="button" disabled={busy || dirty} onClick={() => write("duplicate")}>Duplicate</button>}
@@ -241,49 +270,46 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
         </>}
         {(pendingEmail || needsRefresh) && <button className={button} type="button" disabled={operation.pending}
           onClick={() => void refresh()}>Refresh invoice</button>}
+        {editing && <button className={button} type="submit" form={draftFormId} disabled={busy || !dirty}>Save draft</button>}
+        {editing && canConfigure && <button className={button} type="button" disabled={busy}
+          onClick={() => setShowSettings(true)}>Open Invoicing settings</button>}
+        {editing && permissions.includes("contacts.view") && <button className={button} type="button" disabled={busy}
+          onClick={() => setContact("pick")}>Choose contact</button>}
+        {editing && permissions.includes("contacts.edit") && manual && <button className={button} type="button" disabled={busy}
+          onClick={() => setContact("save")}>Save to Contacts</button>}
+        {editing && !manual && <button className={button} type="button" disabled={busy}
+          onClick={() => setManual(true)}>Use manual billing entry</button>}
       </div>
-      {attempt?.status === "pending" && <p role="status">Last email attempt: {attemptText.pending}</p>}
-      {attempt && attempt.status !== "pending" &&
-        <Feedback tone={attemptTone[attempt.status]}>Last email attempt: {attemptText[attempt.status]}</Feedback>}
-      {confirm && <Confirmation action={confirm} recipient={recipient} setRecipient={setRecipient} pending={operation.pending}
-        mayDuplicate={attempt?.status === "unknown" && !replay} replay={confirm === "email" && replay}
-        confirm={() => write(confirm)} close={() => setConfirm(undefined)} />}
-      {operation.pending && <p role="status">Processing invoice…</p>}
-      {message && <Feedback tone={message.tone}>
-        <p>{message.text}</p>
-        {message.errors && message.errors.length > 0 &&
-          <ul className="list-disc pl-5">{message.errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
-      </Feedback>}
-      {conflict && editing && <div className="space-y-2 rounded border p-3">
-        <p>The form shows the latest saved revision. Review it before restoring your unsaved fields.</p>
-        <button className={button} type="button" disabled={busy} onClick={() => {
-          setDraft({ ...draft, ...conflict.changes });
-          if (conflict.changes.bill_to) {
-            setBillingName(conflict.billingName);
-            setReviewName(conflict.reviewName);
-          }
-          setConflict(undefined);
-        }}>Restore my unsaved fields</button>{" "}
-        <button className={button} type="button" disabled={busy} onClick={() => setConflict(undefined)}>Discard unsaved fields</button>
-      </div>}
-      {editing && dirty && <p>Save your changes to preview the updated PDF or issue the invoice.</p>}
       <InvoicePDF key={`${invoice.id}:${invoice.revision}:${invoice.status}:${dirty}`} invoice={invoice}
         organizationId={organizationId} request={request} disabled={busy || dirty}
         onAccessError={onAccessError} onConflict={() => operation.run(
-          (signal) => reviewLatest("The saved invoice changed. Review it and request the PDF again.", signal), fail,
-        )} />
+          (signal) => reviewLatest("The saved invoice changed. Review it and request the PDF again.", signal), (error) => fail(error),
+        )}>
+        {conflict && editing && <div className="flex flex-wrap gap-2">
+          <button className={button} type="button" disabled={busy} onClick={() => {
+            setDraft({ ...draft, ...conflict.changes });
+            if (conflict.changes.bill_to) setBillingName(conflict.billingName);
+            setConflict(undefined);
+          }}>Restore my unsaved fields</button>
+          <button className={button} type="button" disabled={busy}
+            onClick={() => setConflict(undefined)}>Discard unsaved fields</button>
+        </div>}
+        {operation.pending && <p role="status">Processing invoice…</p>}
+        {message && !message.area &&
+          <Feedback key={message.text} tone={message.tone} dismissible>{message.text}</Feedback>}
+        {conflict && editing && <p>The form shows the latest saved revision. Review it before restoring your unsaved fields.</p>}
+        {attempt && <p className="text-sm">Last email attempt: {attemptText[attempt.status]}</p>}
+        {confirm && <Confirmation action={confirm} recipient={recipient} setRecipient={setRecipient} pending={operation.pending}
+          mayDuplicate={attempt?.status === "unknown" && !replay} replay={confirm === "email" && replay}
+          feedback={message?.area === "confirmation" ? message : undefined}
+          errors={message?.area === "confirmation" ? message.errors : undefined}
+          confirm={() => write(confirm)} close={() => { setMessage(undefined); setConfirm(undefined); }} />}
+        {editing && dirty && <p>Save your changes to preview the updated PDF or issue the invoice.</p>}
+      </InvoicePDF>
       {editing ? <>
-        <div className="flex flex-wrap gap-2">
-          {permissions.includes("contacts.view") && <button className={button} type="button" disabled={busy}
-            onClick={() => setContact("pick")}>Choose contact</button>}
-          {permissions.includes("contacts.edit") && manual && <button className={button} type="button" disabled={busy}
-            onClick={() => setContact("save")}>Save to Contacts</button>}
-          {!manual && <button className={button} type="button" disabled={busy} onClick={() => setManual(true)}>Use manual billing entry</button>}
-        </div>
         {contact === "pick" && <InvoiceContactPicker {...contactProps} close={() => setContact(undefined)} apply={(bill_to, names) => {
           setDraft({ ...draft, bill_to });
           setBillingName(names);
-          setReviewName(false);
           setManual(false);
           setContact(undefined);
         }} />}
@@ -291,19 +317,20 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
           setContact(undefined);
           if (saved) setMessage({ text: "Contact saved.", tone: "success" });
         }} />}
-        <form autoComplete="off" onSubmit={(event) => {
-          event.preventDefault();
-          if (dirty && !busy) write("save");
-        }}>
+        <ValidationForm className="space-y-3" id={draftFormId} autoComplete="off"
+          fieldErrors={message?.area === "draft" ? message.errors : undefined}
+          feedback={message?.area === "draft" ? message : undefined}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (dirty && !busy) write("save");
+          }}>
           <InvoiceComposition invoice={invoice} draft={draft} change={setDraft} dirty={dirty} busy={busy}
-            billingName={billingName} reviewName={reviewName}
+            billingName={billingName}
             changeBillingName={(names) => {
               setBillingName(names);
-              setReviewName(false);
               setDraft({ ...draft, bill_to: { ...draft.bill_to, name: combineBillingName(names) } });
-            }}
-            openGraphicSettings={canConfigure ? () => setShowSettings(true) : undefined} />
-        </form>
+            }} />
+        </ValidationForm>
       </> : <CompositionDetail invoice={invoice} />}
     </div>
   );

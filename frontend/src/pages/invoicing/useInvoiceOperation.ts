@@ -37,16 +37,3 @@ export function errorMessage(error: unknown) {
 export function uncertain(error: unknown) {
   return !(error instanceof ApiError) || (error.status >= 500 && error.body.code !== "invoice_email_unavailable");
 }
-
-export function fieldMessages(error: unknown): string[] {
-  if (!(error instanceof ApiError)) return [];
-  function messages(value: unknown, path: string[]): string[] {
-    if (typeof value === "string") return [`${path.join(" · ")} ${value}`.trim()];
-    if (Array.isArray(value)) return value.flatMap((item, index) => messages(item,
-      typeof item === "object" ? [...path, String(index + 1)] : path));
-    if (value && typeof value === "object") return Object.entries(value).flatMap(([key, item]) =>
-      messages(item, key === "non_field_errors" ? path : [...path, key.replaceAll("_", " ")]));
-    return [];
-  }
-  return messages(error.body.errors, []);
-}

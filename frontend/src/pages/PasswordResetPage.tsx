@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ValidationField, ValidationForm } from "../components/ValidationForm";
 import { Feedback } from "../components/Feedback";
 import type { FormEvent } from "react";
 
@@ -81,18 +82,19 @@ export function PasswordResetPage({ onReset }: Props) {
             <a className="mt-6 inline-block font-medium text-blue-700 underline" href="/login">Return to sign in</a>
           </>
         ) : (
-          <form className="mt-5 space-y-4" onSubmit={submit}>
+          <ValidationForm className="mt-5 space-y-4" onSubmit={submit}
+            fieldErrors={fieldErrors} feedback={error ? { text: error, tone: "error" } : undefined}
+            actions={<div className="flex flex-wrap items-center gap-3">
+              <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={busy} type="submit">{busy ? "Changing…" : "Change password"}</button>
+              <a className="font-medium text-blue-700 underline" href="/">Cancel</a>
+            </div>}>
             <label className="block text-sm font-medium" htmlFor="new-password">New password</label>
-            <PasswordInput aria-describedby={fieldErrors.new_password ? "new-password-errors" : undefined} autoComplete="new-password" id="new-password" name="new_password" required visibilityLabel="Hold to show new password" />
-            {fieldErrors.new_password && <Feedback tone="error" id="new-password-errors"><ul className="list-disc pl-5">{fieldErrors.new_password.map((item) => <li key={item}>{item}</li>)}</ul></Feedback>}
+            <ValidationField><PasswordInput autoComplete="new-password" id="new-password" name="new_password" required visibilityLabel="Hold to show new password" /></ValidationField>
             <label className="block text-sm font-medium" htmlFor="confirm-password">Confirm password</label>
-            <PasswordInput aria-describedby={fieldErrors.confirm_password ? "confirm-password-errors" : undefined} autoComplete="new-password" id="confirm-password" name="confirm_password" required visibilityLabel="Hold to show password confirmation" />
-            {fieldErrors.confirm_password && <Feedback tone="error" id="confirm-password-errors"><ul className="list-disc pl-5">{fieldErrors.confirm_password.map((item) => <li key={item}>{item}</li>)}</ul></Feedback>}
-            <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={busy} type="submit">{busy ? "Changing…" : "Change password"}</button>
-          </form>
+            <ValidationField><PasswordInput autoComplete="new-password" id="confirm-password" name="confirm_password" required visibilityLabel="Hold to show password confirmation" /></ValidationField>
+
+          </ValidationForm>
         )}
-        {!success && <a className="mt-6 inline-block font-medium text-blue-700 underline" href="/">Cancel</a>}
-        {error && <Feedback tone="error" className="mt-4">{error}</Feedback>}
       </section>
     </main>
   );

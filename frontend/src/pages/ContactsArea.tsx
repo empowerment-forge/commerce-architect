@@ -183,7 +183,6 @@ export function ContactsArea({ organizationId, permissions, request, onAuthoriza
   return (
     <div className="min-w-0 space-y-3">
       <h3 className="break-words text-lg font-semibold" tabIndex={-1} ref={heading}>{headingText}</h3>
-      {notice && <Feedback tone={notice.error ? "error" : "success"}>{notice.text}</Feedback>}
       {location.kind === "list" && (
         <>
           <div className="flex flex-wrap items-end gap-2">
@@ -197,6 +196,7 @@ export function ContactsArea({ organizationId, permissions, request, onAuthoriza
               go({ kind: "form" });
             }}>Add contact</button>}
           </div>
+          {notice && <Feedback tone={notice.error ? "error" : "success"}>{notice.text}</Feedback>}
           {list && (
             <>
               {list.results.length > 0 ? (
@@ -234,17 +234,16 @@ export function ContactsArea({ organizationId, permissions, request, onAuthoriza
       </p>}
       {current && !current.data && (
         <>
-          <Feedback tone="error">Contacts could not be loaded.</Feedback>
           <button className={contactButton} type="button" onClick={() => setLocation({ ...location })}>Try again</button>
+          <Feedback tone="error">Contacts could not be loaded.</Feedback>
         </>
       )}
       {contact && (
         <>
-          <ContactDetails contact={contact} />
-          {location.kind === "detail" && !confirm &&
-            <button className={contactButton} type="button" onClick={() => go({ kind: "list" })}>Back to contacts</button>}
           {!confirm && (
             <div className="flex flex-wrap gap-2">
+              {location.kind === "detail" && <button className={contactButton} type="button"
+                onClick={() => go({ kind: "list" })}>Back to contacts</button>}
               {canEdit && <button className={contactButton} type="button" onClick={() => {
                 setDraft(contactDraft(contact));
                 go({ kind: "form", contact });
@@ -267,6 +266,8 @@ export function ContactsArea({ organizationId, permissions, request, onAuthoriza
           )}
           {pending && <p role="status">Deleting contact…</p>}
           {feedback && <Feedback tone="error">{feedback}</Feedback>}
+          {notice && <Feedback tone={notice.error ? "error" : "success"}>{notice.text}</Feedback>}
+          <ContactDetails contact={contact} />
         </>
       )}
       {canEdit && location.kind === "form" && (

@@ -52,7 +52,9 @@ describe("ResendVerificationForm", () => {
     await user.type(screen.getByLabelText("Email address"), "invalid@example");
     await user.click(screen.getByRole("button", { name: "Resend verification email" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Enter a valid email address");
+    await screen.findByText(/Enter a valid email address/);
+    expect(screen.getByLabelText("Email address", { exact: true })).toHaveAccessibleDescription(/Enter a valid email address/);
+    expect(screen.getByLabelText("Email address", { exact: true })).toHaveFocus();
   });
 
   it("keeps the full form collapsed until recovery is requested", async () => {
