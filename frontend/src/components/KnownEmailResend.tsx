@@ -42,13 +42,8 @@ export function KnownEmailResend({ email }: KnownEmailResendProps) {
       <button className="text-sm font-medium text-blue-700 underline disabled:opacity-60" disabled={busy} onClick={resend} type="button">
         {busy ? "Requesting…" : "Didn't receive the email? Resend verification"}
       </button>
-      {(message || error) && (
-        <div className="mt-3">
-          {message && <Feedback tone="success">{message}</Feedback>}
-          {error && <Feedback tone="error">{error}</Feedback>}
-          <button className="mt-2 text-sm font-medium text-slate-600 underline" onClick={dismiss} type="button">Dismiss</button>
-        </div>
-      )}
+      {message && <Feedback tone="success" className="mt-3" onDismiss={dismiss}>{message}</Feedback>}
+      {error && <Feedback tone="error" className="mt-3" onDismiss={dismiss}>{error}</Feedback>}
     </div>
   );
 }

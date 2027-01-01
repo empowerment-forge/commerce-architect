@@ -13,6 +13,7 @@ import {
   destructiveButton, DisableProductCommerceDialog, primaryButton, CapabilityPasswordDialog,
   publicPresentationNotice, secondaryButton,
 } from "./ProductCommerceDialogs";
+import type { PasswordFeedback } from "./ProductCommerceDialogs";
 import type { PasswordCooldown, ProductCommerceProof } from "./productCommerceProof";
 
 const storefrontBlocker = "This organization has no configured public storefront route.";
@@ -78,7 +79,7 @@ export function ProductCommerceCard({
   const [retryIntent, setRetryIntent] = useState<Intent | null>(null);
   const [message, setMessage] = useState<{ text: string; tone: "success" | "error" | "warning" } | null>(null);
   const [passwordPending, setPasswordPending] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<PasswordFeedback | null>(null);
   const requestInFlight = useRef<AbortController | null>(null);
   const pendingIntent = useRef<Intent | null>(null);
   const refreshReason = useRef<RefreshReason | null>(null);
@@ -287,7 +288,7 @@ export function ProductCommerceCard({
           await save(intent, recentProof, signal);
           return;
         }
-        setPasswordError("Password confirmation expired. Confirm your password again.");
+        setPasswordError({ text: "Password confirmation expired. Confirm your password again." });
       } catch (error) {
         if (signal.aborted || authorizationLost(error)) return;
         if (error instanceof ApiError && error.status === 429) {
@@ -296,7 +297,7 @@ export function ProductCommerceCard({
           const fallback = !Number.isSafeInteger(delay);
           onCooldown({ deadline: Date.now() + (fallback ? 60 : delay) * 1000, fallback });
         } else if (error instanceof ApiError && error.status === 400 && error.body.code === "invalid_password") {
-          setPasswordError("Current password is incorrect");
+          setPasswordError({ text: "Current password is incorrect", field: true });
         } else if (error instanceof ApiError && error.status === 400) {
           endIntent();
           await refresh(signal, { feedback: "Password confirmation could not be processed. Choose an action again." });
@@ -305,7 +306,7 @@ export function ProductCommerceCard({
           endIntent();
           onSignInAgain();
         } else {
-          setPasswordError("Password confirmation could not be completed. Try again.");
+          setPasswordError({ text: "Password confirmation could not be completed. Try again." });
         }
       } finally {
         if (!signal.aborted) setPasswordPending(false);
@@ -320,7 +321,6 @@ export function ProductCommerceCard({
       </h4>
       {phase === "loading" && <p role="status">Loading Product Commerce configuration…</p>}
       {phase === "saving" && <p role="status">Saving Product Commerce configuration…</p>}
-      {message && <Feedback tone={message.tone}>{message.text}</Feedback>}
       {phase === "error" && (
         <button
           className={secondaryButton}
@@ -335,20 +335,6 @@ export function ProductCommerceCard({
       )}
       {capability && (
         <>
-          <dl className="space-y-2 text-sm">
-            {[
-              ["Configuration", capability.state.configured ? "Configured" : "Not configured"],
-              ["Capability", capability.state.is_enabled ? "Enabled" : "Disabled"],
-              ["Public presentation", capability.state.is_publicly_shown ? "Shown" : "Hidden"],
-            ].map(([label, value]) => (
-              <div className="grid gap-0.5 sm:grid-cols-[12rem_1fr] sm:gap-3" key={label}>
-                <dt className="font-medium">{label}</dt><dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-          <p className="text-sm">{capability.is_configured_storefront
-            ? "This organization is the configured public storefront." : storefrontBlocker}</p>
-          {capability.is_configured_storefront && <p className="text-sm">{publicPresentationNotice}</p>}
           <div className="space-y-3">
             {retryIntent && (
               <button className={secondaryButton} onClick={(event) => select(event.currentTarget, retryIntent.action, retryIntent)} type="button">
@@ -375,6 +361,23 @@ export function ProductCommerceCard({
           </div>
         </>
       )}
+      {message && <Feedback key={message.text} tone={message.tone} dismissible>{message.text}</Feedback>}
+      {capability && <>
+          <dl className="space-y-2 text-sm">
+            {[
+              ["Configuration", capability.state.configured ? "Configured" : "Not configured"],
+              ["Capability", capability.state.is_enabled ? "Enabled" : "Disabled"],
+              ["Public presentation", capability.state.is_publicly_shown ? "Shown" : "Hidden"],
+            ].map(([label, value]) => (
+              <div className="grid gap-0.5 sm:grid-cols-[12rem_1fr] sm:gap-3" key={label}>
+                <dt className="font-medium">{label}</dt><dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-sm">{capability.is_configured_storefront
+            ? "This organization is the configured public storefront." : storefrontBlocker}</p>
+          {capability.is_configured_storefront && <p className="text-sm">{publicPresentationNotice}</p>}
+      </>}
       {phase === "confirm" && (
         <DisableProductCommerceDialog
           isConfiguredStorefront={capability?.is_configured_storefront === true}

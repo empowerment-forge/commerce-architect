@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { ApiError } from "../../api/client";
 import type { AuthenticatedRequester } from "../../api/client";
 import { Feedback } from "../../components/Feedback";
@@ -8,9 +9,9 @@ import { contactButton as button } from "../ContactForm";
 import { invoiceNumber } from "./invoicePresentation";
 import { errorMessage, useInvoiceOperation } from "./useInvoiceOperation";
 
-export function InvoicePDF({ invoice, organizationId, request, disabled, onAccessError, onConflict }: {
+export function InvoicePDF({ invoice, organizationId, request, disabled, onAccessError, onConflict, children }: {
   invoice: Invoice; organizationId: number; request: AuthenticatedRequester; disabled: boolean;
-  onAccessError: (error: unknown) => boolean; onConflict: () => Promise<void>;
+  onAccessError: (error: unknown) => boolean; onConflict: () => Promise<void>; children?: ReactNode;
 }) {
   const operation = useInvoiceOperation();
   const [preview, setPreview] = useState<{ url: string; print: boolean }>();
@@ -73,8 +74,9 @@ export function InvoicePDF({ invoice, organizationId, request, disabled, onAcces
         {invoice.status === "void" && <button className={button} type="button" disabled={disabled || operation.pending}
           onClick={() => fetchPDF("original")}>Download original historical PDF</button>}
       </div>
+      {children}
       {operation.pending && <p role="status">Retrieving PDF…</p>}
-      {message && <Feedback tone={message.warning ? "warning" : "error"}>{message.text}</Feedback>}
+      {message && <Feedback tone={message.warning ? "warning" : "error"} dismissible>{message.text}</Feedback>}
       {preview && <>
         <div className="flex flex-wrap items-center gap-2">
           <p>{invoice.status === "draft" ? `Draft PDF · saved revision ${invoice.revision}` : `${invoice.status === "void" ? "Void" : "Official"} PDF`}</p>

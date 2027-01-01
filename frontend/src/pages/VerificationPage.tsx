@@ -47,6 +47,9 @@ export function VerificationPage() {
     <main className="mx-auto max-w-xl px-4 py-16">
       <section className="rounded-xl border border-slate-200 bg-white p-8 shadow-sm">
         <h1 className="text-2xl font-bold">Email verification</h1>
+        <a className="mt-4 inline-block font-medium text-blue-700 underline" href="/">
+          Return to sign in
+        </a>
         {state.status === "pending" && <p className="mt-4">Verifying your email…</p>}
         {state.status === "success" && (
           <Feedback className="mt-4" tone="success">
@@ -60,9 +63,6 @@ export function VerificationPage() {
             {state.canResend && <ResendVerificationForm />}
           </>
         )}
-        <a className="mt-6 inline-block font-medium text-blue-700 underline" href="/">
-          Return to sign in
-        </a>
       </section>
     </main>
   );

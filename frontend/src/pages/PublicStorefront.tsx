@@ -65,7 +65,6 @@ export function PublicStorefront({ renderShell }: {
             <p role="status">Loading storefront…</p>
           ) : (
             <>
-              <Feedback tone="error">Unable to load the storefront right now.</Feedback>
               <button
                 className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
                 onClick={() => reload(false)}
@@ -73,6 +72,7 @@ export function PublicStorefront({ renderShell }: {
               >
                 Try again
               </button>
+              <Feedback tone="error">Unable to load the storefront right now.</Feedback>
             </>
           )}
         </main>

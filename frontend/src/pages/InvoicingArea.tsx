@@ -8,7 +8,7 @@ import type { FeedbackTone } from "../components/Feedback";
 import { contactButton as button, contactInput as input } from "./ContactForm";
 import { InvoiceEditor } from "./invoicing/InvoiceEditor";
 import { Field } from "./invoicing/InvoiceFields";
-import { invoiceNumber, invoiceSearch } from "./invoicing/invoicePresentation";
+import { displayDecimal, invoiceNumber, invoiceSearch } from "./invoicing/invoicePresentation";
 import { InvoiceSettingsPanel } from "./invoicing/InvoiceSettingsPanel";
 import { errorMessage, uncertain, useInvoiceOperation } from "./invoicing/useInvoiceOperation";
 
@@ -96,8 +96,8 @@ export function InvoicingArea({ organizationId, request, permissions, onAuthoriz
     <div className="space-y-3">
       <button className={button} type="button" onClick={() => back()}>Back to invoices</button>
       {current === null ? <>
-        <Feedback tone="error">Could not load the invoice.</Feedback>
         <button className={button} type="button" onClick={() => setLocation({ ...location })}>Retry invoice</button>
+        <Feedback tone="error">Could not load the invoice.</Feedback>
       </> : <p role="status">Loading invoice…</p>}
     </div>
   );
@@ -125,11 +125,13 @@ export function InvoicingArea({ organizationId, request, permissions, onAuthoriz
           {Object.entries(invoiceStatuses).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
         </select></Field>
       </form>
-      {notice && <Feedback tone={notice.tone}>{notice.text}</Feedback>}
+      {notice && <Feedback key={notice.text} tone={notice.tone} dismissible>{notice.text}</Feedback>}
       {operation.pending && <p role="status">Creating draft…</p>}
       {current === undefined && <p role="status">Loading invoices…</p>}
-      {current === null && <div><Feedback tone="error">Could not load invoices.</Feedback>
-        <button className={button} type="button" onClick={() => setLocation({ kind: "list" })}>Retry invoices</button></div>}
+      {current === null && <div className="space-y-2">
+        <button className={button} type="button" onClick={() => setLocation({ kind: "list" })}>Retry invoices</button>
+        <Feedback tone="error">Could not load invoices.</Feedback>
+      </div>}
       {page && <>
         {!page.results.length && <p>{filters.query || filters.status || filters.page > 1
           ? "No invoices match this page or filter." : "No invoices yet."}</p>}
@@ -141,7 +143,7 @@ export function InvoicingArea({ organizationId, request, permissions, onAuthoriz
             </button>
             <p className="break-words text-sm text-slate-700">{row.number !== null && `${invoiceStatuses[row.status]} · `}
               {row.invoice_date && `${row.invoice_date} · `}{row.reference_number && `${row.reference_number} · `}
-              {row.currency} {row.total_due}</p>
+              {row.currency} {displayDecimal(row.total_due, 2)}</p>
           </li>)}
         </ul>
         {(page.has_more || filters.page > 1) && <nav className="flex flex-wrap items-center gap-2" aria-label="Invoice pages">

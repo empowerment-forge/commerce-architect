@@ -1,4 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ValidationField, ValidationForm } from "../components/ValidationForm";
 import { Feedback } from "../components/Feedback";
 import type { FormEvent, ReactNode } from "react";
 
@@ -78,18 +79,21 @@ export function DisableProductCommerceDialog({
   );
 }
 
+export type PasswordFeedback = { text: string; field?: boolean };
+
 export function CapabilityPasswordDialog({
   organization, action, pending, error, cooldown, onCancel, onSubmit,
 }: {
   organization: string;
   action: Pick<CommerceAction, "label" | "consequence">;
   pending: boolean;
-  error: string | null;
+  error: PasswordFeedback | null;
   cooldown: PasswordCooldown | null;
   onCancel: () => void;
   onSubmit: (password: string) => void;
 }) {
   const fieldId = useId();
+  const passwordErrors = useMemo(() => error?.field ? { password: [error.text] } : undefined, [error]);
   const field = useRef<HTMLInputElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const [now, setNow] = useState(Date.now);
@@ -107,8 +111,7 @@ export function CapabilityPasswordDialog({
   }, [cooldown]);
   useLayoutEffect(() => {
     if (pending) cancelButton.current?.focus();
-    else if (error) field.current?.focus();
-  }, [error, pending]);
+  }, [pending]);
 
   const seconds = cooldown ? Math.max(0, Math.ceil((cooldown.deadline - now) / 1000)) : 0;
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -124,10 +127,15 @@ export function CapabilityPasswordDialog({
     <CapabilityDialog title="Confirm your password" onCancel={onCancel}>
       <p className="mt-2 break-words font-medium">{organization}</p>
       <p className="mt-2 text-sm"><strong>{action.label}</strong> · {action.consequence}</p>
-      <form className="mt-4 space-y-3" onSubmit={submit}>
+      <ValidationForm className="mt-4 space-y-3" onSubmit={submit}
+        feedback={error && !error.field ? { text: error.text, tone: "error" } : undefined}
+        fieldErrors={passwordErrors} actions={<div className="flex flex-wrap justify-end gap-2">
+          <button className={secondaryButton} onClick={onCancel} ref={cancelButton} type="button">Cancel</button>
+          <button className={primaryButton} disabled={pending || seconds > 0} type="submit">Confirm and continue</button>
+        </div>}>
         <div>
           <label className="mb-1 block text-sm font-medium" htmlFor={fieldId}>Current password</label>
-          <PasswordInput
+          <ValidationField field="password"><PasswordInput
             autoComplete="current-password"
             className="focus-visible:outline-blue-700"
             data-initial-focus
@@ -136,20 +144,16 @@ export function CapabilityPasswordDialog({
             ref={field}
             required
             visibilityLabel="Hold to show current password"
-          />
+          /></ValidationField>
         </div>
-        {error && <Feedback tone="error">{error}</Feedback>}
         {seconds > 0 && (
           <Feedback tone="warning" polite>
             {cooldown?.fallback ? "Too many attempts. Try again in a minute." : `Too many attempts. Try again in ${seconds} seconds.`}
           </Feedback>
         )}
         {pending && <p className="text-sm" role="status">Confirming your password…</p>}
-        <div className="flex flex-wrap justify-end gap-2">
-          <button className={secondaryButton} onClick={onCancel} ref={cancelButton} type="button">Cancel</button>
-          <button className={primaryButton} disabled={pending || seconds > 0} type="submit">Confirm and continue</button>
-        </div>
-      </form>
+
+      </ValidationForm>
     </CapabilityDialog>
   );
 }

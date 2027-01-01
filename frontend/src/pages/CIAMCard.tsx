@@ -8,6 +8,7 @@ import type { AuthenticatedRequester } from "../api/client";
 import { reauthenticateCapability } from "../api/operator";
 import type { OperatorOrganization } from "../types/operator";
 import { CapabilityPasswordDialog, secondaryButton } from "./ProductCommerceDialogs";
+import type { PasswordFeedback } from "./ProductCommerceDialogs";
 import type { PasswordCooldown } from "./productCommerceProof";
 
 type Props = {
@@ -25,7 +26,7 @@ export function CIAMCard({ organization, request, cooldown, onCooldown, onSignIn
   const [action, setAction] = useState<CIAMAction | null>(null);
   const [pending, setPending] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<PasswordFeedback | null>(null);
   const [feedback, setFeedback] = useState<{ tone: "success" | "error" | "warning"; text: string } | null>(null);
   const mutation = useRef<AbortController | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -97,7 +98,7 @@ export function CIAMCard({ organization, request, cooldown, onCooldown, onSignIn
         const fallback = !Number.isSafeInteger(delay);
         onCooldown({ deadline: Date.now() + (fallback ? 60 : delay) * 1000, fallback });
       } else if (error instanceof ApiError && error.body.code === "invalid_password") {
-        setPasswordError("Current password is incorrect.");
+        setPasswordError({ text: "Current password is incorrect.", field: true });
       } else if (error instanceof ApiError && error.body.code === "reauthentication_unavailable") {
         onSignInAgain();
       } else if (error instanceof ApiError && error.body.code === "operator_not_authorized") {
@@ -106,7 +107,7 @@ export function CIAMCard({ organization, request, cooldown, onCooldown, onSignIn
         setFeedback({ tone: "error", text: "Operator authorization failed." });
         refresh();
       } else {
-        setPasswordError("Password confirmation could not be completed. Try again.");
+        setPasswordError({ text: "Password confirmation could not be completed. Try again." });
       }
     } finally {
       if (!signal.aborted) {
@@ -122,16 +123,12 @@ export function CIAMCard({ organization, request, cooldown, onCooldown, onSignIn
       <h4 className="text-base font-semibold focus-visible:outline-blue-700" ref={heading} tabIndex={-1}>
         Customer Identity and Access Management (CIAM)
       </h4>
-      {feedback && <Feedback tone={feedback.tone}>{feedback.text}</Feedback>}
-      {saving && <p role="status">Saving CIAM configuration…</p>}
       {loadError ? (
         <>
-          <Feedback tone="error">CIAM configuration could not be loaded.</Feedback>
           <button className={secondaryButton} onClick={refresh} type="button">Retry CIAM configuration</button>
         </>
       ) : configuration ? (
         <>
-          <p className="text-sm">Customer accounts: {configuration.enabled ? "Enabled" : "Disabled"}</p>
           {canManage && configuration.action && (
             <button
               className={secondaryButton}
@@ -149,6 +146,10 @@ export function CIAMCard({ organization, request, cooldown, onCooldown, onSignIn
           )}
         </>
       ) : <p role="status">Loading CIAM configuration…</p>}
+      {loadError && <Feedback tone="error">CIAM configuration could not be loaded.</Feedback>}
+      {feedback && <Feedback key={feedback.text} tone={feedback.tone} dismissible>{feedback.text}</Feedback>}
+      {saving && <p role="status">Saving CIAM configuration…</p>}
+      {configuration && !loadError && <p className="text-sm">Customer accounts: {configuration.enabled ? "Enabled" : "Disabled"}</p>}
       {action && (
         <CapabilityPasswordDialog
           action={action}
