@@ -153,10 +153,10 @@ def test_example_pdf_history_and_second_rate(scope):
     pages = pdf_pages(stored)
     assert len(pages) == 1
     text = normalize("NFKC", pages[0].extract_text())
-    for label in ("Taxable", "Taxable subtotal", "Discounted taxable subtotal", "First destination", "7.00%", "$953.50"):
+    for label in ("Taxable", "Taxable net subtotal", "Tax calculation", "First destination", "7.00%", "$953.50"):
         assert label in text
     assert re.search(r"Description\s+Taxable\s+Quantity", text)
-    assert len(re.findall(r"(?<![\w-])Taxable(?! subtotal)", text)) == 1
+    assert len(re.findall(r"(?<![\w-])Taxable(?! net subtotal)", text)) == 1
     assert text.count("✓") == 2
     assert text.count("–") == 1
     assert "Thank you for your business." in text and "Pay by bank transfer." in text

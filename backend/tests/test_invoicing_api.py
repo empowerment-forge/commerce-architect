@@ -396,8 +396,9 @@ def test_five_line_branded_pdf_fits_with_top_aligned_wrapping_header(scope):
         assert all(label in text for label in (
             "Alex Morgan", "Invoice date: 2028-02-28", "Reference: PO-591", "Terms: Net 30 days",
             "Due date: 2028-03-29", "Description", "Taxable", "Quantity", "Unit price", "Amount", *descriptions,
-            "Subtotal", "Discount (percentage, 10.00%)", "Discounted subtotal", "Taxable subtotal",
-            "Non-taxable subtotal", "Discount allocated to taxable lines", "Discounted taxable subtotal",
+            "Invoice subtotal", "Subtotal", "Invoice-wide discount (10.00%)", "Discounted subtotal",
+            "Tax calculation", "Taxable net subtotal", "Taxable portion of invoice-wide discount",
+            "Taxable amount after discounts", "Amount due",
             "Tax (Custom rate, 7.00%)", "Total due (USD)", "$468.90", "Thank you for your business.",
             "Pay by bank transfer.",
         ))
@@ -540,6 +541,7 @@ def test_pre_enhancement_pdf_retains_original_presentation_and_bytes(scope, deli
     canvas = Canvas(legacy)
     canvas.setTitle("Invoice")
     canvas.drawString(50, 700, "Invoice number: 1")
+    canvas.drawString(50, 680, "Discount allocated to taxable lines")
     canvas.save()
     original = legacy.getvalue()
 
@@ -560,6 +562,7 @@ def test_pre_enhancement_pdf_retains_original_presentation_and_bytes(scope, deli
     void_pdf = PdfReader(BytesIO(client.get(url + "pdf/").content))
     assert void_pdf.pdf_header == "%PDF-1.4"
     assert "Invoice number: 1" in void_pdf.pages[0].extract_text()
+    assert "Discount allocated to taxable lines" in void_pdf.pages[0].extract_text()
     assert_watermark(void_pdf.pages[0], "VOID")
     assert client.get(url + "pdf/original/").content == original
     assert bytes(IssuedPDF.objects.get().content) == original

@@ -1,3 +1,5 @@
+from unicodedata import normalize
+
 import pytest
 
 from tests.test_invoicing_api import BASIC, assert_watermark, create, issue, pdf_pages, root, send_json
@@ -57,8 +59,8 @@ def test_line_discount_example_through_issue_and_duplication(scope):
         assert len(pages) == 1
         text = " ".join(pages[0].extract_text().split())
         assert text.index("Taxable") < text.index("Discount") < text.index("Quantity")
-        assert "CAT6 connectors ✓ 5% 10 $10.00 $95.00" in text
-        assert "Labor – – 1 $600.00 $600.00" in text
+        assert "CAT6 connectors ✓ 5% 10 $10.00 $100.00 $95.00" in text
+        assert "Labor – – 1 $600.00 $600.00 $600.00" in text
         for label in ("Gross subtotal", "Total line discounts", "Invoice-wide discount", "Taxable net subtotal"):
             assert label in text
         assert "$631.49" in text
@@ -93,7 +95,10 @@ def test_replacement_guards_and_atomic_failures(scope):
     }, 200, "patch")
     assert (cleared["net_subtotal"], cleared["line_discount_total"]) == ("700.00", "0.00")
     no_discount_pdf = pdf_pages(client.get(url + "pdf/draft/?revision=3").content)[0].extract_text()
-    assert "Taxable Quantity" in " ".join(no_discount_pdf.split()) and "Total line discounts" not in no_discount_pdf
+    text = " ".join(no_discount_pdf.split())
+    assert "Description Taxable Quantity Unit price Amount" in text
+    assert "CAT6 connectors ✓ 10 $10.00 $100.00" in text
+    assert "Total line discounts" not in text and "Invoice-wide discount" not in text
     restored = send_json(client, url, {"revision": 3, "lines": [CONNECTORS, LABOR]}, 200, "patch")
     empty = send_json(client, url, {"revision": restored["revision"], "lines": []}, 200, "patch")
     assert empty["lines"] == [] and empty["net_subtotal"] == "0.00"
@@ -166,7 +171,64 @@ def test_discount_pdf_repeats_columns_and_retains_all_items(scope):
         assert_watermark(page, "DRAFT")
         text = " ".join(page.extract_text().split())
         if "Description Taxable" in text:
-            assert "Description Taxable Discount Quantity Unit price Amount" in text
-            assert "$10.00 10 $10.00 $90.00" in text
+            assert "Description Taxable Discount Quantity Unit price Total Amount" in text
+            assert "$10.00 10 $10.00 $100.00 $90.00" in text
     assert " ".join(all_text.split()).count("Description Taxable Discount") > 1
     assert "$9,000.00" in all_text
+
+    summary = " ".join(all_text.split())
+    for heading in ("Invoice subtotal", "Tax calculation", "Amount due"):
+        assert summary.count(heading) == 1
+    assert summary.index("Invoice subtotal") < summary.index("Tax calculation") < summary.index("Amount due")
+
+
+def test_review_example_pdf_presents_three_reconciling_sections(scope):
+    org, client = scope
+    url, draft = create(client, org, {
+        **BASIC,
+        "lines": [
+            dict(CONNECTORS, quantity="10", unit_price="200.00", discount={"mode": "percentage", "value": "5.00"}),
+            dict(CONNECTORS, description="Patch panel", quantity="1", unit_price="110.00",
+                 discount={"mode": "fixed", "value": "10.00"}),
+            dict(LABOR, unit_price="1440.00", discount={"mode": "fixed", "value": "110.00"}),
+            dict(CONNECTORS, unit_price="0.00", description="Included setup", discount=ZERO_DISCOUNT),
+        ],
+        "discount": {"mode": "percentage", "value": "5.00"},
+        "tax": {"mode": "percentage", "value": "7.00"},
+    })
+    assert (draft["subtotal"], draft["net_subtotal"], draft["nontaxable_net_subtotal"]) == (
+        "3550.00", "3330.00", "1330.00",
+    )
+    assert draft["taxable_discount"] == "100.00"
+    page, = pdf_pages(client.get(url + "pdf/draft/?revision=1").content)
+    text = " ".join(normalize("NFKC", page.extract_text()).split())
+    assert "Description Taxable Discount Quantity Unit price Total Amount" in text
+    assert "CAT6 connectors ✓ 5% 10 $200.00 $2,000.00 $1,900.00" in text
+    assert "Labor – $110.00 1 $1,440.00 $1,440.00 $1,330.00" in text
+    assert "Included setup ✓ – 10 $0.00 $0.00 $0.00" in text
+    assert (
+        "Invoice subtotal Gross subtotal $3,550.00 Total line discounts -$220.00 Net subtotal $3,330.00 "
+        "Invoice-wide discount (5.00%) -$166.50 Discounted subtotal $3,163.50 "
+        "Tax calculation Taxable net subtotal $2,000.00 Taxable portion of invoice-wide discount -$100.00 "
+        "Taxable amount after discounts $1,900.00 Tax (Custom rate, 7.00%) $133.00 "
+        "Amount due Total due (USD) $3,296.50"
+    ) in text
+
+
+def test_pdf_keeps_maximum_width_amounts_on_one_line_with_fixed_tax(scope):
+    org, client = scope
+    url, draft = create(client, org, {
+        **BASIC,
+        "lines": [dict(CONNECTORS, description="Goods", quantity="1", unit_price="999999999999.99",
+                       discount={"mode": "fixed", "value": "499999999999.99"})],
+        "discount": {"mode": "fixed", "value": "25.00"},
+        "tax": {"mode": "fixed", "value": "7.00"},
+    })
+    assert draft["total_due"] == "499999999982.00"
+    page, = pdf_pages(client.get(url + "pdf/draft/?revision=1").content)
+    text = " ".join(normalize("NFKC", page.extract_text()).split())
+    assert (
+        "Goods ✓ $499,999,999,999.99 1 $999,999,999,999.99 $999,999,999,999.99 $500,000,000,000.00"
+    ) in text
+    assert "Invoice-wide discount -$25.00" in text
+    assert "Tax calculation Tax (manual fixed override, $7.00) $7.00 Amount due" in text

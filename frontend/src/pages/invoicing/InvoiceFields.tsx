@@ -141,38 +141,70 @@ function TaxFields({ invoice, draft, change, listing }: {
   </div>;
 }
 
+const monetaryValue = "whitespace-nowrap text-right tabular-nums";
+
+function deduction(value: string) {
+  return `${value === "0.00" ? "" : "-"}${invoiceMoney(value)}`;
+}
+
 export function Totals({ invoice }: { invoice: Invoice }) {
   const hasLineDiscounts = invoice.lines.some((line) => line.discount.value !== "0.00");
-  return <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 rounded bg-slate-50 p-3 text-sm">
-    <dt>{hasLineDiscounts ? "Gross subtotal" : "Subtotal"}</dt><dd>{invoiceMoney(invoice.subtotal)}</dd>
-    {hasLineDiscounts && <>
-      <dt>Total line discounts</dt><dd>{invoiceMoney(invoice.line_discount_total)}</dd>
-      <dt>Net subtotal</dt><dd>{invoiceMoney(invoice.net_subtotal)}</dd>
-    </>}
-    <dt>{hasLineDiscounts ? "Invoice-wide discount" : "Applied discount"} ({invoice.discount.mode === "fixed" ? invoiceMoney(invoice.discount.value) : `${displayDecimal(invoice.discount.value, 2)}%`})</dt>
-    <dd>{invoiceMoney(invoice.discount.amount)}</dd>
-    <dt>Discounted subtotal</dt><dd>{invoiceMoney(invoice.discounted_subtotal)}</dd>
-    {invoice.taxable_subtotal != null && <>
-      <dt>Taxable subtotal</dt><dd>{invoiceMoney(invoice.taxable_subtotal)}</dd>
-      <dt>Non-taxable subtotal</dt><dd>{invoiceMoney(invoice.nontaxable_subtotal!)}</dd>
-      {hasLineDiscounts && <>
-        <dt>Taxable net subtotal</dt><dd>{invoiceMoney(invoice.taxable_net_subtotal!)}</dd>
-        <dt>Non-taxable net subtotal</dt><dd>{invoiceMoney(invoice.nontaxable_net_subtotal!)}</dd>
-      </>}
-      <dt>Discount allocated to taxable lines</dt><dd>{invoiceMoney(invoice.taxable_discount!)}</dd>
-      <dt>Discounted taxable subtotal</dt><dd>{invoiceMoney(invoice.discounted_taxable_subtotal!)}</dd>
-    </>}
-    <dt className="break-words">Applied tax ({invoice.tax.mode === "fixed" ? `manual fixed override, ${invoiceMoney(invoice.tax.value)}`
-      : `${invoice.tax_profile?.name ?? "Custom rate"}, ${displayDecimal(invoice.tax.value, 2)}%`})</dt>
-    <dd>{invoiceMoney(invoice.tax.amount)}</dd>
-    <dt className="font-semibold">Total due (USD)</dt><dd className="font-semibold">{invoiceMoney(invoice.total_due)}</dd>
-  </dl>;
+  const hasInvoiceDiscount = invoice.discount.amount !== "0.00";
+  const subtotal = [[hasLineDiscounts ? "Gross subtotal" : "Subtotal", invoiceMoney(invoice.subtotal)]];
+  if (hasLineDiscounts) {
+    subtotal.push(
+      ["Total line discounts", deduction(invoice.line_discount_total)],
+      ["Net subtotal", invoiceMoney(invoice.net_subtotal)],
+    );
+  }
+  if (hasInvoiceDiscount) {
+    const rate = invoice.discount.mode === "percentage" ? ` (${displayDecimal(invoice.discount.value, 2)}%)` : "";
+    subtotal.push(
+      [`Invoice-wide discount${rate}`, deduction(invoice.discount.amount)],
+      ["Discounted subtotal", invoiceMoney(invoice.discounted_subtotal)],
+    );
+  }
+
+  const tax = [];
+  if (invoice.tax.mode === "fixed") {
+    tax.push([`Tax (manual fixed override, ${invoiceMoney(invoice.tax.value)})`, invoiceMoney(invoice.tax.amount)]);
+  } else {
+    if (invoice.taxable_net_subtotal != null) {
+      tax.push(["Taxable net subtotal", invoiceMoney(invoice.taxable_net_subtotal)]);
+      if (hasInvoiceDiscount) {
+        tax.push(
+          ["Taxable portion of invoice-wide discount", deduction(invoice.taxable_discount!)],
+          ["Taxable amount after discounts", invoiceMoney(invoice.discounted_taxable_subtotal!)],
+        );
+      }
+    }
+    const rateName = invoice.tax_profile?.name ?? "Custom rate";
+    tax.push([`Tax (${rateName}, ${displayDecimal(invoice.tax.value, 2)}%)`, invoiceMoney(invoice.tax.amount)]);
+  }
+
+  const sections = [
+    { title: "Invoice subtotal", rows: subtotal },
+    { title: "Tax calculation", rows: tax },
+    { title: "Amount due", rows: [[`Total due (${invoice.currency})`, invoiceMoney(invoice.total_due)]], emphasized: true },
+  ];
+  return <div className="space-y-2 rounded bg-slate-50 p-3 text-sm">
+    {sections.map(({ title, rows, emphasized }, index) =>
+      <section key={title} className={index ? "border-t border-slate-300 pt-2" : undefined}>
+        <h4 className="mb-1 font-semibold">{title}</h4>
+        <dl className={`grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 ${emphasized ? "font-bold" : ""}`}>
+          {rows.map(([label, value]) => <div key={label} className="contents">
+            <dt className="break-words">{label}</dt>
+            <dd className={monetaryValue}>{value}</dd>
+          </div>)}
+        </dl>
+      </section>)}
+  </div>;
 }
 
 function LineAmounts({ line }: { line: Invoice["lines"][number] }) {
   const applied = line.discount.value !== "0.00";
   return <p className="text-sm">
-    {applied && <>Line discount: {line.discount.mode === "percentage" && `${displayDecimal(line.discount.value, 2)}% · `}{invoiceMoney(line.discount.amount)} · </>}
+    {applied && <>Line discount: {line.discount.mode === "percentage" && `${displayDecimal(line.discount.value, 2)}% · `}{deduction(line.discount.amount)} · </>}
     Net amount: {invoiceMoney(line.net_extended_amount)}
   </p>;
 }
@@ -279,6 +311,38 @@ export function InvoiceComposition({
   );
 }
 
+function InvoiceLineTable({ lines }: { lines: Invoice["lines"] }) {
+  const hasLineDiscounts = lines.some((line) => line.discount.value !== "0.00");
+  const headings = ["Description", "Taxability", "Quantity", "Unit price",
+    ...(hasLineDiscounts ? ["Gross total", "Line discount", "Net amount"] : ["Amount"])];
+  return <div className="overflow-x-auto rounded border" tabIndex={0} role="region" aria-label="Line items">
+    <table className="w-full text-sm">
+      <thead className="bg-slate-50">
+        <tr>{headings.map((heading, index) =>
+          <th key={heading} scope="col" className={`p-2 ${index < 2 ? "text-left" : monetaryValue}`}>{heading}</th>)}</tr>
+      </thead>
+      <tbody>
+        {lines.map((line, index) => <tr key={index} className="border-t align-top">
+          <th scope="row" className="min-w-28 p-2 text-left font-normal [overflow-wrap:anywhere]">{line.description}</th>
+          <td className="p-2">{line.taxable == null ? "—" : line.taxable ? "Taxable" : "Non-taxable"}</td>
+          <td className={`p-2 ${monetaryValue}`}>{displayDecimal(line.quantity, 0)}</td>
+          <td className={`p-2 ${monetaryValue}`}>{invoiceMoney(line.unit_price)}</td>
+          {hasLineDiscounts && <>
+            <td className={`p-2 ${monetaryValue}`}>{invoiceMoney(line.extended_amount)}</td>
+            <td className={`p-2 ${monetaryValue}`}>
+              {line.discount.value === "0.00" ? "—" : <>
+                {line.discount.mode === "percentage" && <div>{displayDecimal(line.discount.value, 2)}%</div>}
+                {deduction(line.discount.amount)}
+              </>}
+            </td>
+          </>}
+          <td className={`p-2 ${monetaryValue}`}>{invoiceMoney(line.net_extended_amount)}</td>
+        </tr>)}
+      </tbody>
+    </table>
+  </div>;
+}
+
 export function CompositionDetail({ invoice }: { invoice: Invoice }) {
   const party = (title: string, value: BillTo & Letterhead) =>
     <div className="min-w-0 space-y-1 break-words">
@@ -297,14 +361,7 @@ export function CompositionDetail({ invoice }: { invoice: Invoice }) {
           ? `Net ${invoice.terms.days} days` : termsNames[invoice.terms.kind]}</dd>
         {invoice.reference_number && <><dt>Reference</dt><dd className="break-words">{invoice.reference_number}</dd></>}
       </dl>
-      <ul className="space-y-2">
-        {invoice.lines.map((line, index) => <li key={index} className="break-words rounded border p-2">
-          <p>{line.description}</p>
-          <p className="text-sm">{displayDecimal(line.quantity, 0)} × {invoiceMoney(line.unit_price)} = {invoiceMoney(line.extended_amount)}</p>
-          <LineAmounts line={line} />
-          {line.taxable != null && <p className="text-sm">{line.taxable ? "Taxable" : "Non-taxable"}</p>}
-        </li>)}
-      </ul>
+      {invoice.lines.length > 0 && <InvoiceLineTable lines={invoice.lines} />}
       <Totals invoice={invoice} />
       {invoice.notes && <div><h4 className="font-medium">Notes</h4><p className="whitespace-pre-wrap break-words">{invoice.notes}</p></div>}
       {invoice.payment_instructions && <div><h4 className="font-medium">Payment instructions</h4>
