@@ -61,6 +61,7 @@ MANIFEST_FIELDS = (
 FILE_DESCRIPTOR_FIELDS = ("path", "sha256", "size_bytes", "media_type")
 
 SKU_PATTERN = re.compile(r"[A-Z0-9][A-Z0-9._-]{0,63}\Z")
+PRICE_PATTERN = re.compile(r"(?:0|[1-9][0-9]{0,7})\.[0-9]{2}")
 UUID4_PATTERN = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z"
 )
@@ -216,7 +217,7 @@ def _validate_product(value: Any, index: int) -> str:
     if len(description.encode("utf-8")) > MAX_DESCRIPTION_UTF8_BYTES:
         _fail(f"{path}.description", "must be at most 1 MiB in UTF-8")
     price = _string(product["price"], f"{path}.price")
-    if not re.fullmatch(r"(?:0|[1-9][0-9]{0,7})\.[0-9]{2}", price):
+    if not PRICE_PATTERN.fullmatch(price):
         _fail(f"{path}.price", "must be a canonical unsigned USD decimal")
     try:
         decimal_price = Decimal(price)

@@ -20,6 +20,8 @@ ALLOWED_AUDIT_ACTIONS = frozenset(
         "organization.membership.revoked",
         "organization.settings.updated",
         "product_commerce.configuration.updated",
+        "product_commerce.product.created",
+        "product_commerce.product.updated",
         "ciam.configuration.updated",
         "contacts.contact.created",
         "contacts.contact.updated",
@@ -45,6 +47,7 @@ ALLOWED_AUDIT_TARGET_TYPES = frozenset(
         "organization_membership",
         "organization_settings",
         "product_commerce_configuration",
+        "product",
         "ciam_configuration",
         "contact",
         "invoice",
@@ -114,6 +117,11 @@ def append_audit_event(
         raise ValueError("Audit state must be an object.")
     if target_type == "contact" and (before_state or after_state or reason):
         raise ValueError("Contact audit events cannot contain state or a reason.")
+    if target_type == "product" and (
+        reason or any(key != "is_active" or type(value) is not bool
+                      for state in (before_state, after_state) for key, value in state.items())
+    ):
+        raise ValueError("Product audit events can contain only active status metadata.")
     if target_type in {"invoice", "invoice_settings", "invoice_tax_profile"}:
         safe_keys = {"status", "revision", "number", "source_id", "attempt_id"} if target_type == "invoice" else set()
         if reason or before_state.keys() - safe_keys or after_state.keys() - safe_keys:

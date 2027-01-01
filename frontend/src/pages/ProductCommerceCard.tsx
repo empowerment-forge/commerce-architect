@@ -53,6 +53,7 @@ type Props = {
   onCooldown: (cooldown: PasswordCooldown) => void;
   onAuthorizationLost: () => void;
   onSignInAgain: () => void;
+  onTransitionSaved?: () => void;
   accessDenied: boolean;
 };
 
@@ -71,7 +72,7 @@ function actionAvailability(actions: CommerceAction[]) {
 }
 
 export function ProductCommerceCard({
-  organization, request, proof, cooldown, onCooldown, onAuthorizationLost, onSignInAgain, accessDenied,
+  organization, request, proof, cooldown, onCooldown, onAuthorizationLost, onSignInAgain, onTransitionSaved, accessDenied,
 }: Props) {
   const [phase, setPhase] = useState<Phase>("loading");
   const [capability, setCapability] = useState<CommerceCapability | null>(null);
@@ -241,6 +242,7 @@ export function ProductCommerceCard({
     }
     if (signal.aborted) return;
     endIntent();
+    onTransitionSaved?.();
     await refresh(signal, { saved: result });
   }
 

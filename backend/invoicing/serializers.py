@@ -3,7 +3,8 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from contacts.serializers import Choice, Email, PAGE_MAX, Page, StrictFields, Text
+from contacts.serializers import Choice, Email
+from organizations.operator_serializers import PAGE_MAX, StrictFields, StrictInteger, Text
 
 from .models import MAX_MONEY, MAX_NUMBER, Mode, Status
 
@@ -52,7 +53,7 @@ class BillTo(Party):
 
 class Terms(StrictFields):
     kind = Choice(choices=["due_on_receipt", "net_days", "fixed_date"])
-    days = Page(min_value=1, max_value=3650, required=False)
+    days = StrictInteger(min_value=1, max_value=3650, required=False)
     date = serializers.DateField(required=False, allow_null=True)
 
     def validate(self, data):
@@ -132,7 +133,7 @@ class InvoiceInput(StrictFields):
 
 
 class RevisionInput(StrictFields):
-    revision = Page(min_value=1, max_value=PAGE_MAX)
+    revision = StrictInteger(min_value=1, max_value=PAGE_MAX)
 
 
 class DraftUpdate(InvoiceInput, RevisionInput):
@@ -145,7 +146,7 @@ class DraftUpdate(InvoiceInput, RevisionInput):
 
 
 class ListInput(StrictFields):
-    page = Page(min_value=1, max_value=PAGE_MAX, default=1)
+    page = StrictInteger(min_value=1, max_value=PAGE_MAX, default=1)
     status = Choice(choices=Status.choices, required=False)
 
 
@@ -155,7 +156,7 @@ class SearchInput(ListInput):
 
 class SettingsInput(StrictFields):
     letterhead = Letterhead(required=False)
-    starting_number = Page(min_value=1, max_value=MAX_NUMBER, required=False)
+    starting_number = StrictInteger(min_value=1, max_value=MAX_NUMBER, required=False)
     default_line_taxable = Boolean(required=False)
     default_tax_profile_id = OperationId(required=False, allow_null=True)
 
@@ -166,7 +167,7 @@ class SettingsInput(StrictFields):
 
 
 class TaxRateList(StrictFields):
-    page = Page(min_value=1, max_value=PAGE_MAX, default=1)
+    page = StrictInteger(min_value=1, max_value=PAGE_MAX, default=1)
     scope = Choice(choices=["active", "all"], default="active")
 
 

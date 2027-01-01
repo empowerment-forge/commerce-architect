@@ -1,10 +1,8 @@
 import logging
-import re
 
 from django.core.exceptions import RequestDataTooBig
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_control
-from django.views.decorators.debug import sensitive_variables
 from rest_framework import exceptions
 from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
@@ -14,10 +12,12 @@ from rest_framework.views import APIView
 
 from organizations.authorization import OperatorAuthorizationDenied
 from organizations.capability_views import CapabilityNegotiation
+from organizations.operator_requests import list_page, require_empty_request, validated_body
+from organizations.operator_serializers import SearchInput
 from organizations.permissions import CONTACTS_DELETE, CONTACTS_EDIT
 
 from . import services
-from .serializers import PAGE_MAX, ContactDetail, ContactInput, ContactSummary, SearchInput
+from .serializers import ContactDetail, ContactInput, ContactSummary
 
 
 logger = logging.getLogger(__name__)
@@ -36,22 +36,6 @@ ERRORS = {
 def error_body(status):
     code, detail = ERRORS[status]
     return {"code": code, "detail": detail}
-
-
-def require_empty_request(request):
-    if request.query_params or request.body:
-        raise exceptions.ParseError()
-
-
-@sensitive_variables()
-def validated_body(request, serializer_class):
-    if request.query_params:
-        raise exceptions.ParseError()
-    if request.content_type.partition(";")[0].strip().lower() != "application/json":
-        raise exceptions.UnsupportedMediaType(request.content_type)
-    serializer = serializer_class(data=request.data)
-    serializer.is_valid(raise_exception=True)
-    return serializer.validated_data
 
 
 def page_response(context, page, query=""):
@@ -100,12 +84,7 @@ class ContactListView(ContactsView):
         return {"permission": CONTACTS_EDIT} if request.method == "POST" else {}
 
     def get(self, request, organization_id):
-        params = request.query_params
-        pages = params.getlist("page", ["1"])
-        if request.body or params.keys() - {"page"} or len(pages) != 1:
-            raise exceptions.ParseError()
-        if not re.fullmatch(r"[0-9]{1,10}", pages[0]) or not 1 <= (page := int(pages[0])) <= PAGE_MAX:
-            raise exceptions.ValidationError({"page": ["Enter a valid page number."]})
+        page = list_page(request)
         return page_response(self.context, page)
 
     def post(self, request, organization_id):

@@ -1,28 +1,9 @@
 from rest_framework import serializers
 
+from organizations.operator_serializers import StrictFields, Text
+
 from .models import Contact, ContactAddress, ContactEmail, ContactPhone
 from .services import PHONE_FORMAT, phone_digits
-
-
-PAGE_MAX = 2_147_483_647
-
-
-class StrictFields(serializers.Serializer):
-    def to_internal_value(self, data):
-        if isinstance(data, dict) and data.keys() - self.fields.keys():
-            raise serializers.ValidationError({"non_field_errors": ["Unexpected fields."]})
-        return super().to_internal_value(data)
-
-
-class Text(serializers.CharField):
-    def to_internal_value(self, data):
-        if not isinstance(data, str):
-            self.fail("invalid")
-        try:
-            data.encode("utf-8")
-        except UnicodeEncodeError:
-            self.fail("invalid")
-        return super().to_internal_value(data)
 
 
 class Email(Text, serializers.EmailField):
@@ -72,18 +53,6 @@ class ContactInput(StrictFields):
     phone_numbers = PhoneEntry(many=True, max_length=20, required=False)
     email_addresses = EmailEntry(many=True, max_length=20, required=False)
     postal_addresses = AddressEntry(many=True, max_length=20, required=False)
-
-
-class Page(serializers.IntegerField):
-    def to_internal_value(self, data):
-        if type(data) is not int:
-            self.fail("invalid")
-        return super().to_internal_value(data)
-
-
-class SearchInput(StrictFields):
-    query = Text(allow_blank=True, max_length=255)
-    page = Page(min_value=1, max_value=PAGE_MAX, default=1)
 
 
 class ContactSummary(serializers.ModelSerializer):
