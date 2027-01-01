@@ -100,6 +100,11 @@ class Invoice(models.Model):
     payment_instructions = models.TextField(blank=True, max_length=2000)
     currency = models.CharField(max_length=3, default="USD", editable=False)
     subtotal = money()
+    line_discount_total = models.DecimalField(max_digits=14, decimal_places=2, default=ZERO, db_default=ZERO)
+    # Null net amounts identify pre-INV-03 rows and fall back to the stored gross amounts.
+    net_subtotal = models.DecimalField(max_digits=14, decimal_places=2, null=True)
+    taxable_net_subtotal = models.DecimalField(max_digits=14, decimal_places=2, null=True)
+    nontaxable_net_subtotal = models.DecimalField(max_digits=14, decimal_places=2, null=True)
     discounted_subtotal = money()
     discount_mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.PERCENTAGE)
     discount_value = adjustment_value()
@@ -152,6 +157,12 @@ class InvoiceLine(models.Model):
     quantity = models.DecimalField(max_digits=9, decimal_places=3)
     unit_price = money()
     extended_amount = money()
+    discount_mode = models.CharField(
+        max_length=10, choices=Mode.choices, default=Mode.PERCENTAGE, db_default=Mode.PERCENTAGE,
+    )
+    discount_value = models.DecimalField(max_digits=14, decimal_places=2, default=ZERO, db_default=ZERO)
+    discount_amount = models.DecimalField(max_digits=14, decimal_places=2, default=ZERO, db_default=ZERO)
+    net_extended_amount = models.DecimalField(max_digits=14, decimal_places=2, null=True)
     taxable = models.BooleanField(null=True)
 
     class Meta:

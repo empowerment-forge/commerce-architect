@@ -411,7 +411,7 @@ def test_pdf_moves_section_heading_with_its_content(scope, field, label):
     org, client = scope
     content = "Please include the invoice number."
     url, _ = create(client, org, {
-        **BASIC, field: content,
+        **BASIC, field: content, "discount": {"mode": "percentage", "value": "10.00"},
         "lines": [{**BASIC["lines"][0], "taxable": index % 2 == 0} for index in range(23)],
     })
     response = client.get(url + "pdf/draft/?revision=1")

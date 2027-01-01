@@ -10,10 +10,12 @@ const ratesRoute = root + "tax-rates/";
 const contactRoot = "/api/operator/organizations/10/contacts/";
 const staff = ["invoices.view", "invoices.edit", "invoices.send", "contacts.view", "contacts.edit"];
 const admin = [...staff, "invoices.issue", "invoices.void", "invoices.configure"];
+const zeroLineDiscount = { mode: "percentage", value: "0.00" } as const;
 const draft: Invoice = {
   id: "11111111-2222-4333-aaaa-111111111111", revision: 1, status: "draft", number: null,
   invoice_date: "2026-12-30", due_date: "2026-12-30", bill_to_display_name: "Billing name",
   currency: "USD", total_due: "9.48", subtotal: "10.10", discounted_subtotal: "8.84",
+  line_discount_total: "0.00", net_subtotal: "10.10", taxable_net_subtotal: "0.00", nontaxable_net_subtotal: "10.10",
   discount: { mode: "percentage", value: "12.5000", amount: "1.26" },
   tax: { mode: "fixed", value: "0.64", amount: "0.64" },
   tax_profile_id: null, tax_profile: null, taxability_review_required: false,
@@ -21,7 +23,10 @@ const draft: Invoice = {
   bill_to: { name: "Billing name", email: "bill@example.com" }, has_graphic: false,
   letterhead: { business_name: "Business", address: { line1: "First Street", locality: "City", country: "US" } },
   reference_number: "PO-12", terms: { kind: "due_on_receipt" }, notes: "", payment_instructions: "",
-  lines: [{ description: "Labor", quantity: "1.000", unit_price: "10.10", extended_amount: "10.10", taxable: false }],
+  lines: [{
+    description: "Labor", quantity: "1.000", unit_price: "10.10", extended_amount: "10.10", taxable: false,
+    net_extended_amount: "10.10", discount: { ...zeroLineDiscount, amount: "0.00" },
+  }],
   created_at: "2026-12-30T12:00:00Z", updated_at: "2026-12-30T12:00:00Z",
   issued_at: null, voided_at: null, last_email_attempt: null,
 };
@@ -599,6 +604,80 @@ it("focuses the first server-identified draft field and keeps contextual feedbac
   expect(quantity).not.toHaveAttribute("aria-invalid");
 });
 
+it("sends explicit discounts for every replacement line and shows the saved mixed-tax example", async () => {
+  const noDiscount = { ...zeroLineDiscount, amount: "0.00" };
+  const invoice: Invoice = {
+    ...draft,
+    lines: [
+      { ...draft.lines[0], description: "CAT6 connectors", quantity: "10.000", unit_price: "10.00",
+        extended_amount: "100.00", net_extended_amount: "100.00", taxable: true, discount: noDiscount },
+      { ...draft.lines[0], unit_price: "600.00", extended_amount: "600.00", net_extended_amount: "600.00", discount: noDiscount },
+    ],
+    subtotal: "700.00", net_subtotal: "700.00", taxable_subtotal: "100.00", taxable_net_subtotal: "100.00",
+    nontaxable_subtotal: "600.00", nontaxable_net_subtotal: "600.00",
+    discount: { mode: "percentage", value: "10.0000", amount: "70.00" },
+    tax: { mode: "percentage", value: "7.0000", amount: "6.30" },
+    taxable_discount: "10.00", discounted_taxable_subtotal: "90.00", discounted_subtotal: "630.00", total_due: "636.30",
+  };
+  const saved: Invoice = {
+    ...invoice, revision: 2,
+    lines: [
+      { ...invoice.lines[0], discount: { mode: "percentage", value: "5.00", amount: "5.00" }, net_extended_amount: "95.00" },
+      invoice.lines[1],
+    ],
+    line_discount_total: "5.00", net_subtotal: "695.00", taxable_net_subtotal: "95.00",
+    discount: { ...invoice.discount, amount: "69.50" },
+    taxable_discount: "9.50", discounted_taxable_subtotal: "85.50",
+    discounted_subtotal: "625.50", tax: { ...invoice.tax, amount: "5.99" }, total_due: "631.49",
+  };
+  const { user, request } = setup(invoice, (path, options) => {
+    if (path !== url || options?.method !== "PATCH") return;
+    if ((options.body as { lines: Invoice["lines"] }).lines[0].discount.value === "101.00") {
+      throw apiError(400, "invalid_request", "The request is invalid.", {
+        lines: [{ discount: { value: ["A percentage must be between 0 and 100."] } }, {}],
+      });
+    }
+    return saved;
+  });
+  await open(user);
+  expect(await screen.findByRole("group", { name: "Invoice-wide discount" })).toBeVisible();
+  const firstMode = screen.getByLabelText("Line discount mode 1");
+  const firstValue = screen.getByLabelText("Line discount value 1");
+  expect(firstMode).toHaveValue("percentage");
+  expect(firstValue).toHaveValue("0.00");
+  await user.click(firstMode);
+  await user.tab();
+  expect(firstValue).toHaveFocus();
+  await user.clear(firstValue);
+  await user.type(firstValue, "101");
+  const save = screen.getByRole("button", { name: "Save draft" });
+  await user.click(save);
+  expect(await screen.findByText("A percentage must be between 0 and 100.")).toBeVisible();
+  expect(firstValue).toHaveFocus();
+  expect(firstValue).toHaveAttribute("aria-invalid", "true");
+  await user.clear(firstValue);
+  await user.type(firstValue, "5");
+  await user.clear(screen.getByLabelText("Line discount value 2"));
+  await user.click(save);
+  await screen.findByText("Draft saved.");
+  expect(request).toHaveBeenLastCalledWith(url, expect.objectContaining({
+    method: "PATCH",
+    body: { revision: 1, lines: [
+      { description: "CAT6 connectors", quantity: "10", unit_price: "10.00", taxable: true,
+        discount: { mode: "percentage", value: "5.00" } },
+      { description: "Labor", quantity: "1", unit_price: "600.00", taxable: false, discount: zeroLineDiscount },
+    ] },
+  }));
+  expect(screen.getByText("Line discount: 5.00% · $5.00 · Net amount: $95.00")).toBeVisible();
+  for (const [label, amount] of [
+    ["Gross subtotal", "$700.00"], ["Total line discounts", "$5.00"], ["Net subtotal", "$695.00"],
+    ["Invoice-wide discount (10.00%)", "$69.50"], ["Discounted taxable subtotal", "$85.50"],
+    ["Applied tax (Custom rate, 7.00%)", "$5.99"], ["Total due (USD)", "$631.49"],
+  ]) {
+    expect(screen.getByText(label, { exact: true }).nextElementSibling).toHaveTextContent(amount);
+  }
+});
+
 const marketRate = {
   id: "66666666-aaaa-4bbb-8ccc-123456789012", name: "Market rate", rate: "7.00",
   country: "US", region: "IN", locality: "", note: "", archived: false,
@@ -638,8 +717,8 @@ it("inherits line taxability, submits a saved rate without a manual value, and s
   expect(request).toHaveBeenCalledWith(url, expect.objectContaining({
     method: "PATCH",
     body: { revision: 1, tax_profile_id: marketRate.id, lines: [
-      { description: "Labor", quantity: "1", unit_price: "10.10", taxable: false },
-      { description: "Goods", quantity: "1", unit_price: "25.00", taxable: true },
+      { description: "Labor", quantity: "1", unit_price: "10.10", taxable: false, discount: zeroLineDiscount },
+      { description: "Goods", quantity: "1", unit_price: "25.00", taxable: true, discount: zeroLineDiscount },
     ] },
   }));
   expect(screen.getByText(/Tax rate: Market rate · 7.00% · US \/ IN/)).toBeVisible();
@@ -792,7 +871,9 @@ it("asks for missing legacy line classifications on the first edit of a fixed-ta
   await screen.findByRole("heading", { name: /revision 2/ });
   expect(screen.getByRole("checkbox", { name: "Taxable 1" })).not.toBeChecked();
   expect(request).toHaveBeenCalledWith(url, expect.objectContaining({
-    body: { revision: 1, notes: "Updated", lines: [{ description: "Labor", quantity: "1", unit_price: "10.10", taxable: false }] },
+    body: { revision: 1, notes: "Updated", lines: [
+      { description: "Labor", quantity: "1", unit_price: "10.10", taxable: false, discount: zeroLineDiscount },
+    ] },
   }));
 });
 

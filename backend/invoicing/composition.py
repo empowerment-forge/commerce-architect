@@ -6,7 +6,15 @@ from rest_framework.exceptions import ValidationError
 from .models import MAX_MONEY, ZERO, Mode, Status
 
 
-LINE_INPUTS = ("description", "quantity", "unit_price", "taxable")
+LINE_FIELDS = (
+    "description", "quantity", "unit_price", "taxable", "extended_amount",
+    "discount_mode", "discount_value", "discount_amount", "net_extended_amount",
+)
+NET_SUBTOTALS = {
+    "net_subtotal": "subtotal",
+    "taxable_net_subtotal": "taxable_subtotal",
+    "nontaxable_net_subtotal": "nontaxable_subtotal",
+}
 TEXT_INPUTS = (
     "invoice_date", "reference_number", "bill_to", "letterhead", "terms", "notes", "payment_instructions",
 )
@@ -29,6 +37,11 @@ def applied_amount(mode, value, base, field):
     return bound(round_money(amount), field)
 
 
+def net_subtotal(invoice, field="net_subtotal"):
+    value = getattr(invoice, field)
+    return getattr(invoice, NET_SUBTOTALS[field]) if value is None else value
+
+
 def prepare_legacy_draft(invoice, lines):
     # An INV-01 process can still save a draft while the new deployment starts.
     if invoice.status != Status.DRAFT or invoice.tax_mode != Mode.PERCENTAGE or not invoice.tax_value:
@@ -45,30 +58,42 @@ def prepare_legacy_draft(invoice, lines):
 
 
 def calculate(invoice, lines):
-    for line in lines:
-        line["extended_amount"] = bound(round_money(line["quantity"] * line["unit_price"]), "lines")
+    errors = [{} for line in lines]
+    for index, line in enumerate(lines):
+        gross = bound(round_money(line["quantity"] * line["unit_price"]), "lines")
+        discount = applied_amount(line["discount_mode"], line["discount_value"], gross, "lines")
+        if discount > gross:
+            errors[index] = {"discount": {"value": ["The line discount cannot exceed the gross line amount."]}}
+        line.update(extended_amount=gross, discount_amount=discount, net_extended_amount=gross - discount)
+    if any(errors):
+        raise ValidationError({"lines": errors})
     invoice.subtotal = bound(sum((line["extended_amount"] for line in lines), ZERO), "lines")
-    invoice.discount_amount = applied_amount(invoice.discount_mode, invoice.discount_value, invoice.subtotal, "discount")
-    if invoice.discount_amount > invoice.subtotal:
-        raise ValidationError({"discount": ["The discount cannot exceed the subtotal."]})
-    invoice.discounted_subtotal = invoice.subtotal - invoice.discount_amount
+    invoice.line_discount_total = sum((line["discount_amount"] for line in lines), ZERO)
+    invoice.net_subtotal = invoice.subtotal - invoice.line_discount_total
+    invoice.discount_amount = applied_amount(invoice.discount_mode, invoice.discount_value, invoice.net_subtotal, "discount")
+    if invoice.discount_amount > invoice.net_subtotal:
+        raise ValidationError({"discount": ["The invoice-wide discount cannot exceed the net subtotal."]})
+    invoice.discounted_subtotal = invoice.net_subtotal - invoice.discount_amount
     if any(line["taxable"] is None for line in lines):
         if invoice.tax_mode == Mode.PERCENTAGE and invoice.tax_value:
             raise ValidationError({"lines": ["Set taxability for each line before applying a percentage tax."]})
-        for field in TAX_BREAKDOWN:
+        for field in (*TAX_BREAKDOWN, "taxable_net_subtotal", "nontaxable_net_subtotal"):
             setattr(invoice, field, None)
         taxable_base = ZERO
     else:
         invoice.taxable_subtotal = sum((line["extended_amount"] for line in lines if line["taxable"]), ZERO)
         invoice.nontaxable_subtotal = invoice.subtotal - invoice.taxable_subtotal
+        invoice.taxable_net_subtotal = sum((line["net_extended_amount"] for line in lines if line["taxable"]), ZERO)
+        invoice.nontaxable_net_subtotal = invoice.net_subtotal - invoice.taxable_net_subtotal
         # Keep enough digits to distinguish values just below a half-cent at the USD limit.
+        # The remaining cents go to the non-taxable portion. Both portions fit their cent-valued bases.
         with localcontext() as context:
             context.prec = 40
             invoice.taxable_discount = (
-                round_money(invoice.discount_amount * invoice.taxable_subtotal / invoice.subtotal)
-                if invoice.subtotal else ZERO
+                round_money(invoice.discount_amount * invoice.taxable_net_subtotal / invoice.net_subtotal)
+                if invoice.net_subtotal else ZERO
             )
-        invoice.discounted_taxable_subtotal = invoice.taxable_subtotal - invoice.taxable_discount
+        invoice.discounted_taxable_subtotal = invoice.taxable_net_subtotal - invoice.taxable_discount
         taxable_base = invoice.discounted_taxable_subtotal
     invoice.tax_amount = applied_amount(invoice.tax_mode, invoice.tax_value, taxable_base, "tax")
     invoice.total_due = bound(invoice.discounted_subtotal + invoice.tax_amount, "tax")

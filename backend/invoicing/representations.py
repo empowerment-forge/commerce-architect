@@ -37,6 +37,7 @@ def detail(context, invoice_id):
     lines = services.lines_for(invoice)
     composition.prepare_legacy_draft(invoice, lines)
     breakdown = {field: getattr(invoice, field) for field in composition.TAX_BREAKDOWN}
+    breakdown.update({field: composition.net_subtotal(invoice, field) for field in composition.NET_SUBTOTALS})
     return {
         **summary(invoice),
         "revision": invoice.revision,
@@ -47,6 +48,7 @@ def detail(context, invoice_id):
         "payment_instructions": invoice.payment_instructions,
         "has_graphic": invoice.has_graphic,
         "subtotal": format(invoice.subtotal, ".2f"),
+        "line_discount_total": format(invoice.line_discount_total, ".2f"),
         "discounted_subtotal": format(invoice.discounted_subtotal, ".2f"),
         "discount": composition.adjustment_detail(invoice, "discount"),
         "tax": composition.adjustment_detail(invoice, "tax"),
@@ -59,6 +61,11 @@ def detail(context, invoice_id):
             "quantity": format(line["quantity"], ".3f"),
             "unit_price": format(line["unit_price"], ".2f"),
             "extended_amount": format(line["extended_amount"], ".2f"),
+            "net_extended_amount": format(line["net_extended_amount"], ".2f"),
+            "discount": {
+                "mode": line["discount_mode"], "value": format(line["discount_value"], ".2f"),
+                "amount": format(line["discount_amount"], ".2f"),
+            },
             "taxable": line["taxable"],
         } for line in lines],
         **{field: email_delivery.timestamp(getattr(invoice, field))
