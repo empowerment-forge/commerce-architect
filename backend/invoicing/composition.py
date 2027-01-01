@@ -1,16 +1,17 @@
 from datetime import date, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 
 from rest_framework.exceptions import ValidationError
 
-from .models import MAX_MONEY, ZERO, Mode
+from .models import MAX_MONEY, ZERO, Mode, Status
 
 
-LINE_INPUTS = ("description", "quantity", "unit_price")
+LINE_INPUTS = ("description", "quantity", "unit_price", "taxable")
 TEXT_INPUTS = (
     "invoice_date", "reference_number", "bill_to", "letterhead", "terms", "notes", "payment_instructions",
 )
 ADJUSTMENTS = ("discount", "tax")
+TAX_BREAKDOWN = ("taxable_subtotal", "nontaxable_subtotal", "taxable_discount", "discounted_taxable_subtotal")
 
 
 def round_money(amount):
@@ -28,6 +29,21 @@ def applied_amount(mode, value, base, field):
     return bound(round_money(amount), field)
 
 
+def prepare_legacy_draft(invoice, lines):
+    # An INV-01 process can still save a draft while the new deployment starts.
+    if invoice.status != Status.DRAFT or invoice.tax_mode != Mode.PERCENTAGE or not invoice.tax_value:
+        return
+    if invoice.taxable_subtotal is not None and all(line["taxable"] is not None for line in lines):
+        return
+    for line in lines:
+        line["taxable"] = True
+    invoice.taxable_subtotal = invoice.subtotal
+    invoice.nontaxable_subtotal = ZERO
+    invoice.taxable_discount = invoice.discount_amount
+    invoice.discounted_taxable_subtotal = invoice.discounted_subtotal
+    invoice.taxability_review_required = True
+
+
 def calculate(invoice, lines):
     for line in lines:
         line["extended_amount"] = bound(round_money(line["quantity"] * line["unit_price"]), "lines")
@@ -36,7 +52,25 @@ def calculate(invoice, lines):
     if invoice.discount_amount > invoice.subtotal:
         raise ValidationError({"discount": ["The discount cannot exceed the subtotal."]})
     invoice.discounted_subtotal = invoice.subtotal - invoice.discount_amount
-    invoice.tax_amount = applied_amount(invoice.tax_mode, invoice.tax_value, invoice.discounted_subtotal, "tax")
+    if any(line["taxable"] is None for line in lines):
+        if invoice.tax_mode == Mode.PERCENTAGE and invoice.tax_value:
+            raise ValidationError({"lines": ["Set taxability for each line before applying a percentage tax."]})
+        for field in TAX_BREAKDOWN:
+            setattr(invoice, field, None)
+        taxable_base = ZERO
+    else:
+        invoice.taxable_subtotal = sum((line["extended_amount"] for line in lines if line["taxable"]), ZERO)
+        invoice.nontaxable_subtotal = invoice.subtotal - invoice.taxable_subtotal
+        # Keep enough digits to distinguish values just below a half-cent at the USD limit.
+        with localcontext() as context:
+            context.prec = 40
+            invoice.taxable_discount = (
+                round_money(invoice.discount_amount * invoice.taxable_subtotal / invoice.subtotal)
+                if invoice.subtotal else ZERO
+            )
+        invoice.discounted_taxable_subtotal = invoice.taxable_subtotal - invoice.taxable_discount
+        taxable_base = invoice.discounted_taxable_subtotal
+    invoice.tax_amount = applied_amount(invoice.tax_mode, invoice.tax_value, taxable_base, "tax")
     invoice.total_due = bound(invoice.discounted_subtotal + invoice.tax_amount, "tax")
 
 
@@ -72,6 +106,8 @@ def validate_bill_to(bill_to):
 
 def validate_issuance(invoice, lines):
     errors = {}
+    if invoice.taxability_review_required:
+        errors["confirm_taxability_review"] = ["Review and save the taxability of each line before issuing."]
     business = invoice.letterhead
     if not business.get("business_name"):
         errors["letterhead"] = {"business_name": ["Enter the business name."]}

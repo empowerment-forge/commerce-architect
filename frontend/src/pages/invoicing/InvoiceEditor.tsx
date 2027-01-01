@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import type { AuthenticatedRequester } from "../../api/client";
 import { invoiceApi, invoiceStatuses } from "../../api/invoices";
-import type { EmailAttempt, EmailOperation, Invoice, InvoiceFields } from "../../api/invoices";
+import type { EmailAttempt, EmailOperation, Invoice } from "../../api/invoices";
 import { ValidationForm } from "../../components/ValidationForm";
 import type { FormMessage } from "../../components/ValidationForm";
 import { requestFieldErrors } from "../../components/validationMessages";
@@ -12,6 +12,7 @@ import type { FeedbackTone } from "../../components/Feedback";
 import { contactButton as button, contactInput as input } from "../ContactForm";
 import { InvoiceContactPicker, SaveBillingContact } from "./InvoiceContacts";
 import { CompositionDetail, Field, InvoiceComposition } from "./InvoiceFields";
+import type { InvoiceDraft } from "./InvoiceFields";
 import { InvoiceActionGroup } from "./InvoiceActionGroup";
 import { InvoicePDF } from "./InvoicePDF";
 import { InvoiceSettingsPanel } from "./InvoiceSettingsPanel";
@@ -36,25 +37,27 @@ const attemptText: Record<EmailAttempt["status"], string> = {
 
 const attemptTone = { submitted: "success", failed: "error", unknown: "warning" } as const;
 
-function editable(invoice: Invoice): InvoiceFields {
+function editable(invoice: Invoice): InvoiceDraft {
   return {
     invoice_date: invoice.invoice_date,
     reference_number: invoice.reference_number,
     bill_to: invoice.bill_to,
     letterhead: invoice.letterhead,
     terms: invoice.terms,
-    lines: invoice.lines.map(({ description, quantity, unit_price }) => ({
-      description, quantity: displayDecimal(quantity, 0), unit_price: displayDecimal(unit_price, 2),
+    lines: invoice.lines.map(({ description, quantity, unit_price, taxable }) => ({
+      description, quantity: displayDecimal(quantity, 0), unit_price: displayDecimal(unit_price, 2), taxable: taxable ?? undefined,
     })),
     discount: { mode: invoice.discount.mode, value: displayDecimal(invoice.discount.value, 2) },
     tax: { mode: invoice.tax.mode, value: displayDecimal(invoice.tax.value, 2) },
+    tax_profile_id: invoice.tax_profile_id,
+    confirm_taxability_review: false,
     notes: invoice.notes,
     payment_instructions: invoice.payment_instructions,
   };
 }
 
-function changesBetween(previous: InvoiceFields, draft: InvoiceFields): Partial<InvoiceFields> {
-  return Object.fromEntries((Object.keys(draft) as (keyof InvoiceFields)[])
+function changesBetween(previous: InvoiceDraft, draft: InvoiceDraft): Partial<InvoiceDraft> {
+  return Object.fromEntries((Object.keys(draft) as (keyof InvoiceDraft)[])
     .filter((key) => draft[key] !== undefined && JSON.stringify(draft[key]) !== JSON.stringify(previous[key]))
     .map((key) => [key, draft[key]]));
 }
@@ -108,7 +111,7 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
   const [recovery, setRecovery] = useState<EmailOperation>();
   const [replay, setReplay] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
-  const [conflict, setConflict] = useState<{ changes: Partial<InvoiceFields>; billingName: BillingName }>();
+  const [conflict, setConflict] = useState<{ changes: Partial<InvoiceDraft>; billingName: BillingName }>();
   const operation = useInvoiceOperation();
   const changes = changesBetween(editable(invoice), draft);
   const dirty = Object.keys(changes).length > 0;
@@ -183,7 +186,19 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
     if (action === "email") {
       send = replay && recovery ? recovery : { operation_id: crypto.randomUUID(), recipient: recipient.trim() };
     }
-    const submittedChanges = { ...changes };
+    const { selectedRate, ...submittedChanges }: Partial<InvoiceDraft> = changes;
+    if (selectedRate) {
+      submittedChanges.tax_profile_id = selectedRate.id;
+      delete submittedChanges.tax;
+    } else if (submittedChanges.tax) {
+      delete submittedChanges.tax_profile_id;
+    }
+    if (action === "save" && draft.lines.some((line) => line.taxable === undefined)) {
+      const errors = Object.fromEntries(draft.lines.flatMap((line, index) =>
+        line.taxable === undefined ? [[`lines.${index}.taxable`, ["Choose taxable or non-taxable for this legacy line."]]] : []));
+      setMessage({ text: "Set taxability for each legacy line before saving.", area: "draft", tone: "error", errors });
+      return;
+    }
     for (const key of ["discount", "tax"] as const) {
       const adjustment = submittedChanges[key];
       if (adjustment && !adjustment.value.trim()) submittedChanges[key] = { ...adjustment, value: "0.00" };
@@ -265,7 +280,7 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
         {(editing || canIssue || refreshButton) && <InvoiceActionGroup label="Invoice actions">
           {editing && <button className="rounded-md border border-blue-700 bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
             type="submit" form={draftFormId} disabled={busy || !dirty}>Save draft</button>}
-          {canIssue && <button className={button} type="button" disabled={busy || dirty}
+          {canIssue && <button className={button} type="button" disabled={busy || dirty || invoice.taxability_review_required}
             onClick={() => setConfirm("issue")}>Issue invoice</button>}
           {duplicate}
           {editing && <button className="rounded-md border border-red-700 bg-white px-3 py-2 text-sm font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
@@ -304,7 +319,10 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
         )}>
         {conflict && editing && <div className="flex flex-wrap gap-2">
           <button className={button} type="button" disabled={busy} onClick={() => {
-            setDraft({ ...draft, ...conflict.changes });
+            setDraft({
+              ...draft, ...conflict.changes,
+              ...(conflict.changes.tax && !conflict.changes.selectedRate && { tax_profile_id: null }),
+            });
             if (conflict.changes.bill_to) setBillingName(conflict.billingName);
             setConflict(undefined);
           }}>Restore my unsaved fields</button>
@@ -314,6 +332,9 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
         {operation.pending && <p role="status">Processing invoice…</p>}
         {message && !message.area &&
           <Feedback key={message.text} tone={message.tone} dismissible>{message.text}</Feedback>}
+        {invoice.taxability_review_required && <Feedback tone="warning" reveal={false}>
+          This draft used percentage tax before line taxability was recorded. Review each line and save your confirmation before issuing.
+        </Feedback>}
         {conflict && editing && <p>The form shows the latest saved revision. Review it before restoring your unsaved fields.</p>}
         {attempt && <p className="text-sm">Last email attempt: {attemptText[attempt.status]}</p>}
         {confirm && <Confirmation action={confirm} recipient={recipient} setRecipient={setRecipient} pending={operation.pending}
@@ -342,7 +363,7 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
             if (dirty && !busy) write("save");
           }}>
           <InvoiceComposition invoice={invoice} draft={draft} change={setDraft} dirty={dirty} busy={busy}
-            billingName={billingName}
+            billingName={billingName} taxAccess={contactProps}
             changeBillingName={(names) => {
               setBillingName(names);
               setDraft({ ...draft, bill_to: { ...draft.bill_to, name: combineBillingName(names) } });

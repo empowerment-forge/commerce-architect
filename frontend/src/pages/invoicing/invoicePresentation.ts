@@ -1,3 +1,5 @@
+import type { TaxRateSnapshot } from "../../api/invoices";
+
 export function invoiceNumber(number: number) {
   return String(number).padStart(6, "0");
 }
@@ -27,4 +29,11 @@ export function displayDecimal(value: string, places: number, maximumPlaces?: nu
 
 export function invoiceMoney(value: string) {
   return `$${displayDecimal(value, 2).replace(/\B(?=(\d{3})+\.)/g, ",")}`;
+}
+
+export const ratePattern = "[0-9]+(\\.[0-9]{1,2})?";
+
+export function taxRateLabel(profile: TaxRateSnapshot) {
+  const jurisdiction = [profile.country, profile.region, profile.locality].filter(Boolean).join(" / ");
+  return `${profile.name} · ${displayDecimal(profile.rate, 2)}%${jurisdiction ? ` · ${jurisdiction}` : ""}`;
 }

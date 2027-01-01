@@ -124,6 +124,7 @@ def test_default_settings_and_draft_composition(scope):
     settings_url = root(org) + "settings/"
     assert client.get(settings_url).json() == {
         "letterhead": {}, "has_graphic": False, "starting_number": 1, "starting_number_locked": False,
+        "default_line_taxable": False, "default_tax_profile_id": None,
     }
     assert not InvoiceSettings.objects.exists()
     url, draft = create(client, org, {})
@@ -131,7 +132,7 @@ def test_default_settings_and_draft_composition(scope):
     assert draft["bill_to"] == {}
     assert draft["invoice_date"] is None and draft["due_date"] is None
     assert draft["number"] is None and draft["revision"] == 1 and draft["lines"] == []
-    assert draft["discount"] == {"mode": "fixed", "value": "0.00", "amount": "0.00"}
+    assert draft["discount"] == {"mode": "percentage", "value": "0.0000", "amount": "0.00"}
     assert send_json(client, url + "issue/", {"revision": 1}, 400)["code"] == "invalid_request"
     assert client.get(url + "pdf/draft/?revision=1").content.startswith(b"%PDF")
     response = send_json(client, url, {
@@ -156,9 +157,9 @@ def test_money_and_duplicate(scope, discount, tax, expected):
         **BASIC, "discount": discount, "tax": tax, "reference_number": "REF",
         "terms": {"kind": "fixed_date", "date": "2028-02-29"},
         "lines": [
-            {"description": "Rounded up", "quantity": "0.005", "unit_price": "1.00"},
-            {"description": "Second", "quantity": "3", "unit_price": "3.03"},
-            {"description": "Third", "quantity": "1", "unit_price": "1.00"},
+            {"description": "Rounded up", "quantity": "0.005", "unit_price": "1.00", "taxable": True},
+            {"description": "Second", "quantity": "3", "unit_price": "3.03", "taxable": True},
+            {"description": "Third", "quantity": "1", "unit_price": "1.00", "taxable": True},
         ],
     })
     assert [line["extended_amount"] for line in draft["lines"]] == ["0.01", "9.09", "1.00"]

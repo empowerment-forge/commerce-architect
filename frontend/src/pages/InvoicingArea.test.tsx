@@ -6,6 +6,7 @@ import type { Invoice } from "../api/invoices";
 import { InvoicingArea } from "./InvoicingArea";
 
 const root = "/api/operator/organizations/10/invoices/";
+const ratesRoute = root + "tax-rates/";
 const contactRoot = "/api/operator/organizations/10/contacts/";
 const staff = ["invoices.view", "invoices.edit", "invoices.send", "contacts.view", "contacts.edit"];
 const admin = [...staff, "invoices.issue", "invoices.void", "invoices.configure"];
@@ -15,10 +16,12 @@ const draft: Invoice = {
   currency: "USD", total_due: "9.48", subtotal: "10.10", discounted_subtotal: "8.84",
   discount: { mode: "percentage", value: "12.5000", amount: "1.26" },
   tax: { mode: "fixed", value: "0.64", amount: "0.64" },
+  tax_profile_id: null, tax_profile: null, taxability_review_required: false,
+  taxable_subtotal: "0.00", nontaxable_subtotal: "10.10", taxable_discount: "0.00", discounted_taxable_subtotal: "0.00",
   bill_to: { name: "Billing name", email: "bill@example.com" }, has_graphic: false,
   letterhead: { business_name: "Business", address: { line1: "First Street", locality: "City", country: "US" } },
   reference_number: "PO-12", terms: { kind: "due_on_receipt" }, notes: "", payment_instructions: "",
-  lines: [{ description: "Labor", quantity: "1.000", unit_price: "10.10", extended_amount: "10.10" }],
+  lines: [{ description: "Labor", quantity: "1.000", unit_price: "10.10", extended_amount: "10.10", taxable: false }],
   created_at: "2026-12-30T12:00:00Z", updated_at: "2026-12-30T12:00:00Z",
   issued_at: null, voided_at: null, last_email_attempt: null,
 };
@@ -45,6 +48,7 @@ function setup(invoice: Invoice, routes: (path: string, options: Options) => unk
     if (overridden !== undefined) return overridden;
     if (path === root + "?page=1") return pageOf(invoice);
     if (path === url) return invoice;
+    if (path.startsWith(ratesRoute + "?")) return { results: [], page: 1, has_more: false, default_line_taxable: false };
     throw new Error("Unexpected route: " + path);
   });
   const lost = vi.fn();
@@ -567,7 +571,7 @@ it("formats editable and read-only amounts while preserving a more precise perce
   await open(read.user, "Invoice 000007 · Billing name");
   expect(await screen.findByText("1.25 × $8.00 = $10.00")).toBeVisible();
   expect(screen.getByText("Applied discount (7.2501%)")).toBeVisible();
-  expect(screen.getByText("Applied tax (1.00%)")).toBeVisible();
+  expect(screen.getByText("Applied tax (Custom rate, 1.00%)")).toBeVisible();
 });
 
 it("focuses the first server-identified draft field and keeps contextual feedback adjacent", async () => {
@@ -593,4 +597,201 @@ it("focuses the first server-identified draft field and keeps contextual feedbac
   await user.clear(quantity);
   await user.type(quantity, "1");
   expect(quantity).not.toHaveAttribute("aria-invalid");
+});
+
+const marketRate = {
+  id: "66666666-aaaa-4bbb-8ccc-123456789012", name: "Market rate", rate: "7.00",
+  country: "US", region: "IN", locality: "", note: "", archived: false,
+  created_at: draft.created_at, updated_at: draft.updated_at,
+};
+
+it("inherits line taxability, submits a saved rate without a manual value, and shows saved breakdowns", async () => {
+  const { user, request } = setup(draft, (path, options) => {
+    if (path === ratesRoute + "?page=1&scope=active") {
+      return { results: [marketRate], page: 1, has_more: false, default_line_taxable: true };
+    }
+    if (path === url && options?.method === "PATCH") {
+      return {
+        ...draft, revision: 2, tax_profile_id: marketRate.id, tax_profile: marketRate,
+        tax: { mode: "percentage", value: "7.0000", amount: "1.75" }, taxable_subtotal: "25.00",
+        nontaxable_subtotal: "10.10", taxable_discount: "0.00", discounted_taxable_subtotal: "25.00",
+      };
+    }
+  });
+  await open(user);
+  expect(await screen.findByRole("checkbox", { name: "Taxable 1" })).not.toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Add line" }));
+  const taxable = screen.getByRole("checkbox", { name: "Taxable 2" });
+  expect(taxable).toBeChecked();
+  await user.click(taxable);
+  expect(taxable).not.toBeChecked();
+  await user.click(taxable);
+  await user.type(screen.getByLabelText("Description 2"), "Goods");
+  await user.clear(screen.getByLabelText("Unit price 2 (USD)"));
+  await user.type(screen.getByLabelText("Unit price 2 (USD)"), "25");
+  await user.selectOptions(screen.getByLabelText("Tax mode"), "percentage");
+  await user.selectOptions(await screen.findByLabelText("Select a saved tax rate"), marketRate.id);
+  expect(screen.getByLabelText("Tax value")).toHaveValue("7.00");
+  expect(screen.getByLabelText("Tax value")).toHaveAttribute("readonly");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  await screen.findByRole("heading", { name: /revision 2/ });
+  expect(request).toHaveBeenCalledWith(url, expect.objectContaining({
+    method: "PATCH",
+    body: { revision: 1, tax_profile_id: marketRate.id, lines: [
+      { description: "Labor", quantity: "1", unit_price: "10.10", taxable: false },
+      { description: "Goods", quantity: "1", unit_price: "25.00", taxable: true },
+    ] },
+  }));
+  expect(screen.getByText(/Tax rate: Market rate · 7.00% · US \/ IN/)).toBeVisible();
+  expect(screen.getByText("Discounted taxable subtotal")).toBeVisible();
+  expect(screen.getByText("Applied tax (Market rate, 7.00%)").nextElementSibling).toHaveTextContent("$1.75");
+});
+
+it("keeps a saved rate snapshot until explicit reselection and allows a custom fixed override", async () => {
+  let saved: Invoice = {
+    ...draft, tax_profile: marketRate, tax_profile_id: marketRate.id, tax: { mode: "percentage", value: "7.0000", amount: "0.00" },
+  };
+  const next = { ...marketRate, rate: "8.00" };
+  const { user, request } = setup(saved, (path, options) => {
+    if (path.startsWith(ratesRoute + "?")) return { results: [next], page: 1, has_more: false, default_line_taxable: false };
+    if (path === url && options?.method === "PATCH") {
+      saved = saved.revision === 1 ? { ...saved, tax_profile: next, tax: { ...saved.tax, value: "8.0000" }, revision: 2 }
+        : { ...saved, tax_profile: null, tax_profile_id: null, tax: { mode: "fixed", value: "8.00", amount: "8.00" }, revision: 3 };
+      return saved;
+    }
+  });
+  await open(user);
+  expect(await screen.findByText(/Tax rate: Market rate · 7.00%/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+  await user.selectOptions(await screen.findByLabelText("Select a saved tax rate"), marketRate.id);
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  await screen.findByRole("heading", { name: /revision 2/ });
+  expect(request).toHaveBeenCalledWith(url, expect.objectContaining({ body: { revision: 1, tax_profile_id: marketRate.id } }));
+  await user.click(screen.getByRole("button", { name: "Use custom rate" }));
+  expect(screen.getByText("Tax rate: Custom rate")).toBeVisible();
+  await user.selectOptions(screen.getByLabelText("Tax mode"), "fixed");
+  expect(screen.getByText(/Manual override/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  await screen.findByRole("heading", { name: /revision 3/ });
+  expect(request).toHaveBeenCalledWith(url, expect.objectContaining({
+    body: { revision: 2, tax: { mode: "fixed", value: "8.00" } },
+  }));
+});
+
+it("requires legacy taxability review to be saved before issuance and preserves the exact legacy rate", async () => {
+  const legacy: Invoice = {
+    ...draft, taxability_review_required: true, lines: [{ ...draft.lines[0], taxable: true }],
+    tax: { mode: "percentage", value: "7.2501", amount: "0.64" },
+  };
+  const { user, request } = setup(legacy, (path, options) => {
+    if (path === url && options?.method === "PATCH") return { ...legacy, revision: 2, taxability_review_required: false };
+  }, admin);
+  await open(user);
+  const issueButton = screen.getByRole("button", { name: "Issue invoice" });
+  expect(issueButton).toBeDisabled();
+  expect(screen.getByText(/Review each line and save your confirmation/)).toBeVisible();
+  expect(screen.getByLabelText("Tax value")).toHaveValue("7.2501");
+  await user.click(screen.getByRole("checkbox", { name: "I reviewed the taxability of every line" }));
+  expect(issueButton).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  await screen.findByRole("heading", { name: /revision 2/ });
+  expect(issueButton).toBeEnabled();
+  expect(screen.getByLabelText("Tax value")).toHaveValue("7.2501");
+  expect(request).toHaveBeenCalledWith(url, expect.objectContaining({ body: { revision: 1, confirm_taxability_review: true } }));
+});
+
+it("validates a new custom rate with native field focus and accepts a corrected rate", async () => {
+  const unchanged: Invoice = { ...draft, tax: { mode: "percentage", value: "0.0000", amount: "0.00" } };
+  const { user, request } = setup(unchanged, (path, options) => {
+    if (path === url && options?.method === "PATCH") {
+      return { ...unchanged, revision: 2, tax: { mode: "percentage", value: "8.2500", amount: "0.00" } };
+    }
+  });
+  await open(user);
+  const value = screen.getByLabelText("Tax value");
+  await user.clear(value);
+  await user.type(value, "8.251");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(value).toHaveAttribute("aria-invalid", "true");
+  expect(value).toHaveFocus();
+  expect(request.mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
+  await user.clear(value);
+  await user.type(value, "8.25");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  await screen.findByRole("heading", { name: /revision 2/ });
+  expect(value).toHaveValue("8.25");
+});
+
+it("manages saved rates and default taxability from authorized settings", async () => {
+  const settingsPath = root + "settings/";
+  const initial = {
+    letterhead: draft.letterhead, starting_number: 1, starting_number_locked: false, has_graphic: false,
+    default_line_taxable: false, default_tax_profile_id: null,
+  };
+  let rates: (typeof marketRate)[] = [];
+  const { user, request } = setup(draft, (path, options) => {
+    if (path === settingsPath) return { ...initial, ...options?.body as object };
+    if (path === ratesRoute + "?page=1&scope=all") {
+      return { results: rates, page: 1, has_more: false, default_line_taxable: false };
+    }
+    if (path === ratesRoute && options?.method === "POST") {
+      rates = [{ ...marketRate, ...options.body as object }];
+      return rates[0];
+    }
+    if (path === ratesRoute + marketRate.id + "/") {
+      rates = [{ ...marketRate, ...options?.body as object }];
+      return rates[0];
+    }
+    if (path === ratesRoute + marketRate.id + "/archive/") {
+      rates = [{ ...rates[0], archived: true }];
+      return rates[0];
+    }
+  }, admin);
+  await user.click(await screen.findByRole("button", { name: "Invoicing settings" }));
+  const settings = await screen.findByRole("region", { name: "Sales tax settings" });
+  const withinTax = within(settings);
+  await user.click(withinTax.getByRole("button", { name: "New tax rate" }));
+  await user.type(withinTax.getByLabelText("Tax rate name"), marketRate.name);
+  await user.type(withinTax.getByLabelText("Rate (%)"), "7");
+  await user.click(withinTax.getByRole("button", { name: "Save tax rate" }));
+  await withinTax.findByRole("button", { name: "Edit tax rate Market rate" });
+  await user.selectOptions(withinTax.getByLabelText("Default saved tax rate"), marketRate.id);
+  await user.click(withinTax.getByLabelText("New lines are taxable by default"));
+  await user.click(withinTax.getByRole("button", { name: "Save tax defaults" }));
+  expect(await withinTax.findByText("Tax defaults saved.")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(settingsPath, expect.objectContaining({
+    body: { default_line_taxable: true, default_tax_profile_id: marketRate.id },
+  }));
+  await user.click(withinTax.getByRole("button", { name: "Edit tax rate Market rate" }));
+  await user.clear(withinTax.getByLabelText("Rate (%)"));
+  await user.type(withinTax.getByLabelText("Rate (%)"), "8.25");
+  await user.click(withinTax.getByRole("button", { name: "Save tax rate" }));
+  expect(await within(await withinTax.findByRole("list")).findByText(/Market rate · 8.25%/)).toBeVisible();
+  await user.click(withinTax.getByRole("button", { name: "Archive tax rate Market rate" }));
+  await user.click(withinTax.getByRole("button", { name: "Confirm archive" }));
+  expect(await withinTax.findByText("Archived")).toBeVisible();
+  expect(withinTax.getByLabelText("Default saved tax rate")).toHaveValue("");
+});
+
+it("asks for missing legacy line classifications on the first edit of a fixed-tax draft", async () => {
+  const legacy: Invoice = { ...draft, lines: [{ ...draft.lines[0], taxable: null }] };
+  const { user, request } = setup(legacy, (path, options) => {
+    if (path === url && options?.method === "PATCH") {
+      return { ...legacy, revision: 2, lines: [{ ...legacy.lines[0], taxable: false }], notes: "Updated" };
+    }
+  });
+  await open(user);
+  const classification = screen.getByLabelText("Taxability 1");
+  await user.type(screen.getByLabelText("Notes"), "Updated");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(classification).toHaveFocus();
+  expect(classification).toHaveAccessibleDescription("Choose taxable or non-taxable for this legacy line.");
+  expect(request.mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
+  await user.selectOptions(classification, "nontaxable");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  await screen.findByRole("heading", { name: /revision 2/ });
+  expect(screen.getByRole("checkbox", { name: "Taxable 1" })).not.toBeChecked();
+  expect(request).toHaveBeenCalledWith(url, expect.objectContaining({
+    body: { revision: 1, notes: "Updated", lines: [{ description: "Labor", quantity: "1", unit_price: "10.10", taxable: false }] },
+  }));
 });

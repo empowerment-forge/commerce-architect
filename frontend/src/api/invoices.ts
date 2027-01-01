@@ -9,8 +9,12 @@ export type Terms =
   | { kind: "due_on_receipt" }
   | { kind: "net_days"; days?: number }
   | { kind: "fixed_date"; date?: string | null };
-export type Line = { description: string; quantity: string; unit_price: string };
+export type Line = { description: string; quantity: string; unit_price: string; taxable?: boolean };
 export type Adjustment = { mode: "fixed" | "percentage"; value: string };
+export type TaxRateSnapshot = { name: string; rate: string; country: string; region: string; locality: string };
+export type TaxRateInput = TaxRateSnapshot & { note: string };
+export type TaxRate = TaxRateInput & { id: string; archived: boolean; created_at: string; updated_at: string };
+export type TaxRatePage = { results: TaxRate[]; page: number; has_more: boolean; default_line_taxable: boolean };
 export const invoiceStatuses = { draft: "Draft", issued: "Issued", void: "Void" } as const;
 export type InvoiceStatus = keyof typeof invoiceStatuses;
 export type InvoiceFields = {
@@ -22,6 +26,8 @@ export type InvoiceFields = {
   lines: Line[];
   discount: Adjustment;
   tax: Adjustment;
+  tax_profile_id?: string | null;
+  confirm_taxability_review?: boolean;
   notes: string;
   payment_instructions: string;
   graphic_action?: "use_current" | "remove";
@@ -44,12 +50,19 @@ export type EmailAttempt = {
   resolved_at: string | null;
 };
 export type EmailOperation = { operation_id: string; recipient: string };
-export type Invoice = Omit<InvoiceFields, "lines" | "discount" | "tax"> & InvoiceSummary & {
+export type Invoice = Omit<InvoiceFields, "lines" | "discount" | "tax" | "confirm_taxability_review"> & InvoiceSummary & {
   revision: number;
   has_graphic: boolean;
-  lines: (Line & { extended_amount: string })[];
+  lines: (Omit<Line, "taxable"> & { taxable: boolean | null; extended_amount: string })[];
   discount: Adjustment & { amount: string };
   tax: Adjustment & { amount: string };
+  tax_profile_id: string | null;
+  tax_profile: TaxRateSnapshot | null;
+  taxability_review_required: boolean;
+  taxable_subtotal: string | null;
+  nontaxable_subtotal: string | null;
+  taxable_discount: string | null;
+  discounted_taxable_subtotal: string | null;
   subtotal: string;
   discounted_subtotal: string;
   last_email_attempt: EmailAttempt | null;
@@ -64,6 +77,8 @@ export type InvoiceSettings = {
   starting_number: number;
   starting_number_locked: boolean;
   has_graphic: boolean;
+  default_line_taxable: boolean;
+  default_tax_profile_id: string | null;
 };
 
 export function invoiceApi(request: AuthenticatedRequester, organizationId: number, signal: AbortSignal) {
@@ -97,7 +112,13 @@ export function invoiceApi(request: AuthenticatedRequester, organizationId: numb
       return request<Blob>(`${base}${invoice.id}/pdf/${path}${params.size ? `?${params}` : ""}`, { ...options, binary: true });
     },
     settings: () => request<InvoiceSettings>(`${base}settings/`, options),
-    saveSettings: (body: { letterhead: Letterhead; starting_number?: number }) => patch<InvoiceSettings>("settings/", body),
+    saveSettings: (body: Partial<Pick<InvoiceSettings, "letterhead" | "starting_number" | "default_line_taxable" | "default_tax_profile_id">>) =>
+      patch<InvoiceSettings>("settings/", body),
+    taxRates: (page: number, scope: "active" | "all") =>
+      request<TaxRatePage>(`${base}tax-rates/?page=${page}&scope=${scope}`, options),
+    createTaxRate: (data: TaxRateInput) => post<TaxRate>("tax-rates/", data),
+    updateTaxRate: (id: string, data: TaxRateInput) => patch<TaxRate>(`tax-rates/${id}/`, data),
+    archiveTaxRate: (id: string) => post<TaxRate>(`tax-rates/${id}/archive/`, {}),
     uploadGraphic: (graphic: File) => {
       const body = new FormData();
       body.set("graphic", graphic);

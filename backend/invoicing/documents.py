@@ -231,8 +231,11 @@ def _render(invoice, lines, draft):
             DocumentText(label, numeric_label) for label in ("Quantity", "Unit price", "Amount")
         )]]
         for line in lines:
+            description = " ".join(line["description"].split())
+            if line["taxable"] is True:
+                description += "\nTaxable"
             rows.append([
-                DocumentText(" ".join(line["description"].split()), regular),
+                DocumentText(description, regular),
                 DocumentText(format(line["quantity"], ".3f").rstrip("0").rstrip("."), numeric),
                 DocumentText(f'${line["unit_price"]:,.2f}', numeric),
                 DocumentText(f'${line["extended_amount"]:,.2f}', numeric),
@@ -243,20 +246,35 @@ def _render(invoice, lines, draft):
             ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
         ]))
         story.extend([Spacer(1, 14), items])
-    totals = [("Subtotal", invoice.subtotal)]
-    for name in ("discount", "tax"):
-        mode, value = getattr(invoice, f"{name}_mode"), getattr(invoice, f"{name}_value")
-        unit = f"{display_rate(value)}%" if mode == Mode.PERCENTAGE else f"${value:,.2f}"
-        totals.append((f"{name.title()} ({mode}, {unit})", getattr(invoice, f"{name}_amount")))
-        if name == "discount":
-            totals.append(("Discounted subtotal", invoice.discounted_subtotal))
+    discount_unit = (f"{display_rate(invoice.discount_value)}%" if invoice.discount_mode == Mode.PERCENTAGE
+                     else f"${invoice.discount_value:,.2f}")
+    totals = [
+        ("Subtotal", invoice.subtotal),
+        (f"Discount ({invoice.discount_mode}, {discount_unit})", invoice.discount_amount),
+        ("Discounted subtotal", invoice.discounted_subtotal),
+    ]
+    if invoice.taxable_subtotal is not None:
+        totals.extend([
+            ("Taxable subtotal", invoice.taxable_subtotal),
+            ("Non-taxable subtotal", invoice.nontaxable_subtotal),
+            ("Discount allocated to taxable lines", invoice.taxable_discount),
+            ("Discounted taxable subtotal", invoice.discounted_taxable_subtotal),
+        ])
+    if invoice.tax_mode == Mode.FIXED:
+        tax_label = f"Tax (manual fixed override, ${invoice.tax_value:,.2f})"
+    else:
+        label = invoice.tax_profile["name"] if invoice.tax_profile else "Custom rate"
+        tax_label = f"Tax ({label}, {display_rate(invoice.tax_value)}%)"
+    totals.append((tax_label, invoice.tax_amount))
     totals.append(("Total due (USD)", invoice.total_due))
     totals_table = Table(
         [[DocumentText(label, bold), DocumentText(f"${amount:,.2f}", numeric)] for label, amount in totals],
-        colWidths=[190, 114], hAlign="RIGHT",
+        colWidths=[250, 114], hAlign="RIGHT",
     )
     totals_table.setStyle(TableStyle([("LINEABOVE", (0, -1), (-1, -1), 0.8, RULE)]))
     story.extend([Spacer(1, 12), totals_table])
+    if draft and invoice.taxability_review_required:
+        story.append(DocumentText("Line taxability must be reviewed before this draft can be issued.", regular))
     for label, value in (("Notes", invoice.notes), ("Payment instructions", invoice.payment_instructions)):
         if value.strip():
             story.extend([Spacer(1, 12), DocumentText(label, bold), DocumentText(value, regular)])

@@ -1,10 +1,15 @@
 import type { ReactNode } from "react";
 import { addressFields } from "../../api/contacts";
-import type { Adjustment, BillTo, Invoice, InvoiceFields as Draft, Letterhead, Terms } from "../../api/invoices";
+import type { Adjustment, BillTo, Invoice, InvoiceFields, Letterhead, TaxRate, Terms } from "../../api/invoices";
 import { ValidationField } from "../../components/ValidationForm";
-import { displayDecimal, fixedAdjustmentValue, invoiceMoney } from "./invoicePresentation";
+import { ratePattern, taxRateLabel, displayDecimal, fixedAdjustmentValue, invoiceMoney } from "./invoicePresentation";
 import { contactButton as button, contactInput as input } from "../ContactForm";
 import type { BillingName } from "./billingName";
+import { TaxRateOptions, TaxRatePaging } from "./TaxRates";
+import { useTaxRates } from "./useTaxRates";
+import type { TaxRateAccess } from "./useTaxRates";
+
+export type InvoiceDraft = InvoiceFields & { selectedRate?: TaxRate };
 
 export function Field({ label, children, field }: {
   label: string; children: Parameters<typeof ValidationField>[0]["children"]; field?: string;
@@ -66,9 +71,11 @@ function TermsFields({ terms, change }: { terms: Terms; change: (terms: Terms) =
   );
 }
 
-function AdjustmentFields({ name, adjustment, change }: {
+function AdjustmentFields({ name, adjustment, change, profile, legacyValue }: {
   name: string; adjustment: Adjustment; change: (adjustment: Adjustment) => void;
+  profile?: boolean; legacyValue?: string;
 }) {
+  const newCustomRate = name === "Tax" && adjustment.mode === "percentage" && adjustment.value !== legacyValue;
   return (
     <fieldset className="min-w-0 rounded border p-3">
       <legend>{name}</legend>
@@ -81,14 +88,55 @@ function AdjustmentFields({ name, adjustment, change }: {
               : adjustment.value;
             change({ mode, value });
           }}>
-          <option value="fixed">Fixed amount (USD)</option><option value="percentage">Percentage</option>
+          <option value="fixed">{name === "Tax" ? "Manual fixed-tax override (USD)" : "Fixed amount (USD)"}</option>
+          <option value="percentage">Percentage</option>
         </select></Field>
         <Field label={`${name} value`} field={`${name.toLowerCase()}.value`}><input className={input} inputMode="decimal" maxLength={18}
-          value={adjustment.value} onChange={(event) => change({ ...adjustment, value: event.target.value })}
+          value={adjustment.value} readOnly={profile} pattern={newCustomRate ? ratePattern : undefined}
+          title={newCustomRate ? "Enter a percentage with up to two decimal places." : undefined}
+          onChange={(event) => change({ ...adjustment, value: event.target.value })}
           onBlur={() => change({ ...adjustment, value: displayDecimal(adjustment.value, 2, adjustment.mode === "percentage" ? 4 : 2) })} /></Field>
       </div>
     </fieldset>
   );
+}
+
+function TaxFields({ invoice, draft, change, listing }: {
+  invoice: Invoice; draft: InvoiceDraft; change: (draft: InvoiceDraft) => void;
+  listing: ReturnType<typeof useTaxRates>;
+}) {
+  const profile = draft.selectedRate ?? (draft.tax_profile_id ? invoice.tax_profile : null);
+  const rates = listing.current?.results ?? [];
+  return <div className="space-y-2">
+    {draft.tax.mode === "percentage" && <>
+      <p className="break-words">Tax rate: {profile ? taxRateLabel(profile) : "Custom rate"}</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="min-w-0 flex-1">
+          <Field label="Select a saved tax rate" field="tax_profile_id"><select className={input} value=""
+            disabled={rates.length === 0} onChange={(event) => {
+              const rate = rates.find(({ id }) => id === event.target.value);
+              if (rate) change({
+                ...draft, selectedRate: rate, tax_profile_id: rate.id, tax: { mode: "percentage", value: rate.rate },
+              });
+            }}>
+            <option value="">{rates.length ? "Choose an active rate" : "No rates on this page"}</option>
+            <TaxRateOptions rates={rates} />
+          </select></Field>
+        </div>
+        {profile && <button type="button" className={button} onClick={() =>
+          change({ ...draft, tax_profile_id: null, selectedRate: undefined })}>Use custom rate</button>}
+      </div>
+    </>}
+    <TaxRatePaging listing={listing} />
+    <AdjustmentFields name="Tax" adjustment={draft.tax} profile={Boolean(profile)}
+      legacyValue={invoice.tax.mode === "percentage" ? displayDecimal(invoice.tax.value, 2) : undefined}
+      change={(tax) => {
+        if (tax.mode !== draft.tax.mode || tax.value !== draft.tax.value) {
+          change({ ...draft, tax, tax_profile_id: null, selectedRate: undefined });
+        }
+      }} />
+    {draft.tax.mode === "fixed" && <p className="text-sm">Manual override. The fixed amount replaces calculated percentage tax.</p>}
+  </div>;
 }
 
 export function Totals({ invoice }: { invoice: Invoice }) {
@@ -97,19 +145,28 @@ export function Totals({ invoice }: { invoice: Invoice }) {
     <dt>Applied discount ({invoice.discount.mode === "fixed" ? invoiceMoney(invoice.discount.value) : `${displayDecimal(invoice.discount.value, 2)}%`})</dt>
     <dd>{invoiceMoney(invoice.discount.amount)}</dd>
     <dt>Discounted subtotal</dt><dd>{invoiceMoney(invoice.discounted_subtotal)}</dd>
-    <dt>Applied tax ({invoice.tax.mode === "fixed" ? invoiceMoney(invoice.tax.value) : `${displayDecimal(invoice.tax.value, 2)}%`})</dt>
+    {invoice.taxable_subtotal != null && <>
+      <dt>Taxable subtotal</dt><dd>{invoiceMoney(invoice.taxable_subtotal)}</dd>
+      <dt>Non-taxable subtotal</dt><dd>{invoiceMoney(invoice.nontaxable_subtotal!)}</dd>
+      <dt>Discount allocated to taxable lines</dt><dd>{invoiceMoney(invoice.taxable_discount!)}</dd>
+      <dt>Discounted taxable subtotal</dt><dd>{invoiceMoney(invoice.discounted_taxable_subtotal!)}</dd>
+    </>}
+    <dt className="break-words">Applied tax ({invoice.tax.mode === "fixed" ? `manual fixed override, ${invoiceMoney(invoice.tax.value)}`
+      : `${invoice.tax_profile?.name ?? "Custom rate"}, ${displayDecimal(invoice.tax.value, 2)}%`})</dt>
     <dd>{invoiceMoney(invoice.tax.amount)}</dd>
     <dt className="font-semibold">Total due (USD)</dt><dd className="font-semibold">{invoiceMoney(invoice.total_due)}</dd>
   </dl>;
 }
 
 export function InvoiceComposition({
-  invoice, draft, change, busy, dirty, billingName, changeBillingName,
+  invoice, draft, change, busy, dirty, billingName, changeBillingName, taxAccess,
 }: {
-  invoice: Invoice; draft: Draft; change: (draft: Draft) => void; busy: boolean; dirty: boolean;
+  invoice: Invoice; draft: InvoiceDraft; change: (draft: InvoiceDraft) => void; busy: boolean; dirty: boolean;
   billingName: BillingName; changeBillingName: (name: BillingName) => void;
+  taxAccess: TaxRateAccess;
 }) {
-  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => change({ ...draft, [key]: value });
+  const listing = useTaxRates(taxAccess, "active");
+  const set = <K extends keyof InvoiceDraft>(key: K, value: InvoiceDraft[K]) => change({ ...draft, [key]: value });
   return (
     <fieldset className="min-w-0 space-y-4" disabled={busy}>
       <PartyFields title="Bill to" field="bill_to" party={draft.bill_to} change={(value) => set("bill_to", value)}>
@@ -124,7 +181,7 @@ export function InvoiceComposition({
       </PartyFields>
       <LetterheadFields party={draft.letterhead} change={(value) => set("letterhead", value)} />
       <Field label="Draft graphic" field="graphic_action"><select className={input} value={draft.graphic_action ?? ""}
-        onChange={(event) => set("graphic_action", (event.target.value || undefined) as Draft["graphic_action"])}>
+        onChange={(event) => set("graphic_action", (event.target.value || undefined) as InvoiceDraft["graphic_action"])}>
         <option value="">{invoice.has_graphic ? "Retain the draft’s saved graphic" : "Keep this draft without a graphic"}</option>
         <option value="use_current">Use the current Invoicing settings graphic</option>
         <option value="remove">Remove the draft graphic</option>
@@ -141,7 +198,7 @@ export function InvoiceComposition({
         <legend className="font-semibold">Line items</legend>
         {draft.lines.map((line, index) => {
           const number = index + 1;
-          const update = (key: keyof Draft["lines"][number], value: string) =>
+          const update = <K extends keyof InvoiceDraft["lines"][number]>(key: K, value: InvoiceDraft["lines"][number][K]) =>
             set("lines", draft.lines.map((item, position) => position === index ? { ...item, [key]: value } : item));
           return <fieldset key={index} className="min-w-0 space-y-2 rounded border p-2">
             <legend>Line {number}</legend>
@@ -155,6 +212,18 @@ export function InvoiceComposition({
                 maxLength={15} onChange={(event) => update("unit_price", event.target.value)}
                 onBlur={() => update("unit_price", displayDecimal(line.unit_price, 2, 2))} /></Field>
             </div>
+            {line.taxable === undefined
+              ? <Field label={`Taxability ${number}`} field={`lines.${index}.taxable`}>
+                <select className={input} value="" onChange={(event) => update("taxable", event.target.value === "taxable")}>
+                  <option value="" disabled>Not recorded</option>
+                  <option value="taxable">Taxable</option>
+                  <option value="nontaxable">Non-taxable</option>
+                </select>
+              </Field>
+              : <Field label={`Taxable ${number}`} field={`lines.${index}.taxable`}>
+                <input type="checkbox" className="h-4 w-4 accent-blue-700" checked={line.taxable}
+                  onChange={(event) => update("taxable", event.target.checked)} />
+              </Field>}
             {invoice.lines[index]?.description === line.description &&
               displayDecimal(invoice.lines[index].quantity, 0) === line.quantity &&
               displayDecimal(invoice.lines[index].unit_price, 2) === line.unit_price &&
@@ -163,11 +232,17 @@ export function InvoiceComposition({
               set("lines", draft.lines.filter((_, position) => position !== index))}>Remove line {number}</button>
           </fieldset>;
         })}
-        <button className={button} type="button" disabled={draft.lines.length >= 100} onClick={() =>
-          set("lines", [...draft.lines, { description: "", quantity: "1", unit_price: "0.00" }])}>Add line</button>
+        <button className={button} type="button" disabled={draft.lines.length >= 100 || listing.defaultLineTaxable === undefined}
+          onClick={() => set("lines", [...draft.lines, {
+            description: "", quantity: "1", unit_price: "0.00", taxable: listing.defaultLineTaxable,
+          }])}>Add line</button>
       </fieldset>
       <AdjustmentFields name="Discount" adjustment={draft.discount} change={(value) => set("discount", value)} />
-      <AdjustmentFields name="Tax" adjustment={draft.tax} change={(value) => set("tax", value)} />
+      <TaxFields invoice={invoice} draft={draft} change={change} listing={listing} />
+      {invoice.taxability_review_required && <Field label="I reviewed the taxability of every line" field="confirm_taxability_review">
+        <input type="checkbox" className="h-4 w-4 accent-blue-700" checked={draft.confirm_taxability_review ?? false}
+          onChange={(event) => set("confirm_taxability_review", event.target.checked)} />
+      </Field>}
       {dirty && <p className="text-sm">Totals reflect the saved revision.</p>}
       <Totals invoice={invoice} />
       <Field label="Notes" field="notes"><textarea className={input} maxLength={2000} value={draft.notes}
@@ -200,6 +275,7 @@ export function CompositionDetail({ invoice }: { invoice: Invoice }) {
         {invoice.lines.map((line, index) => <li key={index} className="break-words rounded border p-2">
           <p>{line.description}</p>
           <p className="text-sm">{displayDecimal(line.quantity, 0)} × {invoiceMoney(line.unit_price)} = {invoiceMoney(line.extended_amount)}</p>
+          {line.taxable != null && <p className="text-sm">{line.taxable ? "Taxable" : "Non-taxable"}</p>}
         </li>)}
       </ul>
       <Totals invoice={invoice} />

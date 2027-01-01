@@ -4,7 +4,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
-from django.db.models.functions import Length
+from django.db.models.functions import Length, Lower
 from django.db.models.lookups import GreaterThan, LessThanOrEqual
 
 
@@ -45,6 +45,27 @@ def default_terms():
     return {"kind": "due_on_receipt"}
 
 
+class TaxRateProfile(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT)
+    name = models.CharField(max_length=100)
+    rate = models.DecimalField(max_digits=5, decimal_places=2)
+    country = models.CharField(max_length=100, blank=True)
+    region = models.CharField(max_length=100, blank=True)
+    locality = models.CharField(max_length=100, blank=True)
+    note = models.CharField(max_length=500, blank=True)
+    archived = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(Lower("name"), "organization", condition=Q(archived=False),
+                                    name="invoice_tax_rate_active_name"),
+            models.CheckConstraint(condition=Q(rate__range=(0, 100)), name="invoice_tax_rate_range"),
+        ]
+
+
 class InvoiceSettings(models.Model):
     organization = models.OneToOneField("organizations.Organization", on_delete=models.PROTECT)
     letterhead = models.JSONField(default=dict)
@@ -52,6 +73,8 @@ class InvoiceSettings(models.Model):
     starting_number = models.PositiveIntegerField(default=1)
     next_number = models.PositiveIntegerField(default=1)
     starting_number_locked = models.BooleanField(default=False)
+    default_line_taxable = models.BooleanField(default=False, db_default=False)
+    default_tax_profile = models.ForeignKey(TaxRateProfile, on_delete=models.PROTECT, null=True)
 
     class Meta:
         constraints = [
@@ -78,12 +101,19 @@ class Invoice(models.Model):
     currency = models.CharField(max_length=3, default="USD", editable=False)
     subtotal = money()
     discounted_subtotal = money()
-    discount_mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.FIXED)
+    discount_mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.PERCENTAGE)
     discount_value = adjustment_value()
     discount_amount = money()
-    tax_mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.FIXED)
+    tax_mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.PERCENTAGE)
     tax_value = adjustment_value()
     tax_amount = money()
+    tax_profile_id = models.UUIDField(null=True, editable=False)
+    tax_profile = models.JSONField(null=True, editable=False)
+    taxable_subtotal = models.DecimalField(max_digits=14, decimal_places=2, null=True)
+    nontaxable_subtotal = models.DecimalField(max_digits=14, decimal_places=2, null=True)
+    taxable_discount = models.DecimalField(max_digits=14, decimal_places=2, null=True)
+    discounted_taxable_subtotal = models.DecimalField(max_digits=14, decimal_places=2, null=True)
+    taxability_review_required = models.BooleanField(default=False, db_default=False)
     total_due = money()
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -122,6 +152,7 @@ class InvoiceLine(models.Model):
     quantity = models.DecimalField(max_digits=9, decimal_places=3)
     unit_price = money()
     extended_amount = money()
+    taxable = models.BooleanField(null=True)
 
     class Meta:
         ordering = ["position"]
