@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import App from "../App";
+import { PRODUCT_LIST_PATH } from "../api/products";
 import type { OperatorOrganization } from "../types/operator";
 
 const identity = {
@@ -10,6 +11,7 @@ const identity = {
 };
 
 const customerIdentityPath = "/api/installation/customer-identity/";
+const installationDescriptionPath = "/api/installation/description/";
 const ciamPath = "/api/operator/organizations/10/capabilities/ciam/";
 
 const managementSignIn = "/api/operator/sign-in/";
@@ -33,6 +35,7 @@ function reply(body: unknown, status = 200) {
 
 function mockSession({
   websiteSettings = () => reply({}, 404),
+  installationDescription = () => reply({ sections: [] }),
   signedIn = true,
   access = () => reply({ organizations: [harbor] }),
   refresh,
@@ -47,6 +50,7 @@ function mockSession({
   invoices = () => reply({ results: [], page: 1, has_more: false }),
 }: {
   websiteSettings?: (init?: RequestInit) => Response;
+  installationDescription?: () => Response;
   signedIn?: boolean;
   access?: () => Response | Promise<Response>;
   refresh?: () => Response | Promise<Response>;
@@ -88,7 +92,7 @@ function mockSession({
           is_configured_storefront: false, actions: [],
         }],
       });
-      case "/api/installation/description/": return reply({ sections: [] });
+      case installationDescriptionPath: return installationDescription();
       default: throw new Error("Unexpected request: " + String(input));
     }
   });
@@ -119,6 +123,7 @@ describe("Management at /manage", () => {
     let settings = { website_title: "Commerce Architect", website_description: "Default description" };
     mockSession({
       access: () => reply({ organizations: [{ ...harbor, website_settings_available: true }] }),
+      installationDescription: () => reply({ sections: [], ...settings }),
       websiteSettings: (init) => {
         if (init?.method === "PUT") {
           const next = JSON.parse(String(init.body)) as typeof settings;
@@ -128,7 +133,7 @@ describe("Management at /manage", () => {
         return reply(settings);
       },
     });
-    render(<App />);
+    const { unmount } = render(<App />);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Organization" }));
     const title = await screen.findByRole("textbox", { name: "Website title" });
@@ -144,17 +149,50 @@ describe("Management at /manage", () => {
     await user.clear(description);
     await user.click(save);
     expect(await screen.findByText("Website settings saved.")).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Commerce Architect Management" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Harbor" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Capabilities" }));
     await user.click(await screen.findByRole("button", { name: "Organization" }));
     expect(await screen.findByRole("textbox", { name: "Website title" })).toHaveValue("Harbor Supply");
     expect(screen.getByRole("textbox", { name: "Website description" })).toHaveValue("");
+    unmount();
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Harbor" })).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: "Harbor Supply Management" })).toBeVisible();
+  });
+
+  it.each([
+    { ciam: false, products: false }, { ciam: true, products: false },
+    { ciam: false, products: true }, { ciam: true, products: true },
+  ])("uses the website title before and after sign-in with CIAM $ciam and Product Commerce $products", async ({ ciam, products }) => {
+    const fetch = mockSession({
+      signedIn: false,
+      customerIdentity: () => ciam,
+      ciamDetail: () => reply({ organization_id: 10, key: "ciam", state: { configured: ciam, is_enabled: ciam }, actions: [] }),
+      installationDescription: () => reply({
+        website_title: "<Harbor> & Sons",
+        sections: products ? [{ type: "product_commerce", data_url: PRODUCT_LIST_PATH }] : [],
+      }),
+    });
+    render(<App />);
+    await screen.findByRole("heading", { name: "Operator sign-in" });
+    const heading = { level: 1, name: "<Harbor> & Sons Management" };
+    expect(screen.getByRole("heading", heading)).toBeVisible();
+
+    await submitLogin();
+    expect(await screen.findByRole("heading", { name: "Harbor" })).toBeVisible();
+    expect(await screen.findByText(`Customer accounts: ${ciam ? "Enabled" : "Disabled"}`)).toBeVisible();
+    expect(screen.getByRole("heading", heading)).toBeVisible();
+    const paths = fetch.mock.calls.map(([path]) => path);
+    expect(paths.filter((path) => path === installationDescriptionPath)).toHaveLength(1);
+    expect(paths).not.toContain(customerIdentityPath);
+    expect(paths).not.toContain(PRODUCT_LIST_PATH);
   });
 
   it("signs in an Owner without rendering public authentication or fetching products", async () => {
     const fetch = mockSession({ signedIn: false });
     render(<App />);
+    await screen.findByRole("heading", { name: "Operator sign-in" });
+    expect(screen.getByRole("heading", { level: 1, name: "Commerce Architect Management" })).toBeVisible();
     const user = await submitLogin();
 
     expect(await screen.findByRole("heading", { name: "Capabilities" })).toBeVisible();

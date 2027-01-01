@@ -16,7 +16,7 @@ import {
 import type { AuthUser } from "./api/auth";
 import { getOperatorAccessContext, signInToManagement } from "./api/operator";
 import type { WebsiteHeader } from "./api/storefront";
-import { getInstallationDescription } from "./api/storefront";
+import { defaultWebsiteHeader, getInstallationDescription } from "./api/storefront";
 import { ApiError, createAuthenticatedRequester, SessionExpiredError, SESSION_EXPIRED_MESSAGE } from "./api/client";
 import type { AuthenticatedRequester } from "./api/client";
 import { ValidationField, ValidationForm } from "./components/ValidationForm";
@@ -486,10 +486,12 @@ function ManageBusinessLink({ request }: { request: AuthenticatedRequester }) {
 }
 
 function ManagementReadiness({ children, renderPage }: {
-  children: ReactNode;
+  children: (websiteTitle: string) => ReactNode;
   renderPage: (content: ReactNode) => ReactNode;
 }) {
-  const [readiness, setReadiness] = useState<"loading" | "uninitialized" | "ready" | "error">("loading");
+  const [readiness, setReadiness] = useState<
+    { state: "loading" | "uninitialized" | "error" } | { state: "ready"; websiteTitle: string }
+  >({ state: "loading" });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -497,25 +499,28 @@ function ManagementReadiness({ children, renderPage }: {
     getInstallationDescription(controller.signal)
       .then((description) => {
         if (!controller.signal.aborted) {
-          setReadiness(description.setupPending && description.uninitialized ? "uninitialized" : "ready");
+          setReadiness(description.setupPending && description.uninitialized ? { state: "uninitialized" } : {
+            state: "ready",
+            websiteTitle: (description.setupPending ? defaultWebsiteHeader : description.header).website_title,
+          });
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setReadiness("error");
+        if (!controller.signal.aborted) setReadiness({ state: "error" });
       });
     return () => controller.abort();
   }, [attempt]);
 
-  if (readiness === "ready") return children;
-  if (readiness === "loading") return renderPage(<p role="status">Checking installation readiness…</p>);
-  if (readiness === "uninitialized") return renderPage(<p>This site is currently being prepared.</p>);
+  if (readiness.state === "ready") return children(readiness.websiteTitle);
+  if (readiness.state === "loading") return renderPage(<p role="status">Checking installation readiness…</p>);
+  if (readiness.state === "uninitialized") return renderPage(<p>This site is currently being prepared.</p>);
   return renderPage(
     <div className="space-y-3">
       <Feedback tone="error">Management is temporarily unavailable. Try again.</Feedback>
       <button
         className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
         onClick={() => {
-          setReadiness("loading");
+          setReadiness({ state: "loading" });
           setAttempt((value) => value + 1);
         }}
         type="button"
@@ -691,12 +696,12 @@ function App() {
     authTrigger.current?.focus();
   }
 
-  function renderManagementPage(content: ReactNode, authorized = false) {
+  function renderManagementPage(content: ReactNode, authorized = false, websiteTitle = defaultWebsiteHeader.website_title) {
     return (
       <>
         <header className="border-b border-slate-200 bg-white">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-6">
-            <h1 className="text-2xl font-bold">Commerce Architect Management</h1>
+            <h1 className="min-w-0 break-words text-2xl font-bold">{websiteTitle} Management</h1>
             <div className="flex flex-wrap items-center gap-4">
               <a className="text-sm font-semibold text-blue-700 underline" href="/">View site</a>
               {authorized && user && accessToken && (
@@ -757,12 +762,13 @@ function App() {
     );
   }
 
-  function managementContent() {
+  function managementContent(websiteTitle: string) {
+    const renderPage = (content: ReactNode, authorized = false) => renderManagementPage(content, authorized, websiteTitle);
     if (restoring || signingOut) {
-      return renderManagementPage(<p role="status">{restoring ? "Restoring your session…" : "Signing out…"}</p>);
+      return renderPage(<p role="status">{restoring ? "Restoring your session…" : "Signing out…"}</p>);
     }
     if (managementDenied) {
-      return renderManagementPage(
+      return renderPage(
         <div className="space-y-3">
           <p>Sign out to use a different account.</p>
           <button
@@ -777,7 +783,7 @@ function App() {
       );
     }
     if (restoreFailed) {
-      return renderManagementPage(
+      return renderPage(
         <div className="space-y-3">
           <button
             className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
@@ -807,15 +813,15 @@ function App() {
             setSessionMessage("Sign in again before reauthenticating.");
             setSessionMessageSuccess(false);
           }}
-          renderPage={renderManagementPage}
+          renderPage={renderPage}
         />
       );
     }
-    return renderManagementPage(<AuthPanel onLogin={completeLogin} operator />);
+    return renderPage(<AuthPanel onLogin={completeLogin} operator />);
   }
 
   if (management) {
-    return <ManagementReadiness renderPage={renderManagementPage}>{managementContent()}</ManagementReadiness>;
+    return <ManagementReadiness renderPage={renderManagementPage}>{managementContent}</ManagementReadiness>;
   }
 
   const publicPanelVisible = !restoring && !signingOut && visiblePanel !== null;
