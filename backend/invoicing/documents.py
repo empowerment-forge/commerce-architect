@@ -236,6 +236,62 @@ def render(invoice, lines, *, draft=False):
         raise InvoiceError("invoice_pdf_failed") from None
 
 
+def financial_summary(invoice, has_line_discounts, regular, bold, numeric, numeric_label):
+    subtotal = [("Gross subtotal" if has_line_discounts else "Subtotal", invoice.subtotal)]
+    if has_line_discounts:
+        subtotal.extend([
+            ("Total line discounts", -invoice.line_discount_total),
+            ("Net subtotal", net_subtotal(invoice)),
+        ])
+    if invoice.discount_amount:
+        label = "Invoice-wide discount"
+        if invoice.discount_mode == Mode.PERCENTAGE:
+            label += f" ({display_rate(invoice.discount_value)}%)"
+        subtotal.extend([
+            (label, -invoice.discount_amount),
+            ("Discounted subtotal", invoice.discounted_subtotal),
+        ])
+
+    tax = []
+    if invoice.tax_mode == Mode.FIXED:
+        tax_label = f"Tax (manual fixed override, ${invoice.tax_value:,.2f})"
+    else:
+        if invoice.taxable_subtotal is not None:
+            tax.append(("Taxable net subtotal", net_subtotal(invoice, "taxable_net_subtotal")))
+            if invoice.discount_amount:
+                tax.extend([
+                    ("Taxable portion of invoice-wide discount", -invoice.taxable_discount),
+                    ("Taxable amount after discounts", invoice.discounted_taxable_subtotal),
+                ])
+        rate_name = invoice.tax_profile["name"] if invoice.tax_profile else "Custom rate"
+        tax_label = f"Tax ({rate_name}, {display_rate(invoice.tax_value)}%)"
+    tax.append((tax_label, invoice.tax_amount))
+
+    due = [(f"Total due ({invoice.currency})", invoice.total_due)]
+    rows = []
+    rules = [
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ]
+    for heading, amounts in (("Invoice subtotal", subtotal), ("Tax calculation", tax), ("Amount due", due)):
+        start = len(rows)
+        rows.append([DocumentText(heading, bold), ""])
+        for label, amount in amounts:
+            money = f"${abs(amount):,.2f}"
+            emphasized = heading == "Amount due"
+            rows.append([
+                DocumentText(label, bold if emphasized else regular),
+                DocumentText(f"-{money}" if amount < 0 else money, numeric_label if emphasized else numeric),
+            ])
+        rules.extend([
+            ("LINEABOVE", (0, start), (-1, start), 0.8, RULE),
+            ("TOPPADDING", (0, start), (-1, start), 3),
+            ("NOSPLIT", (0, start), (-1, len(rows) - 1)),
+        ])
+    return Table(rows, colWidths=[250, 114], hAlign="RIGHT", style=TableStyle(rules))
+
+
 def _render(invoice, lines, draft):
     regular = ParagraphStyle("InvoiceBody", fontName="Invoice", fontSize=9, leading=13)
     bold = ParagraphStyle("InvoiceLabel", parent=regular, fontName="InvoiceBold")
@@ -257,7 +313,10 @@ def _render(invoice, lines, draft):
             DocumentText("Description", bold),
             DocumentText("Taxable", taxable_label),
             *([DocumentText("Discount", numeric_label)] if has_line_discounts else []),
-            *(DocumentText(label, numeric_label) for label in ("Quantity", "Unit price", "Amount")),
+            DocumentText("Quantity", numeric_label),
+            DocumentText("Unit price", numeric_label),
+            *([DocumentText("Total", numeric_label)] if has_line_discounts else []),
+            DocumentText("Amount", numeric_label),
         ]]
         for line in lines:
             description = " ".join(line["description"].split())
@@ -276,12 +335,25 @@ def _render(invoice, lines, draft):
             rows.append(row + [
                 DocumentText(format(line["quantity"], ".3f").rstrip("0").rstrip("."), numeric),
                 DocumentText(f'${line["unit_price"]:,.2f}', numeric),
+                *([DocumentText(f'${line["extended_amount"]:,.2f}', numeric)] if has_line_discounts else []),
                 DocumentText(f'${line["net_extended_amount"]:,.2f}', numeric),
             ])
-        other_widths = [
-            8 + ceil(max(pdfmetrics.stringWidth(cell.text, cell.style.fontName, cell.style.fontSize) for cell in column))
+        text_widths = [
+            max(pdfmetrics.stringWidth(cell.text, cell.style.fontName, cell.style.fontSize) for cell in column)
             for column in zip(*(row[1:] for row in rows))
         ]
+        # Large monetary values must fit without squeezing out the description or wrapping a price.
+        available = WIDTH - 90 - 9 * len(text_widths)
+        scale = min(1, available / sum(text_widths))
+        if scale < 1:
+            compact_styles = {
+                style.name: ParagraphStyle(style.name, parent=style, fontSize=style.fontSize * scale)
+                for style in (numeric, numeric_label, taxable_label, taxable_mark)
+            }
+            for row in rows:
+                for cell in row[1:]:
+                    cell.style = compact_styles[cell.style.name]
+        other_widths = [8 + ceil(width * scale) for width in text_widths]
         items = LongTable(rows, colWidths=[WIDTH - sum(other_widths), *other_widths], repeatRows=1)
         items.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#edf2f7")),
@@ -290,47 +362,7 @@ def _render(invoice, lines, draft):
             ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
         ]))
         story.extend([Spacer(1, 14), items])
-    discount_unit = (f"{display_rate(invoice.discount_value)}%" if invoice.discount_mode == Mode.PERCENTAGE
-                     else f"${invoice.discount_value:,.2f}")
-    totals = [("Gross subtotal" if has_line_discounts else "Subtotal", invoice.subtotal)]
-    if has_line_discounts:
-        totals.extend([
-            ("Total line discounts", invoice.line_discount_total),
-            ("Net subtotal", net_subtotal(invoice)),
-        ])
-    if invoice.discount_amount:
-        label = "Invoice-wide discount" if has_line_discounts else "Discount"
-        totals.extend([
-            (f"{label} ({invoice.discount_mode}, {discount_unit})", invoice.discount_amount),
-            ("Discounted subtotal", invoice.discounted_subtotal),
-        ])
-    if invoice.taxable_subtotal is not None:
-        taxable_total_label = "Taxable net subtotal" if has_line_discounts else "Taxable subtotal"
-        nontaxable_total_label = "Non-taxable net subtotal" if has_line_discounts else "Non-taxable subtotal"
-        totals.extend([
-            (taxable_total_label, net_subtotal(invoice, "taxable_net_subtotal")),
-            (nontaxable_total_label, net_subtotal(invoice, "nontaxable_net_subtotal")),
-        ])
-        if invoice.discount_amount:
-            totals.append(("Discount allocated to taxable lines", invoice.taxable_discount))
-        if invoice.discount_amount or not has_line_discounts:
-            totals.append(("Discounted taxable subtotal", invoice.discounted_taxable_subtotal))
-    if invoice.tax_mode == Mode.FIXED:
-        tax_label = f"Tax (manual fixed override, ${invoice.tax_value:,.2f})"
-    else:
-        label = invoice.tax_profile["name"] if invoice.tax_profile else "Custom rate"
-        tax_label = f"Tax ({label}, {display_rate(invoice.tax_value)}%)"
-    totals.append((tax_label, invoice.tax_amount))
-    totals.append(("Total due (USD)", invoice.total_due))
-    totals_table = Table(
-        [[DocumentText(label, bold), DocumentText(f"${amount:,.2f}", numeric)] for label, amount in totals],
-        colWidths=[250, 114], hAlign="RIGHT",
-    )
-    totals_table.setStyle(TableStyle([
-        ("TOPPADDING", (0, 0), (-1, -2), 1), ("BOTTOMPADDING", (0, 0), (-1, -2), 1),
-        ("LINEABOVE", (0, -1), (-1, -1), 0.8, RULE),
-    ]))
-    story.extend([Spacer(1, 12), totals_table])
+    story.extend([Spacer(1, 12), financial_summary(invoice, has_line_discounts, regular, bold, numeric, numeric_label)])
     if draft and invoice.taxability_review_required:
         story.append(DocumentText("Line taxability must be reviewed before this draft can be issued.", regular))
     for label, value in (("Notes", invoice.notes), ("Payment instructions", invoice.payment_instructions)):

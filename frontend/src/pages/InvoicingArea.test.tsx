@@ -130,7 +130,7 @@ it("lets Staff create, edit, duplicate and confirm deletion with the current rev
   await user.type(screen.getByLabelText("Tax value"), "7.25");
   expect(screen.getByLabelText("Discount mode")).toHaveValue("percentage");
   expect(screen.getByRole("button", { name: "Preview PDF" })).toBeDisabled();
-  expect(screen.getByText(/Applied discount/)).toBeVisible();
+  expect(screen.getByText("Invoice-wide discount (12.50%)")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   expect(await screen.findByRole("heading", { name: /revision 2/ })).toBeVisible();
   expect(request).toHaveBeenCalledWith(url, expect.objectContaining({ method: "PATCH",
@@ -555,7 +555,7 @@ it("formats editable and read-only amounts while preserving a more precise perce
   const invoice: Invoice = {
     ...draft, discount: { mode: "percentage", value: "7.2501", amount: "0.73" },
     tax: { mode: "percentage", value: "1.0000", amount: "0.09" },
-    lines: [{ ...draft.lines[0], quantity: "1.250", unit_price: "8.00", extended_amount: "10.00" }],
+    lines: [{ ...draft.lines[0], quantity: "1.250", unit_price: "8.00", extended_amount: "10.00", net_extended_amount: "10.00" }],
   };
   const { user, request, unmount } = setup(invoice, (path, options) => {
     if (path === url && options?.method === "PATCH") return { ...invoice, revision: 2, notes: "Memo" };
@@ -574,9 +574,14 @@ it("formats editable and read-only amounts while preserving a more precise perce
   unmount();
   const read = setup({ ...invoice, status: "issued", number: 7 });
   await open(read.user, "Invoice 000007 · Billing name");
-  expect(await screen.findByText("1.25 × $8.00 = $10.00")).toBeVisible();
-  expect(screen.getByText("Applied discount (7.2501%)")).toBeVisible();
-  expect(screen.getByText("Applied tax (Custom rate, 1.00%)")).toBeVisible();
+  const table = within(await screen.findByRole("table"));
+  expect(table.getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+    "Description", "Taxability", "Quantity", "Unit price", "Amount",
+  ]);
+  expect(within(table.getByRole("row", { name: /Labor/ })).getAllByRole("cell").slice(1).map((cell) => cell.textContent))
+    .toEqual(["1.25", "$8.00", "$10.00"]);
+  expect(screen.getByText("Invoice-wide discount (7.2501%)")).toBeVisible();
+  expect(screen.getByText("Tax (Custom rate, 1.00%)")).toBeVisible();
 });
 
 it("focuses the first server-identified draft field and keeps contextual feedback adjacent", async () => {
@@ -668,11 +673,13 @@ it("sends explicit discounts for every replacement line and shows the saved mixe
       { description: "Labor", quantity: "1", unit_price: "600.00", taxable: false, discount: zeroLineDiscount },
     ] },
   }));
-  expect(screen.getByText("Line discount: 5.00% · $5.00 · Net amount: $95.00")).toBeVisible();
+  expect(screen.getByText("Line discount: 5.00% · -$5.00 · Net amount: $95.00")).toBeVisible();
   for (const [label, amount] of [
-    ["Gross subtotal", "$700.00"], ["Total line discounts", "$5.00"], ["Net subtotal", "$695.00"],
-    ["Invoice-wide discount (10.00%)", "$69.50"], ["Discounted taxable subtotal", "$85.50"],
-    ["Applied tax (Custom rate, 7.00%)", "$5.99"], ["Total due (USD)", "$631.49"],
+    ["Gross subtotal", "$700.00"], ["Total line discounts", "-$5.00"], ["Net subtotal", "$695.00"],
+    ["Invoice-wide discount (10.00%)", "-$69.50"], ["Discounted subtotal", "$625.50"],
+    ["Taxable net subtotal", "$95.00"], ["Taxable portion of invoice-wide discount", "-$9.50"],
+    ["Taxable amount after discounts", "$85.50"],
+    ["Tax (Custom rate, 7.00%)", "$5.99"], ["Total due (USD)", "$631.49"],
   ]) {
     expect(screen.getByText(label, { exact: true }).nextElementSibling).toHaveTextContent(amount);
   }
@@ -684,6 +691,54 @@ const marketRate = {
   created_at: draft.created_at, updated_at: draft.updated_at,
 };
 
+it("reconciles the approved review example in three sections and aligns read-only monetary columns", async () => {
+  const { user } = setup({
+    ...issued, subtotal: "3550.00", line_discount_total: "220.00", net_subtotal: "3330.00",
+    discounted_subtotal: "3163.50", discount: { mode: "percentage", value: "5.0000", amount: "166.50" },
+    taxable_subtotal: "2110.00", taxable_net_subtotal: "2000.00", nontaxable_subtotal: "1440.00",
+    nontaxable_net_subtotal: "1330.00", taxable_discount: "100.00", discounted_taxable_subtotal: "1900.00",
+    tax: { mode: "percentage", value: "7.0000", amount: "133.00" }, tax_profile: marketRate, total_due: "3296.50",
+    lines: [
+      { description: "Connectors", quantity: "10.000", unit_price: "200.00", taxable: true,
+        extended_amount: "2000.00", discount: { mode: "percentage", value: "5.00", amount: "100.00" },
+        net_extended_amount: "1900.00" },
+      { description: "Patch panel", quantity: "1.000", unit_price: "110.00", taxable: true,
+        extended_amount: "110.00", discount: { mode: "fixed", value: "10.00", amount: "10.00" },
+        net_extended_amount: "100.00" },
+      { description: "Labor", quantity: "1.000", unit_price: "1440.00", taxable: false,
+        extended_amount: "1440.00", discount: { mode: "fixed", value: "110.00", amount: "110.00" },
+        net_extended_amount: "1330.00" },
+      { description: "Included setup", quantity: "1.000", unit_price: "0.00", taxable: true,
+        extended_amount: "0.00", discount: { ...zeroLineDiscount, amount: "0.00" }, net_extended_amount: "0.00" },
+    ],
+  });
+  await open(user, "Invoice 000007 · Billing name");
+  const headings = screen.getAllByRole("heading", { name: /^(Invoice subtotal|Tax calculation|Amount due)$/ });
+  expect(headings.map((heading) => heading.textContent)).toEqual(["Invoice subtotal", "Tax calculation", "Amount due"]);
+  const expected = [
+    ["Gross subtotal", "$3,550.00", "Total line discounts", "-$220.00", "Net subtotal", "$3,330.00",
+      "Invoice-wide discount (5.00%)", "-$166.50", "Discounted subtotal", "$3,163.50"],
+    ["Taxable net subtotal", "$2,000.00", "Taxable portion of invoice-wide discount", "-$100.00",
+      "Taxable amount after discounts", "$1,900.00", "Tax (Market rate, 7.00%)", "$133.00"],
+    ["Total due (USD)", "$3,296.50"],
+  ];
+  headings.forEach((heading, index) => {
+    const rows = Array.from(heading.parentElement!.querySelectorAll("dt, dd"));
+    expect(rows.map((row) => row.textContent)).toEqual(expected[index]);
+    rows.filter((row) => row.tagName === "DD").forEach((value) => expect(value).toHaveClass("text-right", "tabular-nums"));
+  });
+  const table = within(screen.getByRole("table"));
+  for (const [line, values] of [
+    ["Connectors", ["$200.00", "$2,000.00", "5.00%-$100.00", "$1,900.00"]],
+    ["Patch panel", ["$110.00", "$110.00", "-$10.00", "$100.00"]],
+    ["Included setup", ["$0.00", "$0.00", "—", "$0.00"]],
+  ] as const) {
+    const amounts = within(table.getByRole("row", { name: new RegExp(line) })).getAllByRole("cell").slice(2);
+    expect(amounts.map((amount) => amount.textContent)).toEqual(values);
+    amounts.forEach((amount) => expect(amount).toHaveClass("text-right", "tabular-nums"));
+  }
+});
+
 it("inherits line taxability, submits a saved rate without a manual value, and shows saved breakdowns", async () => {
   const { user, request } = setup(draft, (path, options) => {
     if (path === ratesRoute + "?page=1&scope=active") {
@@ -692,7 +747,7 @@ it("inherits line taxability, submits a saved rate without a manual value, and s
     if (path === url && options?.method === "PATCH") {
       return {
         ...draft, revision: 2, tax_profile_id: marketRate.id, tax_profile: marketRate,
-        tax: { mode: "percentage", value: "7.0000", amount: "1.75" }, taxable_subtotal: "25.00",
+        tax: { mode: "percentage", value: "7.0000", amount: "1.75" }, taxable_subtotal: "25.00", taxable_net_subtotal: "25.00",
         nontaxable_subtotal: "10.10", taxable_discount: "0.00", discounted_taxable_subtotal: "25.00",
       };
     }
@@ -722,8 +777,8 @@ it("inherits line taxability, submits a saved rate without a manual value, and s
     ] },
   }));
   expect(screen.getByText(/Tax rate: Market rate · 7.00% · US \/ IN/)).toBeVisible();
-  expect(screen.getByText("Discounted taxable subtotal")).toBeVisible();
-  expect(screen.getByText("Applied tax (Market rate, 7.00%)").nextElementSibling).toHaveTextContent("$1.75");
+  expect(screen.getByText("Taxable amount after discounts")).toBeVisible();
+  expect(screen.getByText("Tax (Market rate, 7.00%)").nextElementSibling).toHaveTextContent("$1.75");
 });
 
 it("keeps a saved rate snapshot until explicit reselection and allows a custom fixed override", async () => {
@@ -752,6 +807,8 @@ it("keeps a saved rate snapshot until explicit reselection and allows a custom f
   expect(screen.getByText(/Manual override/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   await screen.findByRole("heading", { name: /revision 3/ });
+  expect(screen.getByText("Tax (manual fixed override, $8.00)").nextElementSibling).toHaveTextContent("$8.00");
+  expect(screen.queryByText("Taxable net subtotal")).toBeNull();
   expect(request).toHaveBeenCalledWith(url, expect.objectContaining({
     body: { revision: 2, tax: { mode: "fixed", value: "8.00" } },
   }));
