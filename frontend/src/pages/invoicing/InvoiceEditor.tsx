@@ -298,20 +298,25 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
             {!manual && <button className={button} type="button" disabled={busy}
               onClick={() => setManual(true)}>Use manual billing entry</button>}
           </InvoiceActionGroup>}
-      </> : <div className="flex flex-wrap gap-2">
-        {duplicate}
-        {invoice.status === "issued" && permissions.includes("invoices.void") &&
-          <button className={button} type="button" disabled={busy || pendingEmail} onClick={() => setConfirm("void")}>Void invoice</button>}
-        {invoice.status === "issued" && permissions.includes("invoices.send") && !recovery &&
-          <button className={button} type="button" disabled={busy || pendingEmail} onClick={() => beginEmail(false)}>
-            {attempt?.status === "submitted" ? "Resend email" : attempt?.status === "failed" ? "Retry email" : "Email invoice"}
-          </button>}
-        {recovery && permissions.includes("invoices.send") && <>
-          <button className={button} type="button" disabled={busy} onClick={() => beginEmail(true)}>Check or retry same email request</button>
-          <button className={button} type="button" disabled={busy} onClick={() => setRecovery(undefined)}>Dismiss recovered request</button>
-        </>}
-        {refreshButton}
-      </div>}
+      </> : <>
+        {(duplicate || (invoice.status === "issued" && permissions.includes("invoices.void"))
+          || (invoice.status === "issued" && permissions.includes("invoices.send") && !recovery) || recovery || refreshButton) &&
+          <InvoiceActionGroup label="Invoice actions">
+            {duplicate}
+            {invoice.status === "issued" && permissions.includes("invoices.void") &&
+              <button className="rounded-md border border-red-700 bg-white px-3 py-2 text-sm font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
+                type="button" disabled={busy || pendingEmail} onClick={() => setConfirm("void")}>Void invoice</button>}
+            {invoice.status === "issued" && permissions.includes("invoices.send") && !recovery &&
+              <button className={button} type="button" disabled={busy || pendingEmail} onClick={() => beginEmail(false)}>
+                {attempt?.status === "submitted" ? "Resend email" : attempt?.status === "failed" ? "Retry email" : "Email invoice"}
+              </button>}
+            {recovery && permissions.includes("invoices.send") && <>
+              <button className={button} type="button" disabled={busy} onClick={() => beginEmail(true)}>Check or retry same email request</button>
+              <button className={button} type="button" disabled={busy} onClick={() => setRecovery(undefined)}>Dismiss recovered request</button>
+            </>}
+            {refreshButton}
+          </InvoiceActionGroup>}
+      </>}
       <InvoicePDF key={`${invoice.id}:${invoice.revision}:${invoice.status}:${dirty}`} invoice={invoice}
         organizationId={organizationId} request={request} disabled={busy || dirty}
         onAccessError={onAccessError} onConflict={() => operation.run(
