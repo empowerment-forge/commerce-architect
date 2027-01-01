@@ -23,6 +23,7 @@ from catalog.services import CatalogBusyError
 
 from . import ciam
 from .authorization import OperatorAuthorizationDenied
+from .operator_requests import unique_json_members
 
 
 logger = logging.getLogger(__name__)
@@ -47,13 +48,6 @@ _DOMAIN_ERRORS = {
 
 def _error(status, code, detail):
     return Response({"code": code, "detail": detail}, status=status)
-
-
-def _unique_members(pairs):
-    values = dict(pairs)
-    if len(values) != len(pairs):
-        raise ValueError("Duplicate JSON member")
-    return values
 
 
 def _organization_id(value):
@@ -146,7 +140,7 @@ class CapabilityTransitionView(CapabilityView):
             return _error(415, *_FRAMEWORK_ERRORS[415])
 
         try:
-            data = json.loads(request.body.decode("utf-8"), object_pairs_hook=_unique_members)
+            data = json.loads(request.body.decode("utf-8"), object_pairs_hook=unique_json_members)
         except (ValueError, RecursionError):
             return _error(400, *_FRAMEWORK_ERRORS[400])
         if not isinstance(data, dict) or data.keys() != {"transition", "operation_id"}:

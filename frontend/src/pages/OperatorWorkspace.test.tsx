@@ -48,6 +48,7 @@ function mockSession({
   ciamTransition = () => reply({}, 400),
   contacts = () => reply({}, 404),
   invoices = () => reply({ results: [], page: 1, has_more: false }),
+  products = () => reply({ results: [], page: 1, has_more: false }),
 }: {
   websiteSettings?: (init?: RequestInit) => Response;
   installationDescription?: () => Response;
@@ -63,6 +64,7 @@ function mockSession({
   ciamTransition?: (init?: RequestInit) => Response;
   contacts?: (path: string, init?: RequestInit) => Response | Promise<Response>;
   invoices?: (path: string, init?: RequestInit) => Response | Promise<Response>;
+  products?: (path: string, init?: RequestInit) => Response | Promise<Response>;
 } = {}) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     if (/^\/api\/operator\/organizations\/\d+\/contacts\//.test(String(input))) {
@@ -70,6 +72,9 @@ function mockSession({
     }
     if (/^\/api\/operator\/organizations\/\d+\/invoices\//.test(String(input))) {
       return invoices(String(input), init);
+    }
+    if (/^\/api\/operator\/organizations\/\d+\/products\//.test(String(input))) {
+      return products(String(input), init);
     }
     switch (String(input)) {
       case "/api/auth/refresh/":
@@ -896,4 +901,219 @@ it("recovers from list and detail read failures and returns to the list when a c
   await user.click(await screen.findByRole("button", { name: "Try again" }));
   expect(await screen.findByText("This contact is unavailable.")).toBeVisible();
   expect(await screen.findByText("No contacts yet.")).toBeVisible();
+});
+
+const productRoot = "/api/operator/organizations/10/products/";
+const widget = {
+  portable_id: "00000000-0000-4000-8000-000000000001",
+  name: "Garden Widget", sku: "WIDGET-1", product_type: "physical" as const,
+  price: "12.50", stock_quantity: 0, is_active: false, description: "Two lines\nof detail",
+  created_at: "2026-12-31T00:00:00Z", updated_at: "2026-12-31T00:00:00Z",
+};
+const productDetail = `${productRoot}${widget.portable_id}/`;
+const withProducts: OperatorOrganization = {
+  ...harbor, areas: ["invoicing", "products", ...harbor.areas],
+  permissions: [...harbor.permissions, "invoices.view", "product_commerce.products.view", "product_commerce.products.edit"],
+};
+
+describe("Management Products", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.history.replaceState({}, "", "/manage");
+  });
+
+  it("navigates in area order, searches and pages, and opens read-only service records for staff", async () => {
+    const service = { ...widget, name: "Garden Service", sku: "SERVICE", product_type: "service" };
+    const product = vi.fn((url: string, init?: RequestInit) => {
+      if (url === productDetail) return reply(service);
+      const search = url.endsWith("search/") ? JSON.parse(String(init?.body)) : null;
+      return reply({
+        results: !search ? [widget] : search.query === "missing" ? [] : [search.page === 1 ? widget : service],
+        page: search?.page ?? 1,
+        has_more: Boolean(search && search.query !== "missing" && search.page === 1),
+      });
+    });
+    mockSession({
+      access: () => reply({ organizations: [{
+        ...withProducts, role: "staff",
+        permissions: withProducts.permissions.filter((permission) => !permission.endsWith(".edit")),
+      }] }),
+      products: product,
+    });
+    render(<App />);
+    const user = userEvent.setup();
+    const nav = await screen.findByRole("navigation", { name: "Management areas" });
+    expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual(
+      ["Invoicing", "Products", "Capabilities", "Organization"],
+    );
+    await user.click(within(nav).getByRole("button", { name: "Products" }));
+    await screen.findByRole("button", { name: widget.name });
+    expect(screen.getByRole("heading", { name: "Products" })).toHaveFocus();
+    expect(screen.getByText("$12.50")).toBeVisible();
+    expect(screen.getByText("Inactive")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "New product" })).toBeNull();
+    const search = screen.getByRole("searchbox", { name: "Search products" });
+    await user.type(search, "wIdGeT");
+    await user.click(await screen.findByRole("button", { name: "Next page" }));
+    await user.click(await screen.findByRole("button", { name: service.name }));
+    expect(await screen.findByRole("heading", { name: service.name })).toHaveFocus();
+    expect(screen.getByText("Service", { exact: true })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(product.mock.calls.filter(([url]) => url.endsWith("search/")).map(([, init]) => JSON.parse(String(init?.body))))
+      .toEqual([{ query: "wIdGeT", page: 1 }, { query: "wIdGeT", page: 2 }]);
+    await user.click(screen.getByRole("button", { name: "Back to products" }));
+    await user.clear(screen.getByRole("searchbox"));
+    await user.type(screen.getByRole("searchbox"), "missing");
+    expect(await screen.findByText("No matching products.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(await screen.findByRole("button", { name: widget.name })).toBeVisible();
+  });
+
+  it("keeps a draft and focuses validation, announces a save, and patches only changed fields", async () => {
+    let saved = widget;
+    const pending = deferredResponse();
+    const products = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        if (products.mock.calls.filter(([, options]) => options?.method === "POST").length === 1) {
+          return reply({ code: "invalid_request", errors: { sku: ["SKU is already in use."] } }, 400);
+        }
+        return pending.promise;
+      }
+      if (init?.method === "PATCH") {
+        saved = { ...saved, ...JSON.parse(String(init.body)) };
+        return reply(saved);
+      }
+      return url === productDetail ? reply(saved) : reply({ results: [saved], page: 1, has_more: false });
+    });
+    mockSession({ access: () => reply({ organizations: [withProducts] }), products });
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Products" }));
+    await user.click(await screen.findByRole("button", { name: "New product" }));
+    expect(screen.getByRole("heading", { name: "New product" })).toHaveFocus();
+    expect(screen.getByRole("checkbox", { name: "Active" })).toBeChecked();
+    expect(screen.getByLabelText("Description")).toHaveValue("");
+    const name = screen.getByLabelText("Name");
+    const sku = screen.getByLabelText("SKU");
+    const price = screen.getByLabelText("Price (USD)");
+    const stock = screen.getByLabelText("Stock quantity");
+    const save = screen.getByRole("button", { name: "Save product" });
+    await user.click(save);
+    expect(name).toHaveFocus();
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    expect(within(screen.getByRole("alert")).getByText(/Enter a name/)).toBeVisible();
+    await user.type(name, widget.name);
+    await user.type(sku, "ABC");
+    await user.type(price, "12.5");
+    await user.type(stock, "0");
+    await user.click(save);
+    expect(await screen.findByText("Check the product fields and try again.")).toBeVisible();
+    expect(sku).toHaveFocus();
+    expect(sku).toHaveAccessibleDescription(/SKU is already in use/);
+    expect(price).toHaveValue("12.50");
+    expect(name).toHaveValue(widget.name);
+    await user.clear(sku);
+    await user.type(sku, widget.sku);
+    await user.dblClick(save);
+    expect(screen.getByRole("status")).toHaveTextContent("Saving product");
+    expect(save).toBeDisabled();
+    const posts = products.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(posts).toHaveLength(2);
+    expect(JSON.parse(String(posts[1][1]?.body))).toEqual({
+      name: widget.name, sku: widget.sku, price: widget.price, stock_quantity: 0, description: "", is_active: true,
+    });
+    saved = { ...widget, description: "", is_active: true };
+    await act(async () => pending.resolve(reply(saved, 201)));
+    expect(await screen.findByRole("heading", { name: widget.name })).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("Product saved.");
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("checkbox", { name: "Active" }));
+    await user.click(screen.getByRole("button", { name: "Save product" }));
+    expect(await screen.findByText("Inactive")).toBeVisible();
+    const patch = products.mock.calls.find(([, init]) => init?.method === "PATCH");
+    expect(patch?.[0]).toBe(productDetail);
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ is_active: false });
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("Description"), "Cancelled");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText("Cancelled")).toBeNull();
+    expect(screen.getByRole("heading", { name: widget.name })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Back to products" }));
+    expect(await screen.findByText("Inactive")).toBeVisible();
+    expect(products.mock.calls.filter(([url]) => url === `${productRoot}?page=1`)).toHaveLength(2);
+  });
+
+  it("drops old results and drafts on organization change and falls back when access is revoked", async () => {
+    const old = deferredResponse();
+    let lost = false;
+    let oldSignal: AbortSignal | null | undefined;
+    const fresh: OperatorOrganization = {
+      ...orchard, areas: ["products", "organization"], permissions: [...orchard.permissions, "product_commerce.products.view"],
+    };
+    const access = vi.fn(() => reply({ organizations: [
+      withProducts, lost ? orchard : fresh,
+    ] }));
+    mockSession({
+      access,
+      products: (url, init) => {
+        if (url.startsWith(productRoot)) {
+          if (url.endsWith("search/")) {
+            oldSignal = init?.signal;
+            return old.promise;
+          }
+          return reply({ results: [widget], page: 1, has_more: false });
+        }
+        if (lost) return reply({ code: "operator_not_authorized" }, 403);
+        return reply({ results: [{ ...widget, name: "Orchard Widget" }], page: 1, has_more: false });
+      },
+    });
+    render(<App />);
+    const user = userEvent.setup();
+    await screen.findByRole("combobox", { name: "Organization to manage" });
+    const select = () => screen.getByRole("combobox", { name: "Organization to manage" });
+    await user.selectOptions(select(), "10");
+    await user.click(await screen.findByRole("button", { name: "Products" }));
+    await user.type(await screen.findByRole("searchbox"), "garden");
+    await waitFor(() => expect(oldSignal).toBeDefined());
+    await user.selectOptions(select(), "11");
+    expect(await screen.findByRole("button", { name: "Orchard Widget" })).toBeVisible();
+    expect(oldSignal?.aborted).toBe(true);
+    await act(async () => old.resolve(reply({ results: [widget], page: 1, has_more: false })));
+    expect(screen.queryByRole("button", { name: widget.name })).toBeNull();
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+
+    await user.selectOptions(select(), "10");
+    await user.click(await screen.findByRole("button", { name: "Products" }));
+    await user.click(await screen.findByRole("button", { name: "New product" }));
+    await user.type(screen.getByLabelText("Name"), "Unsaved Harbor product");
+    await user.selectOptions(select(), "11");
+    expect(await screen.findByRole("button", { name: "Orchard Widget" })).toBeVisible();
+    expect(screen.queryByDisplayValue("Unsaved Harbor product")).toBeNull();
+    expect(screen.queryByRole("button", { name: "New product" })).toBeNull();
+
+    lost = true;
+    await user.type(screen.getByRole("searchbox"), "access check");
+    expect(await screen.findByRole("heading", { name: "Organization", level: 3 })).toBeVisible();
+    expect(access).toHaveBeenCalledTimes(8);
+    expect(screen.queryByRole("button", { name: "Products" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Orchard Widget" })).toBeNull();
+  });
+
+  it("returns to the list after a missing detail and retries a failed list request", async () => {
+    let attempt = 0;
+    mockSession({
+      access: () => reply({ organizations: [withProducts] }),
+      products: (url) => url === productDetail
+        ? reply({ code: "product_not_found" }, 404)
+        : ++attempt === 1 ? reply({}, 500) : reply({ results: [widget], page: 1, has_more: false }),
+    });
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Products" }));
+    expect(await screen.findByText("Products could not be loaded.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await user.click(await screen.findByRole("button", { name: widget.name }));
+    expect(await screen.findByText("This product is unavailable.")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Products" })).toHaveFocus();
+  });
 });

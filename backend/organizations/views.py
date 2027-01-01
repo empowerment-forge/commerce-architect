@@ -17,6 +17,7 @@ from rest_framework.views import APIView
 from accounts.serializers import SessionTokenObtainPairSerializer
 from accounts.throttling import FirstOwnerAcceptanceThrottle
 from accounts.views import set_refresh_cookie
+from catalog.operator_products import products_available
 
 from .authorization import OperatorAuthorizationDenied, list_operator_contexts, require_management_sign_in
 from .bootstrap import accept_invitation, preview_invitation, register_first_owner
@@ -82,6 +83,8 @@ class OperatorAccessContextView(APIView):
             areas = ["contacts"] if CONTACTS_VIEW in context.permissions else []
             if INVOICES_VIEW in context.permissions:
                 areas.append("invoicing")
+            if products_available(context):
+                areas.append("products")
             if ORGANIZATION_CAPABILITIES_VIEW in context.permissions:
                 areas.append("capabilities")
             areas.append("organization")

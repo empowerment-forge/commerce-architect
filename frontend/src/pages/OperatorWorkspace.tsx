@@ -7,6 +7,7 @@ import type { AuthenticatedRequester } from "../api/client";
 import { getOperatorAccessContext } from "../api/operator";
 import type { ManagementArea, OperatorOrganization } from "../types/operator";
 import { InvoicingArea } from "./InvoicingArea";
+import { ProductsArea } from "./ProductsArea";
 import { ContactsArea } from "./ContactsArea";
 import { WebsiteSettings } from "./WebsiteSettings";
 import { CIAMCard } from "./CIAMCard";
@@ -28,11 +29,12 @@ type AccessResult = {
 const areaPermissions = {
   contacts: "contacts.view",
   invoicing: "invoices.view",
+  products: "product_commerce.products.view",
   capabilities: "organization.capabilities.view",
   organization: "organization.view",
 };
-const areaLabels = { contacts: "Contacts", invoicing: "Invoicing", capabilities: "Capabilities", organization: "Organization" };
-const areaOrder: ManagementArea[] = ["contacts", "invoicing", "capabilities", "organization"];
+const areaLabels = { contacts: "Contacts", invoicing: "Invoicing", products: "Products", capabilities: "Capabilities", organization: "Organization" };
+const areaOrder: ManagementArea[] = ["contacts", "invoicing", "products", "capabilities", "organization"];
 const roleLabels = {
   owner: "Owner",
   administrator: "Administrator",
@@ -50,9 +52,12 @@ type Props = {
 
 export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, renderPage }: Props) {
   const [check, setCheck] = useState<AccessCheck>({ selection: null });
+  const [accessRefresh, setAccessRefresh] = useState<{ check: AccessCheck; selection: Selection } | null>(null);
   const [result, setResult] = useState<AccessResult | null>(null);
   const [proof] = useState(createProductCommerceProof);
   const [cooldown, setCooldown] = useState<PasswordCooldown | null>(null);
+
+  const selection = check.selection ?? (accessRefresh?.check === check ? accessRefresh.selection : null);
 
   useEffect(() => proof.clear, [proof]);
 
@@ -68,8 +73,8 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
           proof.clear();
           onAccessDenied();
         } else {
-          const target = check.selection
-            ? organizations.find(({ id }) => id === check.selection?.organizationId)
+          const target = selection
+            ? organizations.find(({ id }) => id === selection.organizationId)
             : organizations.length === 1 ? organizations[0] : undefined;
           if (!target?.areas.includes("capabilities") || !target.permissions.includes(areaPermissions.capabilities)) {
             proof.clear();
@@ -88,7 +93,7 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
       },
     );
     return () => controller.abort();
-  }, [check, onAccessDenied, proof, request]);
+  }, [accessRefresh, check, onAccessDenied, proof, request, selection]);
 
   // Changing scope replaces the check and immediately hides the previous response.
   // A retry can have the same selection, so compare the request object itself.
@@ -99,7 +104,7 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
   if (current.status === "error") {
     return renderPage(
       <div className="space-y-3">
-        <button className={buttonStyle} onClick={() => setCheck({ ...check })} type="button">
+        <button className={buttonStyle} onClick={() => setCheck({ ...check, selection })} type="button">
           Try again
         </button>
         <Feedback tone="error">Management access could not be checked. Try again.</Feedback>
@@ -108,15 +113,17 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
   }
 
   const { organizations } = current;
-  const { selection } = check;
-  const organization = selection
-    ? organizations.find(({ id }) => id === selection.organizationId)
-    : organizations.length === 1 ? organizations[0] : undefined;
+  const selectedOrganization = organizations.find(({ id }) => id === selection?.organizationId);
+  const organization = selectedOrganization ?? (
+    (!selection || (selection.area === "products" && check.authorizationLost)) && organizations.length === 1
+      ? organizations[0]
+      : undefined
+  );
   const areas = areaOrder.filter((area) =>
     organization?.areas.includes(area) && organization.permissions.includes(areaPermissions[area]));
   const requestedArea = selection?.area;
-  const canFallback = !requestedArea || requestedArea === "contacts" || check.authorizationLost;
-  const area = requestedArea && areas.includes(requestedArea) ? requestedArea : canFallback ? areas[0] : undefined;
+  const canFallback = !requestedArea || requestedArea === "contacts" || requestedArea === "products" || check.authorizationLost;
+  const area = selectedOrganization && requestedArea && areas.includes(requestedArea) ? requestedArea : canFallback ? areas[0] : undefined;
   const unavailable = Boolean((selection || organization) && !area);
 
   return renderPage(
@@ -164,7 +171,7 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
             ))}
           </nav>
           <section className="rounded-xl border border-slate-200 bg-white p-5">
-            {area !== "contacts" && area !== "invoicing" && <h3 className="text-lg font-semibold">{areaLabels[area]}</h3>}
+            {area !== "contacts" && area !== "invoicing" && area !== "products" && <h3 className="text-lg font-semibold">{areaLabels[area]}</h3>}
             {area === "contacts" ? (
               <ContactsArea
                 key={organization.id}
@@ -186,6 +193,18 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
                 onSignInAgain={onSignInAgain}
                 onAuthorizationLost={() => setCheck({
                   selection: { organizationId: organization.id, area: "invoicing" },
+                  authorizationLost: true,
+                })}
+              />
+            ) : area === "products" ? (
+              <ProductsArea
+                key={organization.id}
+                organizationId={organization.id}
+                permissions={organization.permissions}
+                request={request}
+                onSignInAgain={onSignInAgain}
+                onAuthorizationLost={() => setCheck({
+                  selection: { organizationId: organization.id, area: "products" },
                   authorizationLost: true,
                 })}
               />
@@ -211,6 +230,10 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
                   })}
                   onCooldown={setCooldown}
                   onSignInAgain={onSignInAgain}
+                  onTransitionSaved={() => setAccessRefresh({
+                    check,
+                    selection: { organizationId: organization.id, area: "capabilities" },
+                  })}
                   organization={organization}
                   proof={proof}
                   request={request}

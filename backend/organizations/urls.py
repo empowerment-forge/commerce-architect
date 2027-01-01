@@ -12,6 +12,7 @@ from .website_settings import WebsiteSettingsView
 urlpatterns = [
     re_path(r"^organizations/(?P<organization_id>[1-9][0-9]*)/invoices/", include("invoicing.urls")),
     re_path(r"^organizations/(?P<organization_id>[1-9][0-9]*)/contacts/", include("contacts.urls")),
+    re_path(r"^organizations/(?P<organization_id>[1-9][0-9]*)/products/", include("catalog.operator_urls")),
     re_path(
         r"^organizations/(?P<organization_id>[1-9][0-9]{0,18})/website-settings/$",
         WebsiteSettingsView.as_view(), name="operator-website-settings",

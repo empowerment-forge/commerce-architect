@@ -55,7 +55,7 @@ function deferred() {
 
 type Write = { transition: Transition; operation_id: string };
 
-function server(initial: CommerceState = absent) {
+function server(initial: CommerceState = absent, advertiseProducts = false) {
   const states = new Map([[10, initial], [11, absent]]);
   let currentIdentity = identity;
   let organizations = [harbor];
@@ -67,7 +67,14 @@ function server(initial: CommerceState = absent) {
   });
   const reauth = vi.fn<(init?: RequestInit) => Response | Promise<Response>>(() => reply({ proof, expires_in: 300 }));
   const refresh = vi.fn(() => reply({ access: "access" }));
-  const accessContext = vi.fn(() => reply({ organizations }));
+  const accessContext = vi.fn(() => reply({ organizations: organizations.map((organization) => {
+    if (!advertiseProducts || !states.get(organization.id)?.is_enabled) return organization;
+    return {
+      ...organization,
+      areas: ["products", ...organization.areas],
+      permissions: ["product_commerce.products.view", ...organization.permissions],
+    };
+  }) }));
 
   function capabilityResponse(id: number, overrides?: Partial<CommerceCapability>) {
     const state = states.get(id)!;
@@ -600,4 +607,21 @@ it("discards proof after sign-out, identity replacement and document reload", as
   await choose(user, "Disable Product Commerce");
   expect(screen.getByRole("dialog", { name: "Confirm your password" })).toBeVisible();
   expect(api.write).toHaveBeenCalledTimes(2);
+});
+
+it("refreshes Management Products access after enabling with presentation hidden and after disabling", async () => {
+  server(absent, true);
+  render(<App />);
+  const user = userEvent.setup();
+  await screen.findByText("Not configured");
+  expect(screen.queryByRole("button", { name: "Products" })).toBeNull();
+  await choose(user, "Enable");
+  await confirmPassword(user);
+  expect(await screen.findByRole("button", { name: "Products" })).toBeVisible();
+  expect(await screen.findByText("Product Commerce configuration saved.")).toBeVisible();
+  expect(screen.getByText("Hidden", { exact: true })).toBeVisible();
+  await choose(user, "Disable");
+  await choose(user, "Disable Product Commerce");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Products" })).toBeNull());
+  expect(await screen.findByText("Disabled", { exact: true })).toBeVisible();
 });

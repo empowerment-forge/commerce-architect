@@ -18,11 +18,12 @@ function controlKey(control: Control) {
 }
 
 export function ValidationForm({
-  actions, feedback: submittedFeedback, fieldErrors = noFieldErrors, noValidate, children, onSubmit, onChange, ...props
+  actions, feedback: submittedFeedback, fieldErrors = noFieldErrors, noValidate, summarizeFields = false, children, onSubmit, onChange, ...props
 }: ComponentPropsWithoutRef<"form"> & {
   actions?: ReactNode;
   feedback?: FormMessage | null;
   fieldErrors?: ValidationErrors;
+  summarizeFields?: boolean;
 }) {
   const form = useRef<HTMLFormElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -34,7 +35,7 @@ export function ValidationForm({
   Object.assign(errors, nativeErrors);
   const hasErrors = Object.keys(errors).length > 0;
   const [boundFields, setBoundFields] = useState<string[]>([]);
-  const general = Object.entries(errors).filter(([field]) => !boundFields.includes(field));
+  const summary = Object.entries(errors).filter(([field]) => summarizeFields || !boundFields.includes(field));
   const failure = feedback?.tone === "error" ? feedback.text : undefined;
 
   useEffect(() => {
@@ -94,8 +95,8 @@ export function ValidationForm({
         <Feedback key={`${attempt}:${feedback?.tone}:${feedback?.text}`}
           tone={feedback?.tone ?? "error"} reveal={feedback?.tone === "success"}>
           <p>{feedback?.text ?? "Check the form and try again."}</p>
-          {general.length > 0 && <ul className="list-disc pl-5">
-            {general.flatMap(([field, messages]) => messages.map((message, index) =>
+          {summary.length > 0 && <ul className="list-disc pl-5">
+            {summary.flatMap(([field, messages]) => messages.map((message, index) =>
               <li key={`${field}:${index}`}>{field && `${field.replaceAll("_", " ").replaceAll(".", " · ")} · `}{message}</li>))}
           </ul>}
         </Feedback>
