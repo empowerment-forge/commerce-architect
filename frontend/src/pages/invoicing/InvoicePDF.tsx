@@ -68,7 +68,7 @@ export function InvoicePDF({ invoice, organizationId, request, disabled, onAcces
   }
   return (
     <section aria-label="Invoice PDF" className="space-y-2">
-      <InvoiceActionGroup label={invoice.status === "draft" ? "PDF actions" : undefined}>
+      <InvoiceActionGroup label="PDF actions">
         {(["preview", "download", "print"] as const).map((action) =>
           <button key={action} className={button} type="button" disabled={disabled || operation.pending}
             onClick={() => fetchPDF(action)}>{action[0].toUpperCase() + action.slice(1)} PDF</button>)}

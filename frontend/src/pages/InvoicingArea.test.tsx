@@ -795,3 +795,16 @@ it("asks for missing legacy line classifications on the first edit of a fixed-ta
     body: { revision: 1, notes: "Updated", lines: [{ description: "Labor", quantity: "1", unit_price: "10.10", taxable: false }] },
   }));
 });
+
+
+it.each([
+  [issued, "Invoice actions", ["Duplicate", "Void invoice", "Email invoice"]],
+  [voided, "Invoice actions", ["Duplicate"]],
+])("uses shared action groups for the %s invoice state", async (invoice, label, expectedActions) => {
+  const { user } = setup(invoice, undefined, admin);
+  await open(user, invoice.status === "issued" ? "Invoice 000007 · Billing name" : "Invoice 000007 · Billing name");
+  const invoiceActions = screen.getByRole("group", { name: label });
+  expect(within(invoiceActions).getAllByRole("button").map((action) => action.textContent)).toEqual(expectedActions);
+  expect(screen.getByRole("group", { name: "PDF actions" })).toBeVisible();
+  if (invoice.status === "issued") expect(within(invoiceActions).getByRole("button", { name: "Void invoice" })).toHaveClass("border-red-700");
+});
