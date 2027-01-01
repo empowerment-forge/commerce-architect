@@ -32,11 +32,13 @@ ERRORS = {
     "not_authenticated": (401, "Sign in to continue."),
     "operator_not_authorized": (403, "Operator authorization failed."),
     "invoice_not_found": (404, "Invoice was not found."),
+    "invoice_tax_profile_not_found": (404, "Tax rate profile was not found."),
     "method_not_allowed": (405, "This method is unavailable."),
     "not_acceptable": (406, "Request an available response type."),
     "invoice_state_conflict": (409, "This action is unavailable for the current invoice status."),
     "invoice_revision_conflict": (409, "The saved draft has changed. Review the latest revision."),
     "invoice_numbering_locked": (409, "The starting number is locked after the first issuance."),
+    "invoice_tax_profile_archived": (409, "An archived tax rate cannot be edited."),
     "invoice_numbering_exhausted": (409, "This Organization has used all available invoice numbers."),
     "invoice_email_in_progress": (409, "An email submission is pending. Refresh its status before proceeding."),
     "operation_id_conflict": (409, "The operation ID is already in use."),
@@ -257,6 +259,41 @@ class SettingsView(InvoiceView):
     def patch(self, request, organization_id):
         data = body(request, serializers.SettingsInput)
         return Response(services.save_settings(request, self.organization_id, data))
+
+
+class TaxRateCollectionView(InvoiceView):
+    grants = {"POST": INVOICES_CONFIGURE}
+
+    def get(self, request, organization_id):
+        options = validate(serializers.TaxRateList, query(request, numeric=("page",), text=("scope",)))
+        rows, has_more, default_line_taxable = services.list_tax_rates(self.context, **options)
+        return Response({
+            "results": [representations.tax_rate(row) for row in rows],
+            "page": options["page"], "has_more": has_more, "default_line_taxable": default_line_taxable,
+        })
+
+    def post(self, request, organization_id):
+        data = body(request, serializers.TaxRateInput)
+        profile = services.save_tax_rate(request, self.organization_id, data)
+        return Response(representations.tax_rate(profile), status=201)
+
+
+class TaxRateDetailView(InvoiceView):
+    grants = {"PATCH": INVOICES_CONFIGURE}
+
+    def patch(self, request, organization_id, profile_id):
+        data = body(request, serializers.TaxRateUpdate)
+        profile = services.save_tax_rate(request, self.organization_id, data, profile_id)
+        return Response(representations.tax_rate(profile))
+
+
+class TaxRateArchiveView(InvoiceView):
+    grants = {"POST": INVOICES_CONFIGURE}
+
+    def post(self, request, organization_id, profile_id):
+        body(request)
+        profile = services.archive_tax_rate(request, self.organization_id, profile_id)
+        return Response(representations.tax_rate(profile))
 
 
 class GraphicView(InvoiceView):

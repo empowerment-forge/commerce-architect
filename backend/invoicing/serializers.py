@@ -12,6 +12,20 @@ def optional_text(length):
     return Text(max_length=length, allow_blank=True, default="")
 
 
+class Boolean(serializers.BooleanField):
+    def to_internal_value(self, data):
+        if type(data) is not bool:
+            self.fail("invalid")
+        return data
+
+
+class OperationId(serializers.UUIDField):
+    def to_internal_value(self, data):
+        if not isinstance(data, str) or not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", data):
+            self.fail("invalid")
+        return super().to_internal_value(data)
+
+
 class Address(StrictFields):
     line1 = optional_text(255)
     line2 = optional_text(255)
@@ -71,6 +85,7 @@ class Line(StrictFields):
     description = Text(max_length=500, trim_whitespace=True)
     quantity = UnsignedDecimal(3, Decimal("999999.999"))
     unit_price = UnsignedDecimal(2, MAX_MONEY)
+    taxable = Boolean(required=False)
 
     def validate_quantity(self, quantity):
         if not quantity:
@@ -101,8 +116,14 @@ class InvoiceInput(StrictFields):
     lines = Line(many=True, required=False, max_length=100)
     discount = Adjustment(required=False)
     tax = Adjustment(required=False)
+    tax_profile_id = OperationId(required=False, allow_null=True)
     notes = Text(max_length=2000, trim_whitespace=False, allow_blank=True, required=False)
     payment_instructions = Text(max_length=2000, trim_whitespace=False, allow_blank=True, required=False)
+
+    def validate(self, data):
+        if data.get("tax_profile_id") is not None and "tax" in data:
+            raise serializers.ValidationError({"tax_profile_id": ["Choose a saved rate or enter tax manually."]})
+        return data
 
 
 class RevisionInput(StrictFields):
@@ -110,10 +131,12 @@ class RevisionInput(StrictFields):
 
 
 class DraftUpdate(InvoiceInput, RevisionInput):
+    confirm_taxability_review = Boolean(required=False)
+
     def validate(self, data):
         if data.keys() == {"revision"}:
             raise serializers.ValidationError("Enter at least one field to update.")
-        return data
+        return super().validate(data)
 
 
 class ListInput(StrictFields):
@@ -128,6 +151,8 @@ class SearchInput(ListInput):
 class SettingsInput(StrictFields):
     letterhead = Letterhead(required=False)
     starting_number = Page(min_value=1, max_value=MAX_NUMBER, required=False)
+    default_line_taxable = Boolean(required=False)
+    default_tax_profile_id = OperationId(required=False, allow_null=True)
 
     def validate(self, data):
         if not data:
@@ -135,11 +160,32 @@ class SettingsInput(StrictFields):
         return data
 
 
-class OperationId(serializers.UUIDField):
-    def to_internal_value(self, data):
-        if not isinstance(data, str) or not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", data):
-            self.fail("invalid")
-        return super().to_internal_value(data)
+class TaxRateList(StrictFields):
+    page = Page(min_value=1, max_value=PAGE_MAX, default=1)
+    scope = Choice(choices=["active", "all"], default="active")
+
+
+class TaxRateInput(StrictFields):
+    name = Text(max_length=100, trim_whitespace=True)
+    rate = UnsignedDecimal(2, Decimal("100"))
+    country = optional_text(100)
+    region = optional_text(100)
+    locality = optional_text(100)
+    note = optional_text(500)
+
+
+class TaxRateUpdate(StrictFields):
+    name = Text(max_length=100, trim_whitespace=True, required=False)
+    rate = UnsignedDecimal(2, Decimal("100"), required=False)
+    country = Text(max_length=100, allow_blank=True, required=False)
+    region = Text(max_length=100, allow_blank=True, required=False)
+    locality = Text(max_length=100, allow_blank=True, required=False)
+    note = Text(max_length=500, allow_blank=True, required=False)
+
+    def validate(self, data):
+        if not data:
+            raise serializers.ValidationError("Enter at least one field to update.")
+        return data
 
 
 class EmailInput(StrictFields):

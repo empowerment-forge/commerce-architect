@@ -1,9 +1,9 @@
 """Organization-scoped composition, numbering and lifecycle operations."""
 
 from django.db import transaction
-from django.db.models import CharField, Q
+from django.db.models import CharField, Q, Value
 from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import Cast
+from django.db.models.functions import Cast, Lower
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from rest_framework.exceptions import ValidationError
@@ -15,7 +15,7 @@ from organizations.permissions import INVOICES_CONFIGURE, INVOICES_EDIT, INVOICE
 
 from . import composition, documents
 from .errors import InvoiceError
-from .models import MAX_NUMBER, MAX_PDF_BYTES, Invoice, InvoiceLine, InvoiceSettings, IssuedPDF, Status
+from .models import MAX_NUMBER, MAX_PDF_BYTES, Invoice, InvoiceLine, InvoiceSettings, IssuedPDF, Mode, Status, TaxRateProfile
 
 
 def authorize(request, organization_id, permission=INVOICES_VIEW):
@@ -81,6 +81,8 @@ def settings_detail(row):
         "has_graphic": row.has_graphic,
         "starting_number": row.starting_number,
         "starting_number_locked": row.starting_number_locked,
+        "default_line_taxable": row.default_line_taxable,
+        "default_tax_profile_id": str(row.default_tax_profile_id) if row.default_tax_profile_id else None,
     }
 
 
@@ -106,6 +108,8 @@ def audit(context, action, invoice_id=None, *, before=None, after=None):
 def save_settings(request, organization_id, data):
     context = authorize_write(request, organization_id, INVOICES_CONFIGURE)
     row = number_settings(context, create=True)
+    if data.get("default_tax_profile_id") is not None:
+        active_tax_rate(context, data["default_tax_profile_id"], "default_tax_profile_id")
     fields = [field for field, value in data.items() if getattr(row, field) != value]
     if "starting_number" in fields:
         if row.starting_number_locked:
@@ -119,6 +123,85 @@ def save_settings(request, organization_id, data):
         audit(context, "settings.updated")
     row.has_graphic = row.graphic is not None
     return settings_detail(row)
+
+
+def tax_rates(context):
+    return TaxRateProfile.objects.filter(organization=context.organization)
+
+
+def list_tax_rates(context, page, scope):
+    rows = tax_rates(context)
+    if scope == "all":
+        if INVOICES_CONFIGURE not in context.permissions:
+            raise OperatorAuthorizationDenied
+    else:
+        rows = rows.filter(archived=False)
+    offset = (page - 1) * PAGE_SIZE
+    rows = list(rows.order_by("archived", Lower("name"), "id")[offset:offset + PAGE_SIZE + 1])
+    default_line_taxable = InvoiceSettings.objects.filter(organization=context.organization).values_list(
+        "default_line_taxable", flat=True,
+    ).first()
+    return rows[:PAGE_SIZE], len(rows) > PAGE_SIZE, bool(default_line_taxable)
+
+
+def active_tax_rate(context, profile_id, field="tax_profile_id"):
+    profile = tax_rates(context).filter(pk=profile_id, archived=False).first()
+    if profile is None:
+        raise ValidationError({field: ["Choose an available active tax rate."]})
+    return profile
+
+
+def tax_profile_audit(context, action, profile):
+    append_audit_event(
+        organization=context.organization, actor=context.membership.user,
+        action=f"invoicing.tax_profile.{action}", target_type="invoice_tax_profile",
+        target_identifier=str(profile.pk),
+    )
+
+
+def editable_tax_rate(context, profile_id):
+    profile = tax_rates(context).select_for_update().filter(pk=profile_id).first()
+    if profile is None:
+        raise InvoiceError("invoice_tax_profile_not_found")
+    return profile
+
+
+@sensitive_variables()
+@transaction.atomic
+def save_tax_rate(request, organization_id, data, profile_id=None):
+    context = authorize_write(request, organization_id, INVOICES_CONFIGURE)
+    creating = profile_id is None
+    profile = TaxRateProfile(organization=context.organization) if creating else editable_tax_rate(context, profile_id)
+    if profile.archived:
+        raise InvoiceError("invoice_tax_profile_archived")
+    changes = {key: value for key, value in data.items() if getattr(profile, key) != value}
+    if creating or "name" in changes:
+        duplicates = tax_rates(context).filter(archived=False).exclude(pk=profile.pk)
+        if duplicates.alias(active_name=Lower("name")).filter(active_name=Lower(Value(data["name"]))).exists():
+            raise ValidationError({"name": ["An active tax rate already uses this name."]})
+    if creating or changes:
+        for key, value in changes.items():
+            setattr(profile, key, value)
+        profile.save()
+        tax_profile_audit(context, "created" if creating else "updated", profile)
+    return profile
+
+
+@transaction.atomic
+def archive_tax_rate(request, organization_id, profile_id):
+    context = authorize_write(request, organization_id, INVOICES_CONFIGURE)
+    settings = number_settings(context)
+    profile = editable_tax_rate(context, profile_id)
+    if profile.archived:
+        return profile
+    if settings is not None and settings.default_tax_profile_id == profile.pk:
+        settings.default_tax_profile_id = None
+        settings.save(update_fields=["default_tax_profile"])
+        audit(context, "settings.updated")
+    profile.archived = True
+    profile.save(update_fields=["archived", "updated_at"])
+    tax_profile_audit(context, "archived", profile)
+    return profile
 
 
 def require_state(invoice, state):
@@ -167,6 +250,8 @@ def content_signature(invoice):
     return (
         *(getattr(invoice, field) for field in composition.TEXT_INPUTS),
         *(composition.adjustment_input(invoice, name) for name in composition.ADJUSTMENTS),
+        invoice.tax_profile_id, invoice.tax_profile, invoice.taxability_review_required,
+        *(getattr(invoice, field) for field in composition.TAX_BREAKDOWN),
         bytes(invoice.graphic) if invoice.graphic is not None else None,
     )
 
@@ -176,7 +261,8 @@ def content_signature(invoice):
 def save_draft(request, organization_id, data, invoice_id=None, revision=None):
     context = authorize_write(request, organization_id, INVOICES_EDIT)
     creating = invoice_id is None
-    settings = number_settings(context, create=creating) if creating or data.get("graphic_action") == "use_current" else None
+    needs_settings = creating or "lines" in data or data.get("graphic_action") == "use_current"
+    settings = number_settings(context, create=creating) if needs_settings else None
     if creating:
         letterhead = {**settings.letterhead}
         letterhead["business_name"] = letterhead.get("business_name") or context.organization.name
@@ -188,7 +274,37 @@ def save_draft(request, organization_id, data, invoice_id=None, revision=None):
         require_revision(invoice, revision)
         previous_lines = lines_for(invoice)
     previous = content_signature(invoice)
-    lines = [dict(line) for line in data.get("lines", previous_lines)]
+    replacement = data.get("lines")
+    existing_lines = [dict(line) for line in previous_lines]
+    composition.prepare_legacy_draft(invoice, existing_lines)
+    if any(line["taxable"] is None for line in existing_lines):
+        review_lines = existing_lines if replacement is None else replacement
+        errors = {index: {"taxable": ["Choose taxable or non-taxable for this legacy line."]}
+                  for index, line in enumerate(review_lines) if line.get("taxable") is None}
+        if errors:
+            raise ValidationError({"lines": [errors.get(index, {}) for index in range(len(review_lines))]})
+    lines = [dict(line) for line in replacement] if replacement is not None else existing_lines
+    for line in lines:
+        line.setdefault("taxable", settings.default_line_taxable if settings else False)
+    if data.get("confirm_taxability_review"):
+        if any(line["taxable"] is None for line in lines) or any("taxable" not in line for line in data.get("lines", [])):
+            raise ValidationError({"confirm_taxability_review": ["Explicitly set the taxability of each line."]})
+        invoice.taxability_review_required = False
+    if "tax" in data or "tax_profile_id" in data:
+        invoice.tax_profile_id = None
+        invoice.tax_profile = None
+    profile_id = data.get("tax_profile_id")
+    if creating and "tax_profile_id" not in data and "tax" not in data:
+        profile_id = settings.default_tax_profile_id
+    if profile_id is not None:
+        profile = active_tax_rate(context, profile_id)
+        invoice.tax_profile_id = profile.pk
+        invoice.tax_profile = {
+            "name": profile.name, "rate": format(profile.rate, ".2f"),
+            "country": profile.country, "region": profile.region, "locality": profile.locality,
+        }
+        invoice.tax_mode = Mode.PERCENTAGE
+        invoice.tax_value = profile.rate
     apply_composition(invoice, data, settings, lines)
     if creating or previous != content_signature(invoice) or previous_lines != lines:
         if not creating:
@@ -215,13 +331,24 @@ def delete_draft(request, organization_id, invoice_id, revision):
 @transaction.atomic
 def duplicate(request, organization_id, invoice_id):
     context = authorize_write(request, organization_id, INVOICES_EDIT)
+    settings = number_settings(context)
     source = get_invoice(context, invoice_id, lock=True, with_graphic=True)
+    lines = lines_for(source)
+    composition.prepare_legacy_draft(source, lines)
     data = {field: getattr(source, field) for field in composition.TEXT_INPUTS}
     data.update(invoice_date=None, reference_number="", terms={**source.terms})
     data["terms"].pop("date", None)
     data.update({name: composition.adjustment_input(source, name) for name in composition.ADJUSTMENTS})
-    draft = Invoice(organization=context.organization, graphic=source.graphic)
-    lines = lines_for(source)
+    draft = Invoice(
+        organization=context.organization, graphic=source.graphic, tax_profile_id=source.tax_profile_id,
+        tax_profile=source.tax_profile, taxability_review_required=source.taxability_review_required,
+    )
+    legacy_percentage = source.tax_mode == Mode.PERCENTAGE and source.tax_value != 0
+    for line in lines:
+        if line["taxable"] is None:
+            line["taxable"] = legacy_percentage or bool(settings and settings.default_line_taxable)
+            if legacy_percentage:
+                draft.taxability_review_required = True
     apply_composition(draft, data, None, lines)
     draft.save(force_insert=True)
     persist_lines(draft, lines)
@@ -245,6 +372,7 @@ def issue(request, organization_id, invoice_id, revision):
     require_state(invoice, Status.DRAFT)
     require_revision(invoice, revision)
     lines = lines_for(invoice)
+    composition.prepare_legacy_draft(invoice, lines)
     composition.validate_issuance(invoice, lines)
     if settings.next_number > MAX_NUMBER:
         raise InvoiceError("invoice_numbering_exhausted")
@@ -291,7 +419,9 @@ def draft_snapshot(context, invoice_id, revision):
     invoice = get_invoice(context, invoice_id, lock=True, with_graphic=True)
     require_state(invoice, Status.DRAFT)
     require_revision(invoice, revision)
-    return invoice, lines_for(invoice)
+    lines = lines_for(invoice)
+    composition.prepare_legacy_draft(invoice, lines)
+    return invoice, lines
 
 
 def document(context, invoice_id, variant, revision):

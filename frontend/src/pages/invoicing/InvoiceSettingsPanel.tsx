@@ -9,6 +9,7 @@ import { invoiceApi } from "../../api/invoices";
 import type { InvoiceSettings, Letterhead } from "../../api/invoices";
 import { contactButton as button, contactInput as input } from "../ContactForm";
 import { Field, LetterheadFields } from "./InvoiceFields";
+import { InvoiceTaxSettings } from "./InvoiceTaxSettings";
 import { errorMessage, useInvoiceOperation } from "./useInvoiceOperation";
 
 export function InvoiceSettingsPanel({ organizationId, request, onAccessError, back, backLabel = "Back to invoices" }: {
@@ -39,7 +40,10 @@ export function InvoiceSettingsPanel({ organizationId, request, onAccessError, b
         <button className={button} type="button" onClick={() => setGeneration(generation + 1)}>Retry settings</button>
         <Feedback tone="error">Could not load invoicing settings.</Feedback>
       </div>}
-      {current && <SettingsForm initial={current} organizationId={organizationId} request={request} onAccessError={onAccessError} />}
+      {current && <>
+        <SettingsForm initial={current} organizationId={organizationId} request={request} onAccessError={onAccessError} />
+        <InvoiceTaxSettings initial={current} organizationId={organizationId} request={request} onAccessError={onAccessError} />
+      </>}
     </div>
   );
 }
