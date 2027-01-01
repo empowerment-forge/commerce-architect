@@ -89,6 +89,12 @@ class StorefrontSmokeTests(unittest.TestCase):
                 self.server.routes[PRODUCTS] = (200, products, JSON_HEADERS)
                 self.assertEqual(verify_storefront(self.origin, expected="eligible"), "eligible")
 
+    def test_accepts_public_website_header(self):
+        self.server.routes[DESCRIPTION] = (200, {
+            **HIDDEN, "website_title": "<Harbor> & Sons", "website_description": "",
+        }, JSON_HEADERS)
+        self.assertEqual(verify_storefront(self.origin), "hidden")
+
     def test_approved_state_comparison(self):
         self.assertEqual(verify_storefront(self.origin, expected="hidden"), "hidden")
         with self.assertRaisesRegex(SmokeFailure, "differs from approved state"):
@@ -99,6 +105,8 @@ class StorefrontSmokeTests(unittest.TestCase):
             ((404, {"detail": "Not found"}), (200, [])),
             ((503, HIDDEN), (404, UNAVAILABLE)),
             ((200, HIDDEN), (404, {"detail": "Not found"})),
+            ((200, {**HIDDEN, "website_title": " ", "website_description": ""}), (404, UNAVAILABLE)),
+            ((200, {**HIDDEN, "website_title": "Harbor"}), (404, UNAVAILABLE)),
             ((200, HIDDEN), (500, UNAVAILABLE)),
             ((200, HIDDEN), (200, [])),
             ((200, ELIGIBLE), (404, UNAVAILABLE)),

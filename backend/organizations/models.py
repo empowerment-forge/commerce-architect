@@ -22,6 +22,10 @@ class Organization(models.Model):
             )
         ],
     )
+    website_title = models.CharField(max_length=120, default="Commerce Architect")
+    website_description = models.CharField(
+        max_length=300, blank=True, default="Authentication and catalog development surface",
+    )
     status = models.CharField(
         max_length=8,
         choices=STATUS_CHOICES,

@@ -367,3 +367,34 @@ it.each([
   expect(await screen.findByRole("heading", { name: product.name })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Sign in | Register" })).not.toBeInTheDocument();
 });
+
+it.each([
+  [false, false], [true, false], [false, true], [true, true],
+])("renders the literal saved header with CIAM=%s and Products=%s", async (ciam, products) => {
+  const title = "<Harbor> & Sons";
+  const description = "<strong>Plain text</strong>";
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => {
+    if (path === descriptionPath) return reply({
+      ...(products ? eligible : hidden), website_title: title, website_description: description,
+    });
+    if (path === customerIdentityPath) return reply({ is_enabled: ciam });
+    if (path === productsPath) return reply([product]);
+    return reply({}, 401);
+  });
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: title })).toBeVisible();
+  expect(screen.getByText(description)).toBeVisible();
+  expect(screen.queryByText("Plain text", { selector: "strong" })).not.toBeInTheDocument();
+  if (ciam) expect(await screen.findByRole("button", { name: "Sign in | Register" })).toBeVisible();
+  else expect(screen.queryByRole("button", { name: "Sign in | Register" })).not.toBeInTheDocument();
+  expect(Boolean(screen.queryByRole("heading", { name: "Products" }))).toBe(products);
+});
+
+it("hides a saved empty website description", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => path === descriptionPath ? reply({
+    ...hidden, website_title: "Harbor", website_description: "",
+  }) : reply({}, 401));
+  const { container } = render(<App />);
+  expect(await screen.findByRole("heading", { name: "Harbor" })).toBeVisible();
+  expect(container.querySelector("header p")).toBeNull();
+});

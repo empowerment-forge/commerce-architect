@@ -608,7 +608,8 @@ def test_capability_migration_leaves_existing_catalog_and_audit_untouched():
     executor = MigrationExecutor(connection)
     latest = executor.loader.graph.leaf_nodes()
     executor.migrate([previous])
-    before_apps = executor.loader.project_state([previous, ("organizations", "0003_organizationauditevent")]).apps
+    organization_targets = executor.loader.graph.leaf_nodes("organizations")
+    before_apps = executor.loader.project_state([previous, *organization_targets]).apps
 
     try:
         shop = before_apps.get_model("organizations", "Organization").objects.create(name="Existing shop")
@@ -637,7 +638,7 @@ def test_capability_migration_leaves_existing_catalog_and_audit_untouched():
 
         executor = MigrationExecutor(connection)
         executor.migrate([current])
-        after_apps = executor.loader.project_state([current]).apps
+        after_apps = executor.loader.project_state([current, *organization_targets]).apps
         assert [
             list(after_apps.get_model(*name).objects.order_by("pk").values())
             for name in snapshot_models

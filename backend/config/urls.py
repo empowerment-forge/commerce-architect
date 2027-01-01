@@ -35,7 +35,11 @@ urlpatterns = [
     path("api/operator/", include("organizations.urls")),
     path("api/installation/customer-identity/", CustomerIdentityView.as_view(), name="customer-identity"),
     path("api/installation/description/", InstallationDescriptionView.as_view(), name="installation-description"),
-    path("api/storefront/description/", InstallationDescriptionView.as_view(), name="storefront-description"),
+    path(
+        "api/storefront/description/",
+        InstallationDescriptionView.as_view(include_website_header=False),
+        name="storefront-description",
+    ),
     path("api/", include("catalog.urls")),
 ]
 

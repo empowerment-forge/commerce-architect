@@ -8,6 +8,7 @@ import { getOperatorAccessContext } from "../api/operator";
 import type { ManagementArea, OperatorOrganization } from "../types/operator";
 import { InvoicingArea } from "./InvoicingArea";
 import { ContactsArea } from "./ContactsArea";
+import { WebsiteSettings } from "./WebsiteSettings";
 import { CIAMCard } from "./CIAMCard";
 import { ProductCommerceCard } from "./ProductCommerceCard";
 import { createProductCommerceProof } from "./productCommerceProof";
@@ -189,12 +190,16 @@ export function OperatorWorkspace({ request, onAccessDenied, onSignInAgain, rend
                 })}
               />
             ) : area === "organization" ? (
-              <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
-                <dt>Organization ID</dt><dd>{organization.id}</dd>
-                <dt>Organization status</dt><dd>Active</dd>
-                <dt>Your membership</dt><dd>Active</dd>
-                <dt>Your role</dt><dd>{roleLabels[organization.role]}</dd>
-              </dl>
+              <>
+                <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                  <dt>Organization ID</dt><dd>{organization.id}</dd>
+                  <dt>Organization status</dt><dd>Active</dd>
+                  <dt>Your membership</dt><dd>Active</dd>
+                  <dt>Your role</dt><dd>{roleLabels[organization.role]}</dd>
+                </dl>
+                {organization.website_settings_available &&
+                  <WebsiteSettings key={organization.id} organizationId={organization.id} request={request} />}
+              </>
             ) : (
               <>
                 <ProductCommerceCard

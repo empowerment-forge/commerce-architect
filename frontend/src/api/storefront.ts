@@ -3,9 +3,16 @@ import { PRODUCT_LIST_PATH } from "./products";
 
 const sectionPath = /^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/?$/;
 
+export type WebsiteHeader = { website_title: string; website_description: string };
+
+export const defaultWebsiteHeader: WebsiteHeader = {
+  website_title: "Commerce Architect",
+  website_description: "Authentication and catalog development surface",
+};
+
 type InstallationDescription =
   | { setupPending: true; uninitialized: boolean }
-  | { setupPending: false; showProducts: boolean };
+  | { setupPending: false; showProducts: boolean; header: WebsiteHeader };
 
 export async function getInstallationDescription(signal: AbortSignal): Promise<InstallationDescription> {
   let description: unknown;
@@ -49,7 +56,13 @@ export async function getInstallationDescription(signal: AbortSignal): Promise<I
       showProducts = true;
     }
   }
-  return { setupPending: false, showProducts };
+  const header = {
+    website_title: "website_title" in description && typeof description.website_title === "string"
+      ? description.website_title : defaultWebsiteHeader.website_title,
+    website_description: "website_description" in description && typeof description.website_description === "string"
+      ? description.website_description : defaultWebsiteHeader.website_description,
+  };
+  return { setupPending: false, showProducts, header };
 }
 
 

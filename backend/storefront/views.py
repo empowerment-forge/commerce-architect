@@ -46,6 +46,8 @@ class PublicStorefrontView(APIView):
 
 
 class InstallationDescriptionView(PublicStorefrontView):
+    include_website_header = True
+
     def get(self, request):
         organization = resolve_public_organization()
         if organization is None:
@@ -55,7 +57,13 @@ class InstallationDescriptionView(PublicStorefrontView):
         sections = []
         if evaluate_product_commerce(organization).state is StorefrontState.ELIGIBLE:
             sections.append({"type": "product_commerce", "data_url": "/api/products/"})
-        return Response({"sections": sections})
+        description = {"sections": sections}
+        if self.include_website_header:
+            description.update(
+                website_title=organization.website_title,
+                website_description=organization.website_description,
+            )
+        return Response(description)
 
 
 @method_decorator(cache_control(private=True, no_store=True), name="dispatch")
