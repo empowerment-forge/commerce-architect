@@ -37,7 +37,7 @@ Use server-owned Decimal arithmetic and ROUND_HALF_UP to cents at each monetary 
 
 ## 5. PDF and acceptance
 
-Draft and newly issued PDFs clearly show line discounts where applied, net amounts, gross subtotal, total line discounts, invoice-wide discount (if any), the relevant taxable breakdown and final total. Omit unused discount columns/rows where appropriate; follow the compact layout and pagination requirements of INV-02-ENH-01. Do not regenerate previously issued originals or change VOID derivation.
+Draft and newly issued PDFs clearly show line discounts where applied, net amounts, gross subtotal, total line discounts, invoice-wide discount (if any), the relevant taxable breakdown and final total. When any line has a nonzero discount, include a Discount column immediately after Taxable and before Quantity. Display percentage discounts as percentages (e.g. 5%), fixed discounts as currency amounts (e.g. $10.00), and zero discounts as a dash. Omit the Discount column when all line discounts are zero. Preserve original quantity and unit price; the Amount column displays the net extended line amount after the line discount. Omit unused discount summary rows where appropriate; follow the compact layout and pagination requirements of INV-02-ENH-01. Do not regenerate previously issued originals or change VOID derivation.
 
 Verify:
 - No-discount and invoice-wide-only scenarios match existing behavior; mixed taxable/non-taxable lines, fixed and percentage line discounts, combined discounts, zero and fully discounted lines, rounding ties, quantity greater than one, overflow and invalid discounts.
