@@ -71,34 +71,36 @@ function TermsFields({ terms, change }: { terms: Terms; change: (terms: Terms) =
   );
 }
 
-function AdjustmentFields({ name, adjustment, change, profile, legacyValue }: {
-  name: string; adjustment: Adjustment; change: (adjustment: Adjustment) => void;
-  profile?: boolean; legacyValue?: string;
+function AdjustmentFields({ name, field, legend, lineNumber, adjustment, change, profile, legacyValue }: {
+  name: string; field: string; legend?: string; lineNumber?: number; adjustment: Adjustment;
+  change: (adjustment: Adjustment) => void; profile?: boolean; legacyValue?: string;
 }) {
-  const newCustomRate = name === "Tax" && adjustment.mode === "percentage" && adjustment.value !== legacyValue;
-  return (
-    <fieldset className="min-w-0 rounded border p-3">
-      <legend>{name}</legend>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <Field label={`${name} mode`} field={`${name.toLowerCase()}.mode`}><select className={input} value={adjustment.mode}
-          onChange={(event) => {
-            const mode = event.target.value as Adjustment["mode"];
-            const value = mode === "fixed" && adjustment.mode === "percentage"
-              ? fixedAdjustmentValue(adjustment.value)
-              : adjustment.value;
-            change({ mode, value });
-          }}>
-          <option value="fixed">{name === "Tax" ? "Manual fixed-tax override (USD)" : "Fixed amount (USD)"}</option>
-          <option value="percentage">Percentage</option>
-        </select></Field>
-        <Field label={`${name} value`} field={`${name.toLowerCase()}.value`}><input className={input} inputMode="decimal" maxLength={18}
-          value={adjustment.value} readOnly={profile} pattern={newCustomRate ? ratePattern : undefined}
-          title={newCustomRate ? "Enter a percentage with up to two decimal places." : undefined}
-          onChange={(event) => change({ ...adjustment, value: event.target.value })}
-          onBlur={() => change({ ...adjustment, value: displayDecimal(adjustment.value, 2, adjustment.mode === "percentage" ? 4 : 2) })} /></Field>
-      </div>
-    </fieldset>
+  const allowLegacyPrecision = adjustment.mode === "percentage" && adjustment.value === legacyValue;
+  const suffix = lineNumber === undefined ? "" : ` ${lineNumber}`;
+  const controls = (
+    <div className={`grid gap-2 ${lineNumber === undefined ? "sm:grid-cols-2" : "grid-cols-2"}`}>
+      <Field label={`${name} mode${suffix}`} field={`${field}.mode`}><select className={input} value={adjustment.mode}
+        onChange={(event) => {
+          const mode = event.target.value as Adjustment["mode"];
+          const value = mode === "fixed" && adjustment.mode === "percentage"
+            ? fixedAdjustmentValue(adjustment.value)
+            : adjustment.value;
+          change({ mode, value });
+        }}>
+        <option value="fixed">{name === "Tax" ? "Manual fixed-tax override (USD)" : "Fixed (USD)"}</option>
+        <option value="percentage">Percentage</option>
+      </select></Field>
+      <Field label={`${name} value${suffix}`} field={`${field}.value`}><input className={input} inputMode="decimal" maxLength={18}
+        value={adjustment.value} readOnly={profile} pattern={allowLegacyPrecision ? undefined : ratePattern}
+        title={allowLegacyPrecision ? undefined : adjustment.mode === "percentage"
+          ? "Enter a percentage with up to two decimal places." : "Enter a fixed amount with up to two decimal places."}
+        onChange={(event) => change({ ...adjustment, value: event.target.value })}
+        onBlur={() => change({ ...adjustment, value: displayDecimal(adjustment.value, 2, allowLegacyPrecision ? 4 : 2) })} /></Field>
+    </div>
   );
+  return lineNumber === undefined
+    ? <fieldset className="min-w-0 rounded border p-3"><legend>{legend ?? name}</legend>{controls}</fieldset>
+    : controls;
 }
 
 function TaxFields({ invoice, draft, change, listing }: {
@@ -128,7 +130,7 @@ function TaxFields({ invoice, draft, change, listing }: {
       </div>
     </>}
     <TaxRatePaging listing={listing} />
-    <AdjustmentFields name="Tax" adjustment={draft.tax} profile={Boolean(profile)}
+    <AdjustmentFields name="Tax" field="tax" adjustment={draft.tax} profile={Boolean(profile)}
       legacyValue={invoice.tax.mode === "percentage" ? displayDecimal(invoice.tax.value, 2) : undefined}
       change={(tax) => {
         if (tax.mode !== draft.tax.mode || tax.value !== draft.tax.value) {
@@ -140,14 +142,23 @@ function TaxFields({ invoice, draft, change, listing }: {
 }
 
 export function Totals({ invoice }: { invoice: Invoice }) {
+  const hasLineDiscounts = invoice.lines.some((line) => line.discount.value !== "0.00");
   return <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 rounded bg-slate-50 p-3 text-sm">
-    <dt>Subtotal</dt><dd>{invoiceMoney(invoice.subtotal)}</dd>
-    <dt>Applied discount ({invoice.discount.mode === "fixed" ? invoiceMoney(invoice.discount.value) : `${displayDecimal(invoice.discount.value, 2)}%`})</dt>
+    <dt>{hasLineDiscounts ? "Gross subtotal" : "Subtotal"}</dt><dd>{invoiceMoney(invoice.subtotal)}</dd>
+    {hasLineDiscounts && <>
+      <dt>Total line discounts</dt><dd>{invoiceMoney(invoice.line_discount_total)}</dd>
+      <dt>Net subtotal</dt><dd>{invoiceMoney(invoice.net_subtotal)}</dd>
+    </>}
+    <dt>{hasLineDiscounts ? "Invoice-wide discount" : "Applied discount"} ({invoice.discount.mode === "fixed" ? invoiceMoney(invoice.discount.value) : `${displayDecimal(invoice.discount.value, 2)}%`})</dt>
     <dd>{invoiceMoney(invoice.discount.amount)}</dd>
     <dt>Discounted subtotal</dt><dd>{invoiceMoney(invoice.discounted_subtotal)}</dd>
     {invoice.taxable_subtotal != null && <>
       <dt>Taxable subtotal</dt><dd>{invoiceMoney(invoice.taxable_subtotal)}</dd>
       <dt>Non-taxable subtotal</dt><dd>{invoiceMoney(invoice.nontaxable_subtotal!)}</dd>
+      {hasLineDiscounts && <>
+        <dt>Taxable net subtotal</dt><dd>{invoiceMoney(invoice.taxable_net_subtotal!)}</dd>
+        <dt>Non-taxable net subtotal</dt><dd>{invoiceMoney(invoice.nontaxable_net_subtotal!)}</dd>
+      </>}
       <dt>Discount allocated to taxable lines</dt><dd>{invoiceMoney(invoice.taxable_discount!)}</dd>
       <dt>Discounted taxable subtotal</dt><dd>{invoiceMoney(invoice.discounted_taxable_subtotal!)}</dd>
     </>}
@@ -156,6 +167,14 @@ export function Totals({ invoice }: { invoice: Invoice }) {
     <dd>{invoiceMoney(invoice.tax.amount)}</dd>
     <dt className="font-semibold">Total due (USD)</dt><dd className="font-semibold">{invoiceMoney(invoice.total_due)}</dd>
   </dl>;
+}
+
+function LineAmounts({ line }: { line: Invoice["lines"][number] }) {
+  const applied = line.discount.value !== "0.00";
+  return <p className="text-sm">
+    {applied && <>Line discount: {line.discount.mode === "percentage" && `${displayDecimal(line.discount.value, 2)}% · `}{invoiceMoney(line.discount.amount)} · </>}
+    Net amount: {invoiceMoney(line.net_extended_amount)}
+  </p>;
 }
 
 export function InvoiceComposition({
@@ -198,6 +217,7 @@ export function InvoiceComposition({
         <legend className="font-semibold">Line items</legend>
         {draft.lines.map((line, index) => {
           const number = index + 1;
+          const saved = invoice.lines[index];
           const update = <K extends keyof InvoiceDraft["lines"][number]>(key: K, value: InvoiceDraft["lines"][number][K]) =>
             set("lines", draft.lines.map((item, position) => position === index ? { ...item, [key]: value } : item));
           return <fieldset key={index} className="min-w-0 space-y-2 rounded border p-2">
@@ -224,10 +244,13 @@ export function InvoiceComposition({
                 <input type="checkbox" className="h-4 w-4 accent-blue-700" checked={line.taxable}
                   onChange={(event) => update("taxable", event.target.checked)} />
               </Field>}
-            {invoice.lines[index]?.description === line.description &&
-              displayDecimal(invoice.lines[index].quantity, 0) === line.quantity &&
-              displayDecimal(invoice.lines[index].unit_price, 2) === line.unit_price &&
-              <p className="text-sm">Saved amount: {invoiceMoney(invoice.lines[index].extended_amount)}</p>}
+            <AdjustmentFields name="Line discount" field={`lines.${index}.discount`} lineNumber={number}
+              adjustment={line.discount} change={(value) => update("discount", value)} />
+            {saved?.description === line.description &&
+              displayDecimal(saved.quantity, 0) === line.quantity &&
+              displayDecimal(saved.unit_price, 2) === line.unit_price &&
+              saved.discount.mode === line.discount.mode && displayDecimal(saved.discount.value, 2) === line.discount.value &&
+              <LineAmounts line={saved} />}
             <button className={button} type="button" onClick={() =>
               set("lines", draft.lines.filter((_, position) => position !== index))}>Remove line {number}</button>
           </fieldset>;
@@ -235,9 +258,12 @@ export function InvoiceComposition({
         <button className={button} type="button" disabled={draft.lines.length >= 100 || listing.defaultLineTaxable === undefined}
           onClick={() => set("lines", [...draft.lines, {
             description: "", quantity: "1", unit_price: "0.00", taxable: listing.defaultLineTaxable,
+            discount: { mode: "percentage", value: "0.00" },
           }])}>Add line</button>
       </fieldset>
-      <AdjustmentFields name="Discount" adjustment={draft.discount} change={(value) => set("discount", value)} />
+      <AdjustmentFields name="Discount" field="discount" legend="Invoice-wide discount"
+        adjustment={draft.discount} legacyValue={invoice.discount.mode === "percentage" ? displayDecimal(invoice.discount.value, 2) : undefined}
+        change={(value) => set("discount", value)} />
       <TaxFields invoice={invoice} draft={draft} change={change} listing={listing} />
       {invoice.taxability_review_required && <Field label="I reviewed the taxability of every line" field="confirm_taxability_review">
         <input type="checkbox" className="h-4 w-4 accent-blue-700" checked={draft.confirm_taxability_review ?? false}
@@ -275,6 +301,7 @@ export function CompositionDetail({ invoice }: { invoice: Invoice }) {
         {invoice.lines.map((line, index) => <li key={index} className="break-words rounded border p-2">
           <p>{line.description}</p>
           <p className="text-sm">{displayDecimal(line.quantity, 0)} × {invoiceMoney(line.unit_price)} = {invoiceMoney(line.extended_amount)}</p>
+          <LineAmounts line={line} />
           {line.taxable != null && <p className="text-sm">{line.taxable ? "Taxable" : "Non-taxable"}</p>}
         </li>)}
       </ul>

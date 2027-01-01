@@ -69,3 +69,21 @@ are expressed through reviewed migrations.
 For deeper detail, see the [current architecture](../docs/ARCHITECTURE.md),
 [container setup](../docs/DOCKER_SETUP.md), and
 [authentication architecture](../docs/USERAUTH_ARCHITECTURE.md).
+
+## Replacing draft invoice lines
+
+A draft line accepts an optional `discount` object with a `mode` of
+`percentage` or `fixed` and a decimal-string `value` with up to two decimal
+places. A fixed discount applies to the whole line. Invoice detail returns
+`discount.amount` and `net_extended_amount` per line, plus
+`line_discount_total`, `net_subtotal`, `taxable_net_subtotal`, and
+`nontaxable_net_subtotal` for the invoice. The existing gross amounts and
+invoice-wide `discount` retain their meanings. Calculated fields are read-only.
+
+Omitting `lines` in a draft PATCH keeps the saved lines. Sending `"lines": []`
+clears every line. A nonempty array replaces the saved lines and must provide
+`discount` on **every** line if any saved line has a nonzero discount value,
+even if it rounded to zero cents. This prevents older clients from clearing
+discounts accidentally. Send `{"mode": "percentage", "value": "0.00"}` to
+clear an individual discount. On creation and on replacement when all saved
+line discount values are zero, an omitted discount defaults to zero.

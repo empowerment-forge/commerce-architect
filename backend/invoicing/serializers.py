@@ -81,18 +81,6 @@ class UnsignedDecimal(serializers.Field):
         return value
 
 
-class Line(StrictFields):
-    description = Text(max_length=500, trim_whitespace=True)
-    quantity = UnsignedDecimal(3, Decimal("999999.999"))
-    unit_price = UnsignedDecimal(2, MAX_MONEY)
-    taxable = Boolean(required=False)
-
-    def validate_quantity(self, quantity):
-        if not quantity:
-            raise serializers.ValidationError("Enter a positive quantity.")
-        return quantity
-
-
 class Adjustment(StrictFields):
     mode = Choice(choices=Mode.choices)
     value = UnsignedDecimal(4, MAX_MONEY)
@@ -104,6 +92,23 @@ class Adjustment(StrictFields):
         if data["mode"] == Mode.PERCENTAGE and value > 100:
             raise serializers.ValidationError({"value": ["A percentage must be between 0 and 100."]})
         return data
+
+
+class LineDiscount(Adjustment):
+    value = UnsignedDecimal(2, MAX_MONEY)
+
+
+class Line(StrictFields):
+    description = Text(max_length=500, trim_whitespace=True)
+    quantity = UnsignedDecimal(3, Decimal("999999.999"))
+    unit_price = UnsignedDecimal(2, MAX_MONEY)
+    taxable = Boolean(required=False)
+    discount = LineDiscount(required=False)
+
+    def validate_quantity(self, quantity):
+        if not quantity:
+            raise serializers.ValidationError("Enter a positive quantity.")
+        return quantity
 
 
 class InvoiceInput(StrictFields):

@@ -44,8 +44,9 @@ function editable(invoice: Invoice): InvoiceDraft {
     bill_to: invoice.bill_to,
     letterhead: invoice.letterhead,
     terms: invoice.terms,
-    lines: invoice.lines.map(({ description, quantity, unit_price, taxable }) => ({
+    lines: invoice.lines.map(({ description, quantity, unit_price, taxable, discount }) => ({
       description, quantity: displayDecimal(quantity, 0), unit_price: displayDecimal(unit_price, 2), taxable: taxable ?? undefined,
+      discount: { mode: discount.mode, value: displayDecimal(discount.value, 2) },
     })),
     discount: { mode: invoice.discount.mode, value: displayDecimal(invoice.discount.value, 2) },
     tax: { mode: invoice.tax.mode, value: displayDecimal(invoice.tax.value, 2) },
@@ -202,6 +203,11 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
     for (const key of ["discount", "tax"] as const) {
       const adjustment = submittedChanges[key];
       if (adjustment && !adjustment.value.trim()) submittedChanges[key] = { ...adjustment, value: "0.00" };
+    }
+    if (submittedChanges.lines) {
+      submittedChanges.lines = submittedChanges.lines.map((line) => ({
+        ...line, discount: { ...line.discount, value: line.discount.value.trim() ? line.discount.value : "0.00" },
+      }));
     }
     void operation.run(async (signal) => {
       const api = invoiceApi(request, organizationId, signal);

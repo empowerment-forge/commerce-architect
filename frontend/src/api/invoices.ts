@@ -9,8 +9,8 @@ export type Terms =
   | { kind: "due_on_receipt" }
   | { kind: "net_days"; days?: number }
   | { kind: "fixed_date"; date?: string | null };
-export type Line = { description: string; quantity: string; unit_price: string; taxable?: boolean };
 export type Adjustment = { mode: "fixed" | "percentage"; value: string };
+export type Line = { description: string; quantity: string; unit_price: string; taxable?: boolean; discount: Adjustment };
 export type TaxRateSnapshot = { name: string; rate: string; country: string; region: string; locality: string };
 export type TaxRateInput = TaxRateSnapshot & { note: string };
 export type TaxRate = TaxRateInput & { id: string; archived: boolean; created_at: string; updated_at: string };
@@ -53,7 +53,9 @@ export type EmailOperation = { operation_id: string; recipient: string };
 export type Invoice = Omit<InvoiceFields, "lines" | "discount" | "tax" | "confirm_taxability_review"> & InvoiceSummary & {
   revision: number;
   has_graphic: boolean;
-  lines: (Omit<Line, "taxable"> & { taxable: boolean | null; extended_amount: string })[];
+  lines: (Omit<Line, "taxable" | "discount"> & {
+    taxable: boolean | null; extended_amount: string; net_extended_amount: string; discount: Adjustment & { amount: string };
+  })[];
   discount: Adjustment & { amount: string };
   tax: Adjustment & { amount: string };
   tax_profile_id: string | null;
@@ -64,6 +66,10 @@ export type Invoice = Omit<InvoiceFields, "lines" | "discount" | "tax" | "confir
   taxable_discount: string | null;
   discounted_taxable_subtotal: string | null;
   subtotal: string;
+  line_discount_total: string;
+  net_subtotal: string;
+  taxable_net_subtotal: string | null;
+  nontaxable_net_subtotal: string | null;
   discounted_subtotal: string;
   last_email_attempt: EmailAttempt | null;
   created_at: string;

@@ -21,7 +21,7 @@ from reportlab.pdfbase.ttfonts import ShapedStr, TTFont, shapeStr
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import CondPageBreak, Flowable, LongTable, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from .composition import terms_text
+from .composition import net_subtotal, terms_text
 from .errors import InvoiceError
 from .models import MAX_PDF_BYTES, Mode
 from .presentation import display_number, display_rate
@@ -251,21 +251,32 @@ def _render(invoice, lines, draft):
         story.append(Graphic(invoice.graphic))
     story.extend([Spacer(1, 8), invoice_information(invoice, number, regular, bold)])
 
+    has_line_discounts = any(line["discount_value"] for line in lines)
     if lines:
         rows = [[
             DocumentText("Description", bold),
             DocumentText("Taxable", taxable_label),
+            *([DocumentText("Discount", numeric_label)] if has_line_discounts else []),
             *(DocumentText(label, numeric_label) for label in ("Quantity", "Unit price", "Amount")),
         ]]
         for line in lines:
             description = " ".join(line["description"].split())
             taxable = line["taxable"]
-            rows.append([
+            row = [
                 DocumentText(description, regular),
                 DocumentText("✓" if taxable else "–" if taxable is False else "", taxable_mark),
+            ]
+            if has_line_discounts:
+                discount = line["discount_value"]
+                label = "–"
+                if discount:
+                    percentage = f"{discount:.2f}".rstrip("0").rstrip(".")
+                    label = f"${discount:,.2f}" if line["discount_mode"] == Mode.FIXED else f"{percentage}%"
+                row.append(DocumentText(label, numeric))
+            rows.append(row + [
                 DocumentText(format(line["quantity"], ".3f").rstrip("0").rstrip("."), numeric),
                 DocumentText(f'${line["unit_price"]:,.2f}', numeric),
-                DocumentText(f'${line["extended_amount"]:,.2f}', numeric),
+                DocumentText(f'${line["net_extended_amount"]:,.2f}', numeric),
             ])
         other_widths = [
             8 + ceil(max(pdfmetrics.stringWidth(cell.text, cell.style.fontName, cell.style.fontSize) for cell in column))
@@ -281,18 +292,29 @@ def _render(invoice, lines, draft):
         story.extend([Spacer(1, 14), items])
     discount_unit = (f"{display_rate(invoice.discount_value)}%" if invoice.discount_mode == Mode.PERCENTAGE
                      else f"${invoice.discount_value:,.2f}")
-    totals = [
-        ("Subtotal", invoice.subtotal),
-        (f"Discount ({invoice.discount_mode}, {discount_unit})", invoice.discount_amount),
-        ("Discounted subtotal", invoice.discounted_subtotal),
-    ]
-    if invoice.taxable_subtotal is not None:
+    totals = [("Gross subtotal" if has_line_discounts else "Subtotal", invoice.subtotal)]
+    if has_line_discounts:
         totals.extend([
-            ("Taxable subtotal", invoice.taxable_subtotal),
-            ("Non-taxable subtotal", invoice.nontaxable_subtotal),
-            ("Discount allocated to taxable lines", invoice.taxable_discount),
-            ("Discounted taxable subtotal", invoice.discounted_taxable_subtotal),
+            ("Total line discounts", invoice.line_discount_total),
+            ("Net subtotal", net_subtotal(invoice)),
         ])
+    if invoice.discount_amount:
+        label = "Invoice-wide discount" if has_line_discounts else "Discount"
+        totals.extend([
+            (f"{label} ({invoice.discount_mode}, {discount_unit})", invoice.discount_amount),
+            ("Discounted subtotal", invoice.discounted_subtotal),
+        ])
+    if invoice.taxable_subtotal is not None:
+        taxable_total_label = "Taxable net subtotal" if has_line_discounts else "Taxable subtotal"
+        nontaxable_total_label = "Non-taxable net subtotal" if has_line_discounts else "Non-taxable subtotal"
+        totals.extend([
+            (taxable_total_label, net_subtotal(invoice, "taxable_net_subtotal")),
+            (nontaxable_total_label, net_subtotal(invoice, "nontaxable_net_subtotal")),
+        ])
+        if invoice.discount_amount:
+            totals.append(("Discount allocated to taxable lines", invoice.taxable_discount))
+        if invoice.discount_amount or not has_line_discounts:
+            totals.append(("Discounted taxable subtotal", invoice.discounted_taxable_subtotal))
     if invoice.tax_mode == Mode.FIXED:
         tax_label = f"Tax (manual fixed override, ${invoice.tax_value:,.2f})"
     else:

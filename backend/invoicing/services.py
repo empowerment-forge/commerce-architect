@@ -15,7 +15,7 @@ from organizations.permissions import INVOICES_CONFIGURE, INVOICES_EDIT, INVOICE
 
 from . import composition, documents
 from .errors import InvoiceError
-from .models import MAX_NUMBER, MAX_PDF_BYTES, Invoice, InvoiceLine, InvoiceSettings, IssuedPDF, Mode, Status, TaxRateProfile
+from .models import MAX_NUMBER, MAX_PDF_BYTES, ZERO, Invoice, InvoiceLine, InvoiceSettings, IssuedPDF, Mode, Status, TaxRateProfile
 
 
 def authorize(request, organization_id, permission=INVOICES_VIEW):
@@ -215,7 +215,11 @@ def require_revision(invoice, revision):
 
 
 def lines_for(invoice):
-    return list(invoice.lines.values(*composition.LINE_INPUTS, "extended_amount"))
+    lines = list(invoice.lines.values(*composition.LINE_FIELDS))
+    for line in lines:
+        if line["net_extended_amount"] is None:
+            line["net_extended_amount"] = line["extended_amount"]
+    return lines
 
 
 def persist_lines(invoice, lines):
@@ -275,6 +279,13 @@ def save_draft(request, organization_id, data, invoice_id=None, revision=None):
         previous_lines = lines_for(invoice)
     previous = content_signature(invoice)
     replacement = data.get("lines")
+    if replacement and any(line["discount_value"] for line in previous_lines):
+        errors = [
+            {} if "discount" in line else {"discount": {"value": ["Supply an explicit discount for this line."]}}
+            for line in replacement
+        ]
+        if any(errors):
+            raise ValidationError({"lines": errors})
     existing_lines = [dict(line) for line in previous_lines]
     composition.prepare_legacy_draft(invoice, existing_lines)
     if any(line["taxable"] is None for line in existing_lines):
@@ -286,6 +297,9 @@ def save_draft(request, organization_id, data, invoice_id=None, revision=None):
     lines = [dict(line) for line in replacement] if replacement is not None else existing_lines
     for line in lines:
         line.setdefault("taxable", settings.default_line_taxable if settings else False)
+        if replacement is not None:
+            discount = line.pop("discount", {"mode": Mode.PERCENTAGE, "value": ZERO})
+            line.update(discount_mode=discount["mode"], discount_value=discount["value"])
     if data.get("confirm_taxability_review"):
         if any(line["taxable"] is None for line in lines) or any("taxable" not in line for line in data.get("lines", [])):
             raise ValidationError({"confirm_taxability_review": ["Explicitly set the taxability of each line."]})

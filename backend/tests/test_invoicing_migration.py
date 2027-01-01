@@ -20,9 +20,12 @@ def test_invoicing_initial_migration_is_additive_without_backfill(populated):
             owner = membership(organization, user, "owner")
             contact = Contact.objects.create(organization=organization, company_name="Existing customer")
 
-        MigrationExecutor(connection).migrate([("invoicing", "0001_initial")])
+        target = ("invoicing", "0001_initial")
+        executor = MigrationExecutor(connection)
+        executor.migrate([target])
+        historical = executor.loader.project_state([target]).apps
         for model in (Invoice, InvoiceSettings, IssuedPDF, EmailAttempt):
-            assert not model.objects.exists()
+            assert not historical.get_model("invoicing", model.__name__).objects.exists()
         if populated:
             assert OrganizationMembership.objects.get(pk=owner.pk).user_id == user.pk
             assert Contact.objects.get(pk=contact.pk).company_name == "Existing customer"
@@ -109,6 +112,7 @@ def test_taxability_migration_preserves_legacy_amounts_and_official_documents():
         late_detail = client.get(route(late)).json()
         assert late_detail["taxability_review_required"] and late_detail["lines"][0]["taxable"]
         assert late_detail["total_due"] == "96.53"
+        assert late_detail["taxable_net_subtotal"] == "100.00"
         send_json(client, route(late) + "issue/", {"revision": 3}, 400)
         blocked = send_json(client, path + "issue/", {"revision": 3}, 400)
         assert "confirm_taxability_review" in blocked["errors"]
@@ -129,6 +133,9 @@ def test_taxability_migration_preserves_legacy_amounts_and_official_documents():
         for historical in (issued, voided):
             detail = client.get(route(historical)).json()
             assert detail["lines"][0]["taxable"] is None and detail["taxable_subtotal"] is None
+            assert detail["taxable_net_subtotal"] is None and detail["nontaxable_net_subtotal"] is None
+            assert detail["line_discount_total"] == "0.00" and detail["net_subtotal"] == detail["subtotal"]
+            assert detail["lines"][0]["net_extended_amount"] == detail["lines"][0]["extended_amount"]
             assert detail["total_due"] == "96.53"
             assert client.get(route(historical) + "pdf/original/").content == original
         assert client.get(route(issued) + "pdf/").content == original
@@ -136,5 +143,51 @@ def test_taxability_migration_preserves_legacy_amounts_and_official_documents():
         copy = send_json(client, route(issued) + "duplicate/", {}, 201)
         assert copy["taxability_review_required"] and copy["lines"][0]["taxable"]
         assert copy["tax"]["value"] == "7.2501" and copy["total_due"] == "96.53"
+    finally:
+        call_command("migrate", verbosity=0)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("review_required", [True, False])
+def test_line_discount_migration_keeps_existing_draft_and_preview(review_required):
+    from tests.test_invoicing_api import pdf_pages, root
+    from tests.test_operator_reauthentication import authenticated_client
+    from tests.test_product_commerce_capability import operator
+
+    org, request = operator("line-migration-owner")
+    client = authenticated_client(request.user)
+    target = ("invoicing", "0003_review_legacy_percentage_drafts")
+    try:
+        executor = MigrationExecutor(connection)
+        executor.migrate([target])
+        historical = executor.loader.project_state([target]).apps
+        old_invoice = historical.get_model("invoicing", "Invoice")
+        old_line = historical.get_model("invoicing", "InvoiceLine")
+        invoice = old_invoice.objects.create(
+            organization_id=org.pk, revision=7, subtotal="100.00", discount_value="12.3456", discount_amount="12.35",
+            discounted_subtotal="87.65", tax_value="7.2501", tax_amount="6.35", total_due="94.00",
+            taxable_subtotal="100.00", nontaxable_subtotal="0.00", taxable_discount="12.35",
+            discounted_taxable_subtotal="87.65", taxability_review_required=review_required,
+        )
+        old_line.objects.create(invoice=invoice, position=0, description="Old line", quantity="1",
+                                unit_price="100.00", extended_amount="100.00", taxable=True)
+
+        call_command("migrate", verbosity=0)
+        saved = Invoice.objects.get(pk=invoice.pk)
+        assert saved.updated_at == invoice.updated_at
+        path = root(org) + str(invoice.pk) + "/"
+        detail = client.get(path).json()
+        assert detail["taxability_review_required"] is review_required
+        assert detail["revision"] == 7 and detail["total_due"] == "94.00"
+        assert detail["discount"] == {"mode": "percentage", "value": "12.3456", "amount": "12.35"}
+        assert detail["tax"] == {"mode": "percentage", "value": "7.2501", "amount": "6.35"}
+        assert detail["taxable_net_subtotal"] == detail["net_subtotal"] == "100.00"
+        assert detail["nontaxable_net_subtotal"] == "0.00"
+        assert detail["line_discount_total"] == "0.00"
+        line, = detail["lines"]
+        assert line["discount"] == {"mode": "percentage", "value": "0.00", "amount": "0.00"}
+        assert line["net_extended_amount"] == "100.00"
+        preview = pdf_pages(client.get(path + "pdf/draft/?revision=7").content)[0].extract_text()
+        assert "$94.00" in preview and "Taxable Quantity" in " ".join(preview.split())
     finally:
         call_command("migrate", verbosity=0)
