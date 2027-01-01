@@ -12,6 +12,7 @@ import type { FeedbackTone } from "../../components/Feedback";
 import { contactButton as button, contactInput as input } from "../ContactForm";
 import { InvoiceContactPicker, SaveBillingContact } from "./InvoiceContacts";
 import { CompositionDetail, Field, InvoiceComposition } from "./InvoiceFields";
+import { InvoiceActionGroup } from "./InvoiceActionGroup";
 import { InvoicePDF } from "./InvoicePDF";
 import { InvoiceSettingsPanel } from "./InvoiceSettingsPanel";
 import { combineBillingName, suggestBillingName } from "./billingName";
@@ -243,6 +244,13 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
 
   const contactProps = { request, organizationId, onAccessError };
   const canConfigure = permissions.includes("invoices.configure");
+  const canIssue = permissions.includes("invoices.issue");
+  const canChooseContact = permissions.includes("contacts.view");
+  const canSaveContact = permissions.includes("contacts.edit") && manual;
+  const duplicate = canEdit && <button className={button} type="button" disabled={busy || dirty}
+    onClick={() => write("duplicate")}>Duplicate</button>;
+  const refreshButton = (pendingEmail || needsRefresh) && <button className={button} type="button" disabled={operation.pending}
+    onClick={() => void refresh()}>Refresh invoice</button>;
   if (showSettings && canConfigure) {
     return <InvoiceSettingsPanel {...contactProps} backLabel="Back to draft" back={() => setShowSettings(false)} />;
   }
@@ -253,11 +261,30 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
         {invoice.number === null ? `Draft invoice · revision ${invoice.revision}`
           : `Invoice ${invoiceNumber(invoice.number)} · ${invoiceStatuses[invoice.status]}`}
       </h3>
-      <div className="flex flex-wrap gap-2">
-        {canEdit && <button className={button} type="button" disabled={busy || dirty} onClick={() => write("duplicate")}>Duplicate</button>}
-        {editing && <button className={button} type="button" disabled={busy} onClick={() => setConfirm("delete")}>Delete draft</button>}
-        {invoice.status === "draft" && permissions.includes("invoices.issue") &&
-          <button className={button} type="button" disabled={busy || dirty} onClick={() => setConfirm("issue")}>Issue invoice</button>}
+      {invoice.status === "draft" ? <>
+        {(editing || canIssue || refreshButton) && <InvoiceActionGroup label="Invoice actions">
+          {editing && <button className="rounded-md border border-blue-700 bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+            type="submit" form={draftFormId} disabled={busy || !dirty}>Save draft</button>}
+          {canIssue && <button className={button} type="button" disabled={busy || dirty}
+            onClick={() => setConfirm("issue")}>Issue invoice</button>}
+          {duplicate}
+          {editing && <button className="rounded-md border border-red-700 bg-white px-3 py-2 text-sm font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
+            type="button" disabled={busy} onClick={() => setConfirm("delete")}>Delete draft</button>}
+          {refreshButton}
+        </InvoiceActionGroup>}
+        {editing && (canChooseContact || canSaveContact || canConfigure || !manual) &&
+          <InvoiceActionGroup label="Contacts and settings">
+            {canChooseContact && <button className={button} type="button" disabled={busy}
+              onClick={() => setContact("pick")}>Choose contact</button>}
+            {canSaveContact && <button className={button} type="button" disabled={busy}
+              onClick={() => setContact("save")}>Save to Contacts</button>}
+            {canConfigure && <button className={button} type="button" disabled={busy}
+              onClick={() => setShowSettings(true)}>Invoicing settings</button>}
+            {!manual && <button className={button} type="button" disabled={busy}
+              onClick={() => setManual(true)}>Use manual billing entry</button>}
+          </InvoiceActionGroup>}
+      </> : <div className="flex flex-wrap gap-2">
+        {duplicate}
         {invoice.status === "issued" && permissions.includes("invoices.void") &&
           <button className={button} type="button" disabled={busy || pendingEmail} onClick={() => setConfirm("void")}>Void invoice</button>}
         {invoice.status === "issued" && permissions.includes("invoices.send") && !recovery &&
@@ -268,18 +295,8 @@ export function InvoiceEditor({ initial, request, organizationId, permissions, o
           <button className={button} type="button" disabled={busy} onClick={() => beginEmail(true)}>Check or retry same email request</button>
           <button className={button} type="button" disabled={busy} onClick={() => setRecovery(undefined)}>Dismiss recovered request</button>
         </>}
-        {(pendingEmail || needsRefresh) && <button className={button} type="button" disabled={operation.pending}
-          onClick={() => void refresh()}>Refresh invoice</button>}
-        {editing && <button className={button} type="submit" form={draftFormId} disabled={busy || !dirty}>Save draft</button>}
-        {editing && canConfigure && <button className={button} type="button" disabled={busy}
-          onClick={() => setShowSettings(true)}>Open Invoicing settings</button>}
-        {editing && permissions.includes("contacts.view") && <button className={button} type="button" disabled={busy}
-          onClick={() => setContact("pick")}>Choose contact</button>}
-        {editing && permissions.includes("contacts.edit") && manual && <button className={button} type="button" disabled={busy}
-          onClick={() => setContact("save")}>Save to Contacts</button>}
-        {editing && !manual && <button className={button} type="button" disabled={busy}
-          onClick={() => setManual(true)}>Use manual billing entry</button>}
-      </div>
+        {refreshButton}
+      </div>}
       <InvoicePDF key={`${invoice.id}:${invoice.revision}:${invoice.status}:${dirty}`} invoice={invoice}
         organizationId={organizationId} request={request} disabled={busy || dirty}
         onAccessError={onAccessError} onConflict={() => operation.run(

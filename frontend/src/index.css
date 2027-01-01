@@ -13,9 +13,11 @@
 }
 
 @layer base {
-  input[aria-invalid="true"],
-  select[aria-invalid="true"],
-  textarea[aria-invalid="true"] {
+  :is(input, select, textarea)[aria-invalid="true"] {
     @apply border-red-700 ring-1 ring-red-700;
+  }
+
+  :is(input, select, textarea)[aria-invalid="true"]:focus {
+    @apply outline outline-2 outline-offset-2 outline-red-700;
   }
 }
