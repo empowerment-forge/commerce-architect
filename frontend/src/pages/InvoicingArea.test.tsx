@@ -84,6 +84,22 @@ it("preserves the list filters and page and puts search text in a POST body", as
   }));
 });
 
+it("groups draft actions in their display and keyboard order", async () => {
+  const { user } = setup(draft, undefined, admin);
+  await open(user);
+  const groups = ["Invoice actions", "Contacts and settings", "PDF actions"].map((name) =>
+    screen.getByRole("group", { name }));
+  expect(groups[0].compareDocumentPosition(groups[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(groups[1].compareDocumentPosition(groups[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(groups.map((group) => within(group).getAllByRole("button").map((action) => action.textContent))).toEqual([
+    ["Save draft", "Issue invoice", "Duplicate", "Delete draft"],
+    ["Choose contact", "Save to Contacts", "Invoicing settings"],
+    ["Preview PDF", "Download PDF", "Print PDF"],
+  ]);
+  expect(within(groups[0]).getByRole("button", { name: "Save draft" })).toHaveClass("bg-blue-700");
+  expect(within(groups[0]).getByRole("button", { name: "Delete draft" })).toHaveClass("border-red-700");
+});
+
 it("lets Staff create, edit, duplicate and confirm deletion with the current revision", async () => {
   const duplicate = { ...draft, id: "22222222-2222-4333-aaaa-111111111111" };
   const { user, request } = setup(draft, (path, options) => {
@@ -96,6 +112,7 @@ it("lets Staff create, edit, duplicate and confirm deletion with the current rev
   await user.click(await screen.findByRole("button", { name: "New draft" }));
   expect(await screen.findByRole("heading", { name: /Draft invoice/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Issue invoice" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Invoicing settings" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Void invoice" })).toBeNull();
   expect(screen.getByRole("button", { name: "Preview PDF" })).toBeEnabled();
   await user.type(screen.getByLabelText("Notes"), "Edited");
@@ -208,8 +225,16 @@ it("shows the latest revision before letting an operator restore unsaved fields 
   await user.type(await screen.findByLabelText("Notes"), "Unsaved notes");
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   expect(await screen.findByRole("heading", { name: /revision 2/ })).toBeVisible();
-  expect(screen.getByText("Review the latest revision.").closest("[role=alert]")).toHaveClass("bg-amber-50");
+  const warning = screen.getByRole("alert");
+  expect(warning).toHaveTextContent("Review the latest revision.");
+  expect(warning).toHaveClass("bg-amber-50");
+  const pdfActions = screen.getByRole("group", { name: "PDF actions" });
+  const notes = screen.getByLabelText("Notes");
+  expect(pdfActions.compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(warning.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByLabelText("Notes")).toHaveValue("New saved notes");
+  await user.click(within(warning).getByRole("button", { name: "Dismiss warning message" }));
+  expect(warning).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Restore my unsaved fields" }));
   expect(screen.getByLabelText("Notes")).toHaveValue("Unsaved notes");
 });
@@ -427,7 +452,7 @@ it("opens graphic settings only with the grant and preserves draft edits across 
   const graphic = screen.getByLabelText("Draft graphic");
   expect(within(graphic).getByRole("option", { name: "Keep this draft without a graphic" })).toBeVisible();
   expect(within(graphic).getByRole("option", { name: "Remove the draft graphic" })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Open Invoicing settings" }));
+  await user.click(screen.getByRole("button", { name: "Invoicing settings" }));
   expect(await screen.findByLabelText("Choose graphic")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Back to draft" }));
   expect(screen.getByLabelText("Notes")).toHaveValue("Unsaved");
@@ -450,7 +475,7 @@ it("maps manual billing names to the existing invoice and Contacts fields withou
   });
   await open(user);
   expect(await screen.findByLabelText("Company name")).toHaveValue("Acme");
-  expect(screen.queryByRole("button", { name: "Open Invoicing settings" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Invoicing settings" })).toBeNull();
   await user.type(screen.getByLabelText("First name"), "Cher");
   await user.click(screen.getByRole("button", { name: "Save to Contacts" }));
   const contact = screen.getByRole("region", { name: "Save to Contacts" });

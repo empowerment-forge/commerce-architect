@@ -6,6 +6,7 @@ import { Feedback } from "../../components/Feedback";
 import { invoiceApi } from "../../api/invoices";
 import type { Invoice } from "../../api/invoices";
 import { contactButton as button } from "../ContactForm";
+import { InvoiceActionGroup } from "./InvoiceActionGroup";
 import { invoiceNumber } from "./invoicePresentation";
 import { errorMessage, useInvoiceOperation } from "./useInvoiceOperation";
 
@@ -67,13 +68,13 @@ export function InvoicePDF({ invoice, organizationId, request, disabled, onAcces
   }
   return (
     <section aria-label="Invoice PDF" className="space-y-2">
-      <div className="flex flex-wrap gap-2">
+      <InvoiceActionGroup label={invoice.status === "draft" ? "PDF actions" : undefined}>
         {(["preview", "download", "print"] as const).map((action) =>
           <button key={action} className={button} type="button" disabled={disabled || operation.pending}
             onClick={() => fetchPDF(action)}>{action[0].toUpperCase() + action.slice(1)} PDF</button>)}
         {invoice.status === "void" && <button className={button} type="button" disabled={disabled || operation.pending}
           onClick={() => fetchPDF("original")}>Download original historical PDF</button>}
-      </div>
+      </InvoiceActionGroup>
       {children}
       {operation.pending && <p role="status">Retrieving PDF…</p>}
       {message && <Feedback tone={message.warning ? "warning" : "error"} dismissible>{message.text}</Feedback>}
