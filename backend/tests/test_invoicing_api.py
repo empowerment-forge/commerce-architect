@@ -2,6 +2,7 @@ from datetime import timedelta
 from io import BytesIO
 from threading import Event
 from time import monotonic, sleep
+from unicodedata import normalize
 from uuid import uuid4
 
 import pytest
@@ -325,6 +326,114 @@ def test_revoked_membership_and_stale_generation(scope):
     assert_private(stale.get(url), 403)
 
 
+def test_five_line_branded_pdf_fits_with_top_aligned_wrapping_header(scope):
+    org, client = scope
+    logo = BytesIO()
+    Image.new("RGB", (600, 240), (30, 80, 170)).save(logo, "PNG")
+    assert_private(client.post(root(org) + "settings/graphic/", {
+        "graphic": SimpleUploadedFile("logo.png", logo.getvalue()),
+    }), 200)
+    sender = {
+        "business_name": "Northwest Commercial Design and Fabrication Cooperative",
+        "address": {"line1": "1700 Northern Waterfront Industrial Parkway", "line2": "Suite 550",
+                    "locality": "Portland", "region": "OR", "postal_code": "97201", "country": "United States"},
+        "phone": "+1 503 555 0100",
+        "email": "northwest-commercial-fabrication-accounts@example.com",
+    }
+    recipient = {
+        "name": "Alex Morgan", "company_name": "Southeast Regional Research and Development Associates",
+        "address": {"line1": "2900 Southern Riverfront Research and Technology Avenue", "line2": "Building 810",
+                    "locality": "Raleigh", "region": "NC", "postal_code": "27601", "country": "United States"},
+        "phone": "+1 919 555 0100",
+        "email": "southeast-research-and-development-payables@example.com",
+    }
+    descriptions = ("Design", "Materials", "Fabrication", "Delivery", "Installation")
+    url, _ = create(client, org, {
+        **BASIC, "letterhead": sender, "bill_to": recipient, "reference_number": "PO-591",
+        "terms": {"kind": "net_days", "days": 30}, "notes": "Thank you for your business.",
+        "payment_instructions": "Pay by bank transfer.",
+        "discount": {"mode": "percentage", "value": "10"}, "tax": {"mode": "percentage", "value": "7"},
+        "lines": [{"description": label, "quantity": "1", "unit_price": "100", "taxable": index % 2 == 0}
+                  for index, label in enumerate(descriptions)],
+    })
+    draft = client.get(url + "pdf/draft/?revision=1")
+    assert_private(draft, 200)
+    issue(client, url)
+    official = client.get(url + "pdf/")
+    assert_private(official, 200)
+
+    for response, first_label in ((draft, "Invoice date: 2028-02-28"), (official, "Invoice number: 000001")):
+        page, = pdf_pages(response.content)
+        spans = []
+        images = []
+
+        def visit_text(text, cm, tm, font, size):
+            if text.strip():
+                spans.append((normalize("NFKC", text.strip()), cm[4] + tm[4], cm[5] + tm[5]))
+
+        def visit_operand(operator, args, cm, tm):
+            if operator == b"Do":
+                images.append(cm)
+
+        text = normalize("NFKC", page.extract_text(visitor_text=visit_text, visitor_operand_before=visit_operand))
+        positions = {label: (x, y) for label, x, y in spans}
+        left, middle, right = (positions[label] for label in (first_label, "From", "Bill to"))
+        assert left[0] < middle[0] < right[0]
+        assert (middle[1], right[1]) == pytest.approx((left[1], left[1]))
+        logo_matrix, = images
+        assert positions["Invoice"][1] > logo_matrix[5] + logo_matrix[3] > logo_matrix[5] > left[1]
+        for party, x in ((sender, middle[0]), (recipient, right[0])):
+            column = [label for label, span_x, y in spans
+                      if span_x == x and positions["Description"][1] < y < left[1]]
+            column_text = " ".join(column)
+            address = party["address"]
+            for field in (party.get("business_name") or party["company_name"], address["line1"], address["line2"],
+                          " ".join(address[key] for key in ("locality", "region", "postal_code")),
+                          address["country"], party["phone"]):
+                assert field in column_text
+            email_lines = column[column.index(party["phone"]) + 1:]
+            assert len(email_lines) > 1 and "".join(email_lines) == party["email"]
+        assert all(label in text for label in (
+            "Alex Morgan", "Invoice date: 2028-02-28", "Reference: PO-591", "Terms: Net 30 days",
+            "Due date: 2028-03-29", "Description", "Taxable", "Quantity", "Unit price", "Amount", *descriptions,
+            "Subtotal", "Discount (percentage, 10.00%)", "Discounted subtotal", "Taxable subtotal",
+            "Non-taxable subtotal", "Discount allocated to taxable lines", "Discounted taxable subtotal",
+            "Tax (Custom rate, 7.00%)", "Total due (USD)", "$468.90", "Thank you for your business.",
+            "Pay by bank transfer.",
+        ))
+        assert text.count("✓") == 3 and text.count("–") == 2
+    assert_watermark(pdf_pages(draft.content)[0], "DRAFT")
+    assert "DRAFT" not in text
+
+
+@pytest.mark.parametrize(("field", "label"), [("notes", "Notes"), ("payment_instructions", "Payment instructions")])
+def test_pdf_moves_section_heading_with_its_content(scope, field, label):
+    org, client = scope
+    content = "Please include the invoice number."
+    url, _ = create(client, org, {
+        **BASIC, field: content,
+        "lines": [{**BASIC["lines"][0], "taxable": index % 2 == 0} for index in range(23)],
+    })
+    response = client.get(url + "pdf/draft/?revision=1")
+    assert_private(response, 200)
+    first, second = (normalize("NFKC", page.extract_text()) for page in pdf_pages(response.content))
+    assert "Total due (USD)" in first and label not in first
+    assert f"{label}\n{content}" in second
+
+
+def test_very_tall_invoice_header_can_continue_on_the_next_page(scope):
+    org, client = scope
+    name_parts = [f"R{index:02d}" for index in range(60)]
+    url, _ = create(client, org, {**BASIC, "bill_to": {"name": "\n".join(name_parts)}})
+    response = client.get(url + "pdf/draft/?revision=1")
+    assert_private(response, 200)
+    first, second = (page.extract_text() for page in pdf_pages(response.content))
+    assert "From" in first and "Café Central" in first
+    assert "Bill to\n" in first and name_parts[0] in first and name_parts[-1] in second
+    assert all((first + second).count(part) == 1 for part in name_parts)
+    assert "Supplier service" in second
+
+
 def test_pdf_multipage_original_contact_and_graphic_snapshots(scope, monkeypatch):
     org, client = scope
     contact_url = f"/api/operator/organizations/{org.pk}/contacts/"
@@ -397,7 +506,7 @@ def test_pdf_multipage_original_contact_and_graphic_snapshots(scope, monkeypatch
     assert bytes(IssuedPDF.objects.get().content) == stored
 
 
-@pytest.mark.parametrize(("number", "display"), [(1, "000001"), (1234567, "1234567")])
+@pytest.mark.parametrize(("number", "display"), [(1, "000001"), (1234567, "1234567"), (MAX_NUMBER, str(MAX_NUMBER))])
 def test_official_pdf_presentation_keeps_numeric_api_and_download_headers(scope, number, display):
     org, client = scope
     send_json(client, root(org) + "settings/", {"starting_number": number}, 200, "patch")

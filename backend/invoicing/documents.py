@@ -4,7 +4,7 @@ import logging
 import re
 from functools import lru_cache
 from io import BytesIO
-from itertools import groupby
+from itertools import groupby, zip_longest
 from math import ceil
 from pathlib import Path
 from unicodedata import bidirectional, category
@@ -19,7 +19,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import ShapedStr, TTFont, shapeStr
 from reportlab.pdfgen.canvas import Canvas
-from reportlab.platypus import Flowable, LongTable, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import CondPageBreak, Flowable, LongTable, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from .composition import terms_text
 from .errors import InvoiceError
@@ -191,6 +191,39 @@ def party_content(party, *names):
     ]
 
 
+def invoice_information(invoice, number, regular, bold):
+    metadata = [DocumentText(f"Invoice number: {number}", bold)] if number else []
+    metadata.extend(DocumentText(f"{label}: {value}", regular) for label, value in (
+        ("Invoice date", invoice.invoice_date), ("Reference", invoice.reference_number),
+        ("Terms", terms_text(invoice.terms)), ("Due date", invoice.due_date),
+    ) if value)
+    columns = [metadata]
+    for label, values in (
+        ("From", party_content(invoice.letterhead, "business_name")),
+        ("Bill to", party_content(invoice.bill_to, "name", "company_name")),
+    ):
+        columns.append([DocumentText(label, bold), *(DocumentText(value, regular) for value in values if value)])
+
+    # Give the contact columns more room and let unusually tall headers break between text lines.
+    widths = [WIDTH * 0.30, WIDTH * 0.35, WIDTH * 0.35]
+    gutter = 12
+    wrapped_columns = []
+    for column, width, padding in zip(columns, widths, (gutter, gutter, 0)):
+        wrapped = []
+        for field in column:
+            field.wrap(width - padding, 0)
+            wrapped.extend(DocumentText("", field.style, [line]) for line in field.wrapped)
+        wrapped_columns.append(wrapped)
+    rows = list(zip_longest(*wrapped_columns, fillvalue=""))
+    return Table(rows, colWidths=widths, style=TableStyle([
+        ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (1, -1), gutter),
+        ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("NOSPLIT", (0, 0), (-1, min(1, len(rows) - 1))),
+    ]))
+
+
 def render(invoice, lines, *, draft=False):
     try:
         register_fonts()
@@ -215,22 +248,8 @@ def _render(invoice, lines, draft):
     pdf_title = "Draft Invoice" if draft else f"Invoice {number}"
     story = [DocumentText("Invoice", title)]
     if invoice.graphic:
-        story.extend([Graphic(invoice.graphic), Spacer(1, 8)])
-    if number:
-        story.append(DocumentText(f"Invoice number: {number}", bold))
-    for label, value in (
-        ("Invoice date", invoice.invoice_date), ("Reference", invoice.reference_number),
-        ("Terms", terms_text(invoice.terms)), ("Due date", invoice.due_date),
-    ):
-        if value:
-            story.append(DocumentText(f"{label}: {value}", regular))
-
-    for label, values in (
-        ("From", party_content(invoice.letterhead, "business_name")),
-        ("Bill to", party_content(invoice.bill_to, "name", "company_name")),
-    ):
-        story.extend([Spacer(1, 12), DocumentText(label, bold)])
-        story.extend(DocumentText(value, regular) for value in values if value)
+        story.append(Graphic(invoice.graphic))
+    story.extend([Spacer(1, 8), invoice_information(invoice, number, regular, bold)])
 
     if lines:
         rows = [[
@@ -294,7 +313,10 @@ def _render(invoice, lines, draft):
         story.append(DocumentText("Line taxability must be reviewed before this draft can be issued.", regular))
     for label, value in (("Notes", invoice.notes), ("Payment instructions", invoice.payment_instructions)):
         if value.strip():
-            story.extend([Spacer(1, 12), DocumentText(label, bold), DocumentText(value, regular)])
+            story.extend([
+                Spacer(1, 12), CondPageBreak(bold.leading + regular.leading),
+                DocumentText(label, bold), DocumentText(value, regular),
+            ])
 
     def page(canvas, document):
         canvas.setTitle(pdf_title)
