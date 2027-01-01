@@ -36,7 +36,7 @@ jobs:
       image-sha: ${{ steps.changes.outputs.image_sha }}
       docs-result: ${{ steps.links.outcome }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -78,13 +78,13 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
       - name: Checkout the pinned candidate source
         if: needs.classify.outputs.mode == 'feature'
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ needs.classify.outputs.image-sha }}
           path: candidate
@@ -271,13 +271,13 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
       - name: Checkout the pinned candidate source
         if: needs.classify.outputs.mode == 'feature'
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ needs.classify.outputs.image-sha }}
           path: candidate
@@ -516,7 +516,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -568,7 +568,7 @@ jobs:
         run: |
           [[ "$BACKEND_ARTIFACT_ID" =~ ^[0-9]+$ && "$FRONTEND_ARTIFACT_ID" =~ ^[0-9]+$ ]]
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false

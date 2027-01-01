@@ -52,7 +52,7 @@ jobs:
       path: ${{ steps.changes.outputs.path }}
       docs-result: ${{ steps.links.outcome }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -418,7 +418,7 @@ jobs:
           exit 1
 
       - name: Checkout repository for route smoke checks
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ steps.pin.outputs.source_sha }}
 
