@@ -12,7 +12,7 @@ from catalog.models import Product, ProductImage
 from catalog.portability.codec import canonical_json_bytes, encode_package
 from catalog.portability.errors import CatalogPackageError
 from catalog.portability.schema import (
-    CATALOG_MEDIA_TYPE,
+    CATALOG_MEDIA_TYPE, DOMAIN_ENTITY_VERSIONS, DOMAIN_SCHEMA, PRODUCT_TYPES, TYPED_DOMAIN_SCHEMA,
     ErrorCode,
     MAX_IMAGE_BYTES,
 )
@@ -25,6 +25,7 @@ from organizations.models import Organization
 def _product_record(product: Product) -> dict:
     return {
         "portable_id": str(product.portable_id),
+        "product_type": product.product_type,
         "sku": product.sku,
         "name": product.name,
         "description": product.description,
@@ -59,11 +60,15 @@ def _capture_snapshot(organization_id: int) -> tuple[list[dict], list[dict]]:
             .order_by("portable_id")
         )
         for product in products:
-            if product.product_type != "physical":
+            if product.product_type not in PRODUCT_TYPES:
                 raise CatalogPackageError(
-                    ErrorCode.UNSUPPORTED_SCHEMA,
-                    "all exported Products must be physical",
+                    ErrorCode.UNSUPPORTED_SCHEMA, "unsupported product type",
                     path=f"products[{product.portable_id}].product_type",
+                )
+            if product.product_type != "physical" and product.stock_quantity != 0:
+                raise CatalogPackageError(
+                    ErrorCode.OPERATION_NOT_ALLOWED, "clear legacy nonphysical stock before export",
+                    path=f"products[{product.portable_id}].stock_quantity",
                 )
 
         product_ids = {product.pk: str(product.portable_id) for product in products}
@@ -141,6 +146,11 @@ def _build_package(organization_id: int, storage_adapter=None) -> bytes:
             _image_record(image, snapshot["product_portable_id"], asset_path)
         )
 
+    typed = any(row["product_type"] != "physical" for row in product_records)
+    domain = TYPED_DOMAIN_SCHEMA if typed else DOMAIN_SCHEMA
+    if not typed:
+        for row in product_records:
+            del row["product_type"]
     catalog = {
         "products": product_records,
         "product_images": image_records,
@@ -171,8 +181,8 @@ def _build_package(organization_id: int, storage_adapter=None) -> bytes:
     manifest = {
         "format": "commerce-architect-catalog",
         "format_version": 1,
-        "domain_schema": "product-commerce-catalog/1",
-        "entity_versions": {"product": 1, "product_image": 1},
+        "domain_schema": domain,
+        "entity_versions": DOMAIN_ENTITY_VERSIONS[domain],
         "required_features": [
             "embedded-images",
             "organization-scope",

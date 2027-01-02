@@ -7,7 +7,7 @@ from django.db import models, transaction
 from django.utils import timezone
 
 from organizations.models import Organization
-from catalog.portability.schema import MAX_STOCK_QUANTITY, SKU_PATTERN
+from catalog.portability.schema import MAX_STOCK_QUANTITY, PRODUCT_TYPES, SKU_PATTERN
 
 
 def validate_portable_uuid4(value):
@@ -25,10 +25,7 @@ def validate_stock_quantity(value):
 
 # Create your models here.
 class Product(models.Model):
-    PRODUCT_TYPE_CHOICES = (
-        ("physical", "Physical"),
-        ("service", "Service"),
-    )
+    PRODUCT_TYPE_CHOICES = tuple((kind, kind.title()) for kind in PRODUCT_TYPES)
 
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True)
@@ -63,6 +60,7 @@ class Product(models.Model):
 
     def clean(self):
         super().clean()
+        existing = None
         if self._state.adding:
             missing = []
             if self.organization_id is None:
@@ -77,7 +75,7 @@ class Product(models.Model):
                 )
         elif self.pk:
             existing = type(self).objects.filter(pk=self.pk).values(
-                "organization_id", "portable_id"
+                "organization_id", "portable_id", "product_type", "stock_quantity"
             ).first()
             if existing and existing["organization_id"] != self.organization_id:
                 raise ValidationError(
@@ -91,6 +89,13 @@ class Product(models.Model):
             validate_portable_uuid4(self.portable_id)
         if self.stock_quantity is not None:
             validate_stock_quantity(self.stock_quantity)
+            # Preserve legacy service stock while updating unrelated fields.
+            if self.product_type != "physical" and self.stock_quantity and (
+                existing is None
+                or existing["product_type"] != self.product_type
+                or existing["stock_quantity"] != self.stock_quantity
+            ):
+                raise ValidationError({"stock_quantity": "Clear stock before saving a nonphysical product."})
 
     def save(self, *args, **kwargs):
         self.price = Decimal(str(self.price))

@@ -147,3 +147,38 @@ def test_malformed_or_non_v4_supplied_uuid_is_rejected():
         Product(**valid_fields, portable_id="not-a-uuid").full_clean()
     with pytest.raises(ValidationError):
         Product(**valid_fields, portable_id=uuid.uuid1()).full_clean()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_digital_choice_migration_preserves_populated_catalog():
+    previous = ("catalog", "0006_product_commerce_configuration")
+    current = ("catalog", "0007_product_digital_choice")
+    organizations = ("organizations", "0007_organization_website_settings")
+    executor = MigrationExecutor(connection)
+    executor.migrate([previous, organizations])
+    try:
+        historical = executor.loader.project_state([previous, organizations]).apps
+        org = historical.get_model("organizations", "Organization").objects.create(name="Populated catalog")
+        ProductBefore = historical.get_model("catalog", "Product")
+        for kind, stock in (("physical", 4), ("service", 7)):
+            product = ProductBefore.objects.create(
+                organization=org, name=kind, product_type=kind, sku=kind.upper(), stock_quantity=stock, price="10.00",
+            )
+            historical.get_model("catalog", "ProductImage").objects.create(
+                product=product, storage_key="sha256/" + "a" * 64,
+            )
+        rows = list(ProductBefore.objects.order_by("pk").values())
+        images = list(historical.get_model("catalog", "ProductImage").objects.order_by("pk").values())
+
+        upgraded = MigrationExecutor(connection)
+        upgraded.migrate([current, organizations])
+        current_apps = upgraded.loader.project_state([current, organizations]).apps
+        ProductAfter = current_apps.get_model("catalog", "Product")
+        assert list(ProductAfter.objects.order_by("pk").values()) == rows
+        assert list(current_apps.get_model("catalog", "ProductImage").objects.order_by("pk").values()) == images
+        assert dict(ProductAfter._meta.get_field("product_type").choices) == {
+            "physical": "Physical", "digital": "Digital", "service": "Service",
+        }
+    finally:
+        cleanup = MigrationExecutor(connection)
+        cleanup.migrate(cleanup.loader.graph.leaf_nodes())

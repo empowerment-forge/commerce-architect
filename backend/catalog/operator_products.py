@@ -2,8 +2,6 @@
 
 from django.core.exceptions import ValidationError as ModelValidationError
 from django.db import IntegrityError
-from django.db.models import Q
-from django.db.models.functions import Lower
 from django.views.decorators.debug import sensitive_variables
 from rest_framework.exceptions import ValidationError
 
@@ -17,15 +15,10 @@ from .operator_serializers import ProductInput
 from .services import catalog_write_transaction, scoped_products
 
 
-PAGE_SIZE = 50
 SKU_CONSTRAINT = "product_organization_sku_unique"
 
 
 class ProductNotFound(Exception):
-    pass
-
-
-class ProductTypeReadOnly(Exception):
     pass
 
 
@@ -42,16 +35,6 @@ def authorize(request, organization_id, *, edit=False):
     if (edit and PRODUCTS_EDIT not in context.permissions) or not products_available(context):
         raise OperatorAuthorizationDenied
     return context
-
-
-@sensitive_variables()
-def list_products(context, page, query=""):
-    products = scoped_products(context.organization)
-    if query:
-        products = products.filter(Q(name__icontains=query) | Q(sku__icontains=query))
-    offset = (page - 1) * PAGE_SIZE
-    rows = list(products.order_by(Lower("name"), "portable_id")[offset:offset + PAGE_SIZE + 1])
-    return rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
 
 
 def read_product(context, portable_id):
@@ -86,12 +69,10 @@ def save_product(request, organization_id, payload, portable_id=None):
             context = authorize(request, organization_id, edit=True)
             creating = portable_id is None
             product = (
-                Product(organization=context.organization, product_type="physical")
+                Product(organization=context.organization, product_type="physical", stock_quantity=0)
                 if creating else read_product(context, portable_id)
             )
-            if product.product_type != "physical":
-                raise ProductTypeReadOnly
-            serializer = ProductInput(data=payload, partial=not creating)
+            serializer = ProductInput(instance=None if creating else product, data=payload, partial=not creating)
             serializer.is_valid(raise_exception=True)
             changes = {
                 field: value for field, value in serializer.validated_data.items()

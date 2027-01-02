@@ -146,9 +146,9 @@ def test_scopes_service_rows_and_duplicate_skus(catalog_scope):
     assert [row["product_type"] for row in client.get(route(organization)).json()["results"]] == ["service", "physical"]
     assert search(client, organization, "sVc").json()["results"][0]["is_active"] is False
     assert client.get(service_url).json()["product_type"] == "service"
-    read_only = client.patch(service_url, {"is_active": True}, format="json")
-    assert_private(read_only, 409)
-    assert read_only.json()["code"] == "product_type_read_only"
+    edited = client.patch(service_url, {"name": "Consulting updated"}, format="json")
+    assert_private(edited, 200)
+    assert edited.json()["name"] == "Consulting updated"
 
     for sku in ("SVC", "FIELD-001"):
         duplicate = submit(client, organization, sku=sku)
@@ -205,7 +205,7 @@ def test_stable_paging_and_search_contract(catalog_scope):
     ({"stock_quantity": "1"}, "stock_quantity"), ({"stock_quantity": True}, "stock_quantity"),
     ({"stock_quantity": 2_147_483_648}, "stock_quantity"), ({"is_active": "true"}, "is_active"),
     ({"id": "REDACT_ME"}, "non_field_errors"), ({"portable_id": "REDACT_ME"}, "non_field_errors"),
-    ({"organization": "REDACT_ME"}, "non_field_errors"), ({"product_type": "REDACT_ME"}, "non_field_errors"),
+    ({"organization": "REDACT_ME"}, "non_field_errors"), ({"product_type": "REDACT_ME"}, "product_type"),
     ({"images": []}, "non_field_errors"), ({"created_at": "REDACT_ME"}, "non_field_errors"),
 ])
 def test_product_validation(catalog_scope, fields, key):
@@ -225,7 +225,11 @@ def test_request_shapes_and_negotiation(catalog_scope):
     created = submit(client, organization).json()
     detail = root + created["portable_id"] + "/"
     result = client.post(root, {}, format="json")
-    assert set(result.json()["errors"]) == set(PAYLOAD)
+    assert set(result.json()["errors"]) == {"name", "sku", "price"}
+    missing_stock = {key: value for key, value in PAYLOAD.items() if key != "stock_quantity"}
+    result = client.post(root, missing_stock, format="json")
+    assert_private(result, 400)
+    assert "stock_quantity" in result.json()["errors"]
     for response, status, code in [
         (client.post(root, [], format="json"), 400, "invalid_request"),
         (client.post(root, "null", content_type="application/json"), 400, "invalid_request"),
@@ -306,12 +310,13 @@ def test_capability_and_public_visibility_preserve_catalog(monkeypatch, settings
     )
     capabilities.transition_product_commerce(**transition_input(organization, actor, "show"))
     public = client.get(PUBLIC).json()
-    assert [entry["name"] for entry in public] == [item["name"]]
-    assert [entry["portable_id"] for entry in public[0]["images"]] == [str(primary.portable_id), str(image.portable_id)]
+    assert {entry["name"] for entry in public} == {item["name"], "Service"}
+    physical = next(entry for entry in public if entry["product_type"] == "physical")
+    assert [entry["portable_id"] for entry in physical["images"]] == [str(primary.portable_id), str(image.portable_id)]
     assert client.patch(detail_url, {"is_active": False}, format="json").status_code == 200
-    assert client.get(PUBLIC).json() == []
+    assert [entry["product_type"] for entry in client.get(PUBLIC).json()] == ["service"]
     assert client.patch(detail_url, {"is_active": True, "stock_quantity": 1}, format="json").status_code == 200
-    assert len(client.get(PUBLIC).json()) == 1
+    assert len(client.get(PUBLIC).json()) == 2
     before = client.get(detail_url).json()
 
     capabilities.transition_product_commerce(**transition_input(organization, actor, "disable"))
@@ -456,3 +461,67 @@ def test_sku_constraint_failure_rolls_back_before_reporting_conflict(catalog_sco
     assert "sku" in response.json()["errors"]
     assert not Product.objects.exists()
     assert not OrganizationAuditEvent.objects.exists()
+
+
+@pytest.mark.parametrize("kind", ["physical", "digital", "service"])
+def test_each_type_can_be_managed_with_existing_permissions(catalog_scope, kind):
+    organization, client = catalog_scope
+    payload = {**PAYLOAD, "product_type": kind}
+    if kind != "physical":
+        del payload["stock_quantity"]
+    response = client.post(route(organization), payload, format="json")
+    assert_private(response, 201)
+    created = response.json()
+    assert (created["product_type"], created["stock_quantity"]) == (kind, 0)
+    url = route(organization, created["portable_id"] + "/")
+    assert client.get(url).json() == created
+    assert search(client, organization, "field-").json()["results"][0]["product_type"] == kind
+    assert client.patch(url, {"name": "Revised", "is_active": False}, format="json").json()["is_active"] is False
+    assert search(client, organization, "revised").json()["results"][0]["is_active"] is False
+    reactivated = client.patch(url, {"is_active": True}, format="json").json()
+    assert (reactivated["product_type"], reactivated["is_active"]) == (kind, True)
+    assert OrganizationAuditEvent.objects.filter(target_identifier=created["portable_id"]).count() == 3
+
+
+def test_type_changes_require_explicit_stock_and_preserve_identity(catalog_scope):
+    organization, client = catalog_scope
+    response = submit(client, organization, stock_quantity=9)
+    assert_private(response, 201)
+    original = response.json()
+    url = route(organization, original["portable_id"] + "/")
+    product = Product.objects.get(organization=organization, portable_id=original["portable_id"])
+    image = ProductImage.objects.create(product=product, storage_key="sha256/" + "a" * 64)
+    for payload in (
+        {"product_type": "digital"}, {"product_type": "service", "stock_quantity": 9},
+        {"product_type": None}, {"product_type": "Digital"},
+    ):
+        assert_private(client.patch(url, payload, format="json"), 400)
+        assert client.get(url).json() == original
+    changed = client.patch(url, {"product_type": "digital", "stock_quantity": 0}, format="json").json()
+    assert changed == {**original, "product_type": "digital", "stock_quantity": 0, "updated_at": changed["updated_at"]}
+    for payload in ({"stock_quantity": 1}, {"product_type": "physical"}, {"product_type": "physical", "stock_quantity": True}):
+        rejected = client.patch(url, payload, format="json")
+        assert_private(rejected, 400)
+        assert "stock_quantity" in rejected.json()["errors"]
+    assert client.patch(url, {"product_type": "service"}, format="json").json()["product_type"] == "service"
+    restored = client.patch(url, {"product_type": "physical", "stock_quantity": 0}, format="json").json()
+    assert restored["stock_quantity"] == 0
+    assert restored["product_type"] == "physical"
+    assert restored["portable_id"] == original["portable_id"]
+    assert product.images.get().pk == image.pk
+    assert OrganizationAuditEvent.objects.filter(target_identifier=original["portable_id"]).count() == 4
+
+
+@pytest.mark.parametrize("kind", ["digital", "service"])
+def test_nonphysical_stock_and_legacy_compatibility(catalog_scope, kind):
+    organization, client = catalog_scope
+    rejected = submit(client, organization, product_type=kind, stock_quantity=1)
+    assert_private(rejected, 400)
+    assert "stock_quantity" in rejected.json()["errors"]
+    row = submit(client, organization, product_type=kind).json()
+    Product.objects.filter(portable_id=row["portable_id"]).update(stock_quantity=7)
+    url = route(organization, row["portable_id"] + "/")
+    assert client.get(url).json()["stock_quantity"] == 7
+    assert_private(client.patch(url, {"name": "Other"}, format="json"), 400)
+    assert client.get(url).json()["stock_quantity"] == 7
+    assert client.patch(url, {"name": "Other", "stock_quantity": 0}, format="json").json()["stock_quantity"] == 0

@@ -191,9 +191,9 @@ def test_export_embeds_verified_original_bytes_and_shared_media_once(tmp_path):
 
 
 @pytest.mark.django_db
-def test_export_rejects_unsupported_service_product_without_output(tmp_path):
+def test_export_rejects_legacy_nonphysical_stock_without_output(tmp_path):
     organization = Organization.objects.create(name="Unsupported")
-    Product.objects.create(
+    service = Product.objects.create(
         organization=organization,
         name="Service",
         description="",
@@ -202,12 +202,15 @@ def test_export_rejects_unsupported_service_product_without_output(tmp_path):
         sku="SERVICE-1",
         stock_quantity=0,
     )
+    Product.objects.filter(pk=service.pk).update(stock_quantity=7)
     output = tmp_path / "catalog.ca-catalog.zip"
     adapter = LocalMediaStorageAdapter(tmp_path / "media")
 
-    with pytest.raises(CatalogPackageError):
+    with pytest.raises(CatalogPackageError, match="clear legacy nonphysical stock"):
         export_catalog(organization.pk, output, storage_adapter=adapter)
     assert not output.exists()
+    service.refresh_from_db()
+    assert service.stock_quantity == 7
 
 
 @pytest.mark.django_db

@@ -1,9 +1,9 @@
-# Catalog Portability v1 schema
+# Catalog Portability
 
-This document freezes the T01 schema contract from the Catalog Portability v1
-specification. It defines the data accepted by later portability packets; it
-does not implement export, import, archive handling, image decoding, or any
-database model.
+The archive format remains version 1. The original product domain schema covers
+physical-only catalogs. The typed product domain schema represents catalogs
+with Digital or Service items and shares the original archive and image
+contracts.
 
 ## Package and manifest constants
 
@@ -49,9 +49,25 @@ records are sorted by parent portable ID, sort order, and image portable ID.
 | `stock_quantity` | Integer `0`–`2,147,483,647`; booleans and floats are rejected. |
 | `status` | Exactly `active` or `inactive`; later adapters map this to `is_active`. |
 
-`product_type` and local audit timestamps are not serialized. This schema is
-for physical Products; unsupported Product types must be rejected by later
-adapters rather than omitted or coerced.
+The v1 product schema implies `physical` and does not have a
+`product_type` field. Local audit timestamps are omitted in both schemas.
+
+### Typed product domain
+
+When an export includes a Digital or Service item, the manifest uses
+`domain_schema: "product-commerce-catalog/2"` and
+`entity_versions: {"product": 2, "product_image": 1}`. Each product record
+adds a required `product_type` of `physical`, `digital` or `service`.
+Digital and Service records require `stock_quantity: 0`. Images, ordering,
+portable identities, archive format version, and all other package limits and
+format rules are shared with v1.
+
+Current tooling validates and imports both domain schemas. Physical-only
+exports continue to use v1, including empty catalogs. Older tooling rejects
+the typed domain schema. Clear legacy nonphysical stock before exporting a
+mixed catalog. If an import would leave a nonphysical product with existing
+target stock, the plan refuses the import until the target stock has been
+cleared explicitly.
 
 ### ProductImage
 
@@ -145,7 +161,7 @@ gallery or editing workflow.
 
 The v1 capability is an explicit-Organization, trusted-operator workflow:
 
-- `catalog_export` produces a deterministic package containing physical
+- `catalog_export` produces a deterministic package containing
   Products, ordered ProductImage metadata, and verified immutable media bytes.
 - `catalog_validate` performs bounded archive/schema/media/planning validation
   without mutating catalog rows or storage.

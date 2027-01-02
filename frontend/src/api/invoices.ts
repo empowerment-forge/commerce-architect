@@ -1,5 +1,6 @@
 import type { AuthenticatedRequester } from "./client";
 import type { ContactAddress } from "./contacts";
+import type { ProductType } from "./operatorProducts";
 
 export type Address = Omit<ContactAddress, "label">;
 type Party = { address?: Partial<Address>; phone?: string; email?: string };
@@ -77,6 +78,8 @@ export type Invoice = Omit<InvoiceFields, "lines" | "discount" | "tax" | "confir
   issued_at: string | null;
   voided_at: string | null;
 };
+export type InvoiceCatalogItem = { name: string; sku: string; product_type: ProductType; price: string };
+export type InvoiceCatalogPage = { results: InvoiceCatalogItem[]; page: number; has_more: boolean };
 export type InvoicePage = { results: InvoiceSummary[]; page: number; has_more: boolean };
 export type InvoiceSettings = {
   letterhead: Letterhead;
@@ -97,6 +100,7 @@ export function invoiceApi(request: AuthenticatedRequester, organizationId: numb
   const remove = (path: string) =>
     request<null>(base + path, { ...options, method: "DELETE", expectedStatus: 204 });
   return {
+    searchCatalog: (query: string, page: number) => post<InvoiceCatalogPage>("catalog/search/", { query, page }),
     list: (query: string, page: number, status: InvoiceStatus | "") =>
       query.trim()
         ? post<InvoicePage>("search/", { query, page, ...(status && { status }) })

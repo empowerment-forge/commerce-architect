@@ -158,7 +158,7 @@ def _apply_products(package, plan, organization_id):
                 sku=changes["sku"],
                 name=changes["name"],
                 description=changes["description"],
-                product_type="physical",
+                product_type=row.get("product_type", "physical"),
                 price=Decimal(changes["price"]),
                 is_active=changes["status"] == "active",
                 stock_quantity=changes["stock_quantity"],
@@ -243,7 +243,7 @@ def _assert_final_state(package, products, organization_id, mode, inventory_poli
             or format(product.price, ".2f") != row["price"]
             or product.is_active != (row["status"] == "active")
             or product.stock_quantity != expected_stock
-            or product.product_type != "physical"
+            or product.product_type != row.get("product_type", "physical")
         ):
             raise CatalogPackageError(ErrorCode.IMPORT_FAILED, "final Product aggregate differs from the plan")
         actual_images = {

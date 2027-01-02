@@ -63,7 +63,7 @@ def make_product(organization, name, **overrides):
         organization=organization,
         name=name,
         sku=name.upper(),
-        stock_quantity=11,
+        stock_quantity=11 if overrides.get("product_type", "physical") == "physical" else 0,
         price="12.34",
         **{"product_type": "physical", "description": "A description", **overrides},
     )
@@ -177,7 +177,12 @@ def test_public_scope_identity_and_exact_product_shape(client, settings):
     seed_state(foreign, SHOWN)
     make_product(foreign, "Foreign")
     make_product(shop, "Inactive", is_active=False)
-    make_product(shop, "Service", product_type="service")
+    service = make_product(
+        shop, "Service", product_type="service", portable_id="00000000-0000-4000-8000-000000000003",
+    )
+    digital = make_product(
+        shop, "Digital", product_type="digital", portable_id="00000000-0000-4000-8000-000000000004",
+    )
     last = make_product(shop, "Last", portable_id="00000000-0000-4000-8000-000000000002")
     first = make_product(shop, "First", portable_id="00000000-0000-4000-8000-000000000001")
     image_specs = [
@@ -195,7 +200,7 @@ def test_public_scope_identity_and_exact_product_shape(client, settings):
     assert owner.get(capabilities_url(foreign)).status_code == 200
     expected_products = [{
         "id": product.pk, "name": product.name, "description": "A description",
-        "product_type": "physical", "price": "12.34", "is_active": True,
+        "product_type": product.product_type, "price": "12.34", "is_active": True,
         "created_at": product.created_at.isoformat().replace("+00:00", "Z"),
         "images": [
             {
@@ -205,7 +210,7 @@ def test_public_scope_identity_and_exact_product_shape(client, settings):
             }
             for suffix, letter, sort_order, is_primary in reversed(image_specs)
         ] if product == first else [],
-    } for product in (first, last)]
+    } for product in (first, last, service, digital)]
 
     def assert_identities(description, status, products):
         for actor in (None, outsider, operator_request.user):
@@ -270,7 +275,7 @@ def test_public_reads_follow_committed_management_transitions_and_retain_catalog
         if transition == "show":
             assert_public(description, 200, VISIBLE)
             if original_products is None:
-                assert [item["name"] for item in public_products.json()] == [product.name]
+                assert {item["name"] for item in public_products.json()} == {product.name, "Service"}
                 original_products = public_products.json()
             assert_public(public_products, 200, original_products)
         else:

@@ -1,6 +1,8 @@
+import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { addressFields } from "../../api/contacts";
 import type { Adjustment, BillTo, Invoice, InvoiceFields, Letterhead, TaxRate, Terms } from "../../api/invoices";
+import { InvoiceCatalogPicker } from "./InvoiceCatalogPicker";
 import { ValidationField } from "../../components/ValidationForm";
 import { ratePattern, taxRateLabel, displayDecimal, fixedAdjustmentValue, invoiceMoney } from "./invoicePresentation";
 import { contactButton as button, contactInput as input } from "../ContactForm";
@@ -218,6 +220,22 @@ export function InvoiceComposition({
 }) {
   const listing = useTaxRates(taxAccess, "active");
   const set = <K extends keyof InvoiceDraft>(key: K, value: InvoiceDraft[K]) => change({ ...draft, [key]: value });
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const catalogButton = useRef<HTMLButtonElement>(null);
+  const canAddLine = draft.lines.length < 100 && listing.defaultLineTaxable !== undefined;
+
+  function closeCatalog() {
+    setCatalogOpen(false);
+    catalogButton.current?.focus();
+  }
+
+  function addLine(description = "", unit_price = "0.00") {
+    if (!canAddLine) return;
+    set("lines", [...draft.lines, {
+      description, quantity: "1", unit_price, taxable: listing.defaultLineTaxable,
+      discount: { mode: "percentage", value: "0.00" },
+    }]);
+  }
   return (
     <fieldset className="min-w-0 space-y-4" disabled={busy}>
       <PartyFields title="Bill to" field="bill_to" party={draft.bill_to} change={(value) => set("bill_to", value)}>
@@ -287,11 +305,15 @@ export function InvoiceComposition({
               set("lines", draft.lines.filter((_, position) => position !== index))}>Remove line {number}</button>
           </fieldset>;
         })}
-        <button className={button} type="button" disabled={draft.lines.length >= 100 || listing.defaultLineTaxable === undefined}
-          onClick={() => set("lines", [...draft.lines, {
-            description: "", quantity: "1", unit_price: "0.00", taxable: listing.defaultLineTaxable,
-            discount: { mode: "percentage", value: "0.00" },
-          }])}>Add line</button>
+        <div className="flex flex-wrap gap-2">
+          <button className={button} type="button" disabled={!canAddLine} onClick={() => addLine()}>Add line</button>
+          <button className={button} ref={catalogButton} type="button" disabled={!canAddLine}
+            aria-expanded={catalogOpen} onClick={() => setCatalogOpen(!catalogOpen)}>Add from catalog</button>
+        </div>
+        {catalogOpen && canAddLine && <InvoiceCatalogPicker {...taxAccess} close={closeCatalog} apply={(item) => {
+          addLine(item.name, item.price);
+          closeCatalog();
+        }} />}
       </fieldset>
       <AdjustmentFields name="Discount" field="discount" legend="Invoice-wide discount"
         adjustment={draft.discount} legacyValue={invoice.discount.mode === "percentage" ? displayDecimal(invoice.discount.value, 2) : undefined}

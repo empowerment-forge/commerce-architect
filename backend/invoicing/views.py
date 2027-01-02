@@ -15,6 +15,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
+from catalog.operator_serializers import ProductSearchInput
+from catalog.services import search_products
 from organizations.authorization import OperatorAuthorizationDenied
 from organizations.capability_views import CapabilityNegotiation
 from organizations.permissions import (
@@ -168,6 +170,23 @@ class CollectionView(InvoiceView):
 class SearchView(InvoiceView):
     def post(self, request, organization_id):
         return self.page(**body(request, serializers.SearchInput))
+
+
+class CatalogSearchView(InvoiceView):
+    grants = {"POST": INVOICES_EDIT}
+
+    def post(self, request, organization_id):
+        data = body(request, ProductSearchInput)
+        page = data["page"]
+        rows, has_more = search_products(self.context.organization, page, data["query"], active_only=True)
+        return Response({
+            "results": [
+                {"name": row.name, "sku": row.sku, "product_type": row.product_type, "price": format(row.price, ".2f")}
+                for row in rows
+            ],
+            "page": page,
+            "has_more": has_more,
+        })
 
 
 class DetailView(InvoiceView):

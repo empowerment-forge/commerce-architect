@@ -32,7 +32,7 @@ def make_product(organization, name, *, product_type="physical", active=True):
 
 
 @pytest.mark.django_db
-def test_product_api_is_explicitly_scoped_to_active_physical_products(client):
+def test_product_api_is_explicitly_scoped_to_active_products(client):
     first = Organization.objects.create(name="First")
     ProductCommerceConfiguration.objects.create(
         organization=first, is_enabled=True, is_publicly_shown=True,
@@ -41,12 +41,14 @@ def test_product_api_is_explicitly_scoped_to_active_physical_products(client):
     make_product(first, "FIRST")
     make_product(first, "FIRST-INACTIVE", active=False)
     make_product(first, "FIRST-SERVICE", product_type="service")
+    make_product(first, "FIRST-DIGITAL", product_type="digital")
+    make_product(first, "FIRST-DIGITAL-INACTIVE", product_type="digital", active=False)
     make_product(second, "SECOND")
 
     associate_primary_organization(first)
     response = client.get("/api/products/")
     assert response.status_code == 200
-    assert [item["name"] for item in response.json()] == ["FIRST"]
+    assert {item["name"] for item in response.json()} == {"FIRST", "FIRST-SERVICE", "FIRST-DIGITAL"}
 
 
 @pytest.mark.django_db

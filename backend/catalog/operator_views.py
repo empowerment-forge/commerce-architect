@@ -18,7 +18,7 @@ from organizations.operator_requests import json_body, list_page, require_empty_
 from . import operator_products
 from .operator_serializers import ProductDetail, ProductSearchInput, ProductSummary
 from .portability.schema import MAX_DESCRIPTION_UTF8_BYTES
-from .services import CatalogBusyError
+from .services import CatalogBusyError, search_products
 
 
 logger = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ class ProductJSONParser(BaseParser):
 
 
 def paged_response(context, page, query=""):
-    rows, has_more = operator_products.list_products(context, page, query)
+    rows, has_more = search_products(context.organization, page, query)
     return Response({"results": ProductSummary(rows, many=True).data, "page": page, "has_more": has_more})
 
 
@@ -76,10 +76,6 @@ class ProductsView(APIView):
         if isinstance(exc, CatalogBusyError):
             return Response({
                 "code": "catalog_busy", "detail": "The catalog is busy. Refresh and try again.",
-            }, status=409)
-        if isinstance(exc, operator_products.ProductTypeReadOnly):
-            return Response({
-                "code": "product_type_read_only", "detail": "Service products are read-only.",
             }, status=409)
         if isinstance(exc, exceptions.APIException) and exc.status_code in ERRORS:
             response = super().handle_exception(exc)

@@ -946,3 +946,82 @@ it.each([
   expect(screen.getByRole("group", { name: "PDF actions" })).toBeVisible();
   if (invoice.status === "issued") expect(within(invoiceActions).getByRole("button", { name: "Void invoice" })).toHaveClass("border-red-700");
 });
+
+it("adds catalog and manual lines with editable copies and the existing tax default", async () => {
+  const catalog = [
+    { name: "Garden kit", sku: "KIT-01", product_type: "physical", price: "35.00" },
+    { name: "Garden guide", sku: "GUIDE-01", product_type: "digital", price: "12.50" },
+    { name: "Garden planning", sku: "PLAN-01", product_type: "service", price: "80.00" },
+  ];
+  const catalogPath = root + "catalog/search/";
+  const { user, request } = setup(draft, (path, options) => {
+    if (path === catalogPath) {
+      const { query, page } = options?.body as { query: string; page: number };
+      const results = catalog.filter(({ name, sku }) =>
+        [name, sku].some((field) => field.toLowerCase().includes(query.toLowerCase())));
+      return { results, page, has_more: false };
+    }
+    if (path.startsWith(ratesRoute + "?")) {
+      return { results: [], page: 1, has_more: false, default_line_taxable: true };
+    }
+    if (path === url && options?.method === "PATCH") return { ...draft, revision: 2 };
+  });
+  await open(user);
+  const addCatalog = screen.getByRole("button", { name: "Add from catalog" });
+  for (const [index, item] of catalog.entries()) {
+    await waitFor(() => expect(addCatalog).toBeEnabled());
+    await user.click(addCatalog);
+    const search = screen.getByRole("searchbox", { name: "Find an item by name or SKU" });
+    expect(search).toHaveFocus();
+    await user.type(search, item.sku.toLowerCase());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(request).toHaveBeenCalledWith(catalogPath, expect.objectContaining({
+      method: "POST", body: { query: item.sku.toLowerCase(), page: 1 },
+    })));
+    await user.click(await screen.findByRole("button", { name: new RegExp(item.name) }));
+    const line = index + 2;
+    expect(screen.getByLabelText(`Description ${line}`)).toHaveValue(item.name);
+    expect(screen.getByLabelText(`Unit price ${line} (USD)`)).toHaveValue(item.price);
+    expect(screen.getByLabelText(`Quantity ${line}`)).toHaveValue("1");
+    expect(screen.getByRole("checkbox", { name: `Taxable ${line}` })).toBeChecked();
+  }
+  await user.click(screen.getByRole("button", { name: "Add line" }));
+  await user.type(screen.getByLabelText("Description 5"), "Manual work");
+  const serviceDescription = screen.getByLabelText("Description 4");
+  await user.clear(serviceDescription);
+  await user.type(serviceDescription, "Custom plan");
+  const digitalPrice = screen.getByLabelText("Unit price 3 (USD)");
+  await user.clear(digitalPrice);
+  await user.type(digitalPrice, "20");
+  const physicalQty = screen.getByLabelText("Quantity 2");
+  await user.clear(physicalQty);
+  await user.type(physicalQty, "2");
+  await user.click(screen.getByRole("checkbox", { name: "Taxable 4" }));
+  const discount = screen.getByLabelText("Line discount value 2");
+  await user.clear(discount);
+  await user.type(discount, "5.00");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  const patch = request.mock.calls.find(([, options]) => options?.method === "PATCH");
+  const body = patch?.[1]?.body as { revision: number; lines: unknown[] };
+  expect(body.revision).toBe(1);
+  expect(body.lines.slice(1)).toEqual([
+    { description: "Garden kit", quantity: "2", unit_price: "35.00", taxable: true,
+      discount: { mode: "percentage", value: "5.00" } },
+    { description: "Garden guide", quantity: "1", unit_price: "20.00", taxable: true, discount: zeroLineDiscount },
+    { description: "Custom plan", quantity: "1", unit_price: "80.00", taxable: false, discount: zeroLineDiscount },
+    { description: "Manual work", quantity: "1", unit_price: "0.00", taxable: true, discount: zeroLineDiscount },
+  ]);
+});
+
+it("keeps manual entry available when the invoice catalog is empty", async () => {
+  const { user } = setup(draft, (path) => {
+    if (path === root + "catalog/search/") return { results: [], page: 1, has_more: false };
+  });
+  await open(user);
+  const addCatalog = screen.getByRole("button", { name: "Add from catalog" });
+  await waitFor(() => expect(addCatalog).toBeEnabled());
+  await user.click(addCatalog);
+  expect(await screen.findByText("No active catalog items. You can add a line manually.")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Add line" }));
+  expect(screen.getByLabelText("Description 2")).toHaveValue("");
+});

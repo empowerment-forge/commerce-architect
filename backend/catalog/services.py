@@ -5,6 +5,9 @@ from __future__ import annotations
 from contextlib import contextmanager
 
 from django.db import DatabaseError, connection, transaction
+from django.db.models import Q
+from django.db.models.functions import Lower
+from django.views.decorators.debug import sensitive_variables
 
 from catalog.models import Product, ProductImage
 from organizations.installation import InstallationUninitialized, get_primary_organization
@@ -12,6 +15,7 @@ from organizations.models import Organization
 
 
 LOCK_TIMEOUT_SECONDS = 5
+PAGE_SIZE = 50
 
 
 class CatalogScopeError(ValueError):
@@ -71,6 +75,18 @@ def scoped_products(organization_id, *, active_only=False, physical_only=False):
     if physical_only:
         queryset = queryset.filter(product_type="physical")
     return queryset.order_by("portable_id")
+
+
+@sensitive_variables()
+def search_products(organization, page, query="", *, active_only=False):
+    products = scoped_products(organization, active_only=active_only).only(
+        "portable_id", "name", "sku", "product_type", "price", "stock_quantity", "is_active",
+    )
+    if query:
+        products = products.filter(Q(name__icontains=query) | Q(sku__icontains=query))
+    offset = (page - 1) * PAGE_SIZE
+    rows = list(products.order_by(Lower("name"), "portable_id")[offset:offset + PAGE_SIZE + 1])
+    return rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
 
 
 def scoped_product_images(organization_id):

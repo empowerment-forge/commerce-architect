@@ -170,3 +170,47 @@ def test_merge_preserves_destination_only_and_replace_deactivates_extras(tmp_pat
     apply_package(package, organization, adapter=adapter, mode="replace-storefront")
     assert Product.objects.filter(pk=incoming.pk, is_active=True).exists()
     assert Product.objects.filter(pk=extra.pk, is_active=False).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_mixed_catalog_round_trip_preserves_types_and_requires_target_stock_clear(tmp_path):
+    source = Organization.objects.create(name="Typed source")
+    target = Organization.objects.create(name="Typed target")
+    adapter = LocalMediaStorageAdapter(tmp_path / "media")
+    physical = make_product(source, uuid.uuid4(), "PHYSICAL", stock=9)
+    digital = Product.objects.create(
+        organization=source, product_type="digital", sku="DIGITAL", name="Digital", price="5.50", stock_quantity=0,
+    )
+    service = Product.objects.create(
+        organization=source, product_type="service", sku="SERVICE", name="Service", price="22.00",
+        stock_quantity=0, is_active=False,
+    )
+    image = ProductImage.objects.create(
+        product=digital, storage_key=adapter.put_if_absent(image_bytes(), "image/png").storage_key, is_primary=True,
+    )
+    overwrite = make_product(target, digital.portable_id, "DIGITAL", stock=3)
+    package = build_export_package(source.pk, storage_adapter=adapter)
+    decoded = decode_package(package)
+    assert decoded.manifest["domain_schema"] == "product-commerce-catalog/2"
+    assert decoded.manifest["entity_versions"] == {"product": 2, "product_image": 1}
+    assert {row["product_type"] for row in decoded.catalog["products"]} == {"physical", "digital", "service"}
+    plan = plan_catalog_import(package, target.pk, mode="merge", storage_adapter=adapter)
+    assert any("clear existing target stock" in error.message for error in plan.errors)
+    overwrite.refresh_from_db()
+    assert overwrite.stock_quantity == 3
+    overwrite.stock_quantity = 0
+    overwrite.save()
+
+    apply_package(package, target, adapter=adapter)
+    restored = {row.portable_id: row for row in Product.objects.filter(organization=target)}
+    assert restored[physical.portable_id].product_type == "physical"
+    assert restored[physical.portable_id].stock_quantity == 0  # Preserve policy for new rows.
+    assert restored[digital.portable_id].product_type == "digital"
+    assert restored[digital.portable_id].pk == overwrite.pk
+    assert restored[digital.portable_id].images.get().portable_id == image.portable_id
+    assert restored[service.portable_id].product_type == "service"
+    assert restored[service.portable_id].is_active is False
+    assert restored[service.portable_id].price == service.price
+    replay = plan_catalog_import(package, target.pk, mode="merge", storage_adapter=adapter)
+    assert not replay.errors
+    assert {action.kind for action in replay.actions} == {"no-op", "no-op-image"}
