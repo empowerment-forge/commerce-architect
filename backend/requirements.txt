@@ -6,9 +6,9 @@
 #
 asgiref==3.12.1
     # via django
-boto3==1.45.6
-    # via -r backend/requirements.in
-botocore==1.45.8
+boto3==1.45.10
+    # via -r requirements.in
+botocore==1.45.11
     # via
     #   boto3
     #   s3transfer
@@ -16,17 +16,17 @@ charset-normalizer==3.5.3
     # via reportlab
 django==6.1.4
     # via
-    #   -r backend/requirements.in
+    #   -r requirements.in
     #   djangorestframework
     #   djangorestframework-simplejwt
 djangorestframework==3.18.3
     # via
-    #   -r backend/requirements.in
+    #   -r requirements.in
     #   djangorestframework-simplejwt
 djangorestframework-simplejwt==5.5.1
-    # via -r backend/requirements.in
+    # via -r requirements.in
 gunicorn==26.2.0
-    # via -r backend/requirements.in
+    # via -r requirements.in
 iniconfig==2.3.0
     # via pytest
 jmespath==1.1.0
@@ -37,30 +37,30 @@ packaging==26.3
     # via pytest
 pillow==13.0.0
     # via
-    #   -r backend/requirements.in
+    #   -r requirements.in
     #   reportlab
 pluggy==1.6.0
     # via pytest
 psycopg2-binary==2.9.13
-    # via -r backend/requirements.in
+    # via -r requirements.in
 pygments==2.20.0
     # via pytest
 pyjwt==2.15.0
     # via djangorestframework-simplejwt
 pypdf==7.4.2
-    # via -r backend/requirements.in
+    # via -r requirements.in
 pytest==9.2.0
     # via
-    #   -r backend/requirements.in
+    #   -r requirements.in
     #   pytest-django
 pytest-django==4.14.0
-    # via -r backend/requirements.in
-python-bidi==0.6.7
-    # via -r backend/requirements.in
+    # via -r requirements.in
+python-bidi==0.7.0
+    # via -r requirements.in
 python-dateutil==2.9.0.post0
     # via botocore
 reportlab==5.2.0
-    # via -r backend/requirements.in
+    # via -r requirements.in
 s3transfer==0.19.2
     # via boto3
 six==1.17.0
@@ -72,4 +72,4 @@ uharfbuzz==0.57.0
 urllib3==2.8.0
     # via botocore
 whitenoise==6.12.0
-    # via -r backend/requirements.in
+    # via -r requirements.in

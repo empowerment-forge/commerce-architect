@@ -52,7 +52,7 @@ jobs:
       path: ${{ steps.changes.outputs.path }}
       docs-result: ${{ steps.links.outcome }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -130,11 +130,13 @@ jobs:
 
       - name: Set up ORAS
         if: needs.release-policy.outputs.path == 'full'
-        uses: oras-project/setup-oras@v1
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with:
+          version: "1.5.0"
 
       - name: Authenticate to GHCR
         if: needs.release-policy.outputs.path == 'full'
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -241,10 +243,12 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Set up ORAS
-        uses: oras-project/setup-oras@v1
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with:
+          version: "1.5.0"
 
       - name: Authenticate to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -418,7 +422,7 @@ jobs:
           exit 1
 
       - name: Checkout repository for route smoke checks
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ steps.pin.outputs.source_sha }}
 
