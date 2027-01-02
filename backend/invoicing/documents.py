@@ -19,7 +19,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import ShapedStr, TTFont, shapeStr
 from reportlab.pdfgen.canvas import Canvas
-from reportlab.platypus import CondPageBreak, Flowable, LongTable, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import CondPageBreak, Flowable, LongTable, PageBreak, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from .composition import net_subtotal, terms_text
 from .errors import InvoiceError
@@ -149,6 +149,15 @@ class DocumentText(Flowable):
                 self.canv.drawString(x, y, text)
                 x += width
             y -= self.style.leading
+
+
+class InvoiceItemsTable(LongTable):
+    def split(self, width, height):
+        parts = super().split(width, height)
+        if len(parts) == 2:
+            # The continuation includes a repeated header and must start on a new page.
+            return [parts[0], PageBreak(), parts[1]]
+        return parts
 
 
 class BoundedPDF(BytesIO):
@@ -289,7 +298,13 @@ def financial_summary(invoice, has_line_discounts, regular, bold, numeric, numer
             ("TOPPADDING", (0, start), (-1, start), 3),
             ("NOSPLIT", (0, start), (-1, len(rows) - 1)),
         ])
-    return Table(rows, colWidths=[250, 114], hAlign="RIGHT", style=TableStyle(rules))
+    # Keep large amounts intact, including the bold total, while preserving the summary's right edge.
+    amount_width = max(
+        pdfmetrics.stringWidth(cell.text, cell.style.fontName, cell.style.fontSize)
+        for _, cell in rows if cell
+    )
+    amount_column = max(114, ceil(amount_width) + 12)  # Includes both cell paddings.
+    return Table(rows, colWidths=[364 - amount_column, amount_column], hAlign="RIGHT", style=TableStyle(rules))
 
 
 def _render(invoice, lines, draft):
@@ -354,7 +369,10 @@ def _render(invoice, lines, draft):
                 for cell in row[1:]:
                     cell.style = compact_styles[cell.style.name]
         other_widths = [8 + ceil(width * scale) for width in text_widths]
-        items = LongTable(rows, colWidths=[WIDTH - sum(other_widths), *other_widths], repeatRows=1)
+        # Prefer breaks between rows, but allow long descriptions to continue below repeated headers.
+        items = InvoiceItemsTable(
+            rows, colWidths=[WIDTH - sum(other_widths), *other_widths], repeatRows=1, splitInRow=1,
+        )
         items.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#edf2f7")),
             ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),

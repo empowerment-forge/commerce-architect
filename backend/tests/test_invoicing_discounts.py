@@ -2,7 +2,7 @@ from unicodedata import normalize
 
 import pytest
 
-from tests.test_invoicing_api import BASIC, assert_watermark, create, issue, pdf_pages, root, send_json
+from tests.test_invoicing_api import BASIC, assert_private, assert_watermark, create, issue, pdf_pages, root, send_json
 from tests.test_operator_reauthentication import authenticated_client
 from tests.test_product_commerce_capability import operator
 
@@ -232,3 +232,51 @@ def test_pdf_keeps_maximum_width_amounts_on_one_line_with_fixed_tax(scope):
     ) in text
     assert "Invoice-wide discount -$25.00" in text
     assert "Tax calculation Tax (manual fixed override, $7.00) $7.00 Amount due" in text
+
+
+def test_oversized_discounted_line_continues_across_pdf_pages(scope):
+    org, client = scope
+    description = "W" * 500
+    url, draft = create(client, org, {
+        **BASIC,
+        "lines": [
+            dict(CONNECTORS, description=description, quantity="1", unit_price="999999999999.99",
+                 discount={"mode": "fixed", "value": "499999999999.99"}),
+            dict(LABOR, description="Included setup", unit_price="0.00"),
+        ],
+        "tax": {"mode": "fixed", "value": "7.00"},
+    })
+    assert draft["total_due"] == "500000000007.00"
+    preview = client.get(url + "pdf/draft/?revision=1")
+    assert_private(preview, 200)
+    issued = issue(client, url)
+    assert issued["lines"] == draft["lines"]
+    assert issued["total_due"] == draft["total_due"]
+    official = client.get(url + "pdf/")
+    assert_private(official, 200)
+
+    for response in (preview, official):
+        first, second = pdf_pages(response.content)
+        line_positions = []
+
+        def visit_text(text, cm, tm, font, size):
+            if text.strip().startswith("W"):
+                line_positions.append(cm[4] + tm[4])
+
+        first_text, second_text = (
+            normalize("NFKC", page.extract_text(visitor_text=visit_text)) for page in (first, second)
+        )
+        header = "Description Taxable Discount Quantity Unit price Total Amount"
+        for number, text in enumerate((first_text, second_text), start=1):
+            assert f"Page {number}" in text
+            assert " ".join(text.split()).count(header) == 1
+            assert "W" in text
+        assert "".join(ch for ch in first_text + second_text if ch == "W") == description
+        assert line_positions == pytest.approx([line_positions[0]] * len(line_positions))
+        assert (
+            "✓ $499,999,999,999.99 1 $999,999,999,999.99 $999,999,999,999.99 $500,000,000,000.00"
+        ) in " ".join(first_text.split())
+        continued_items, summary = second_text.split("Invoice subtotal")
+        assert "✓" not in continued_items and "$999,999,999,999.99" not in continued_items
+        assert continued_items.rindex("W") < continued_items.index("Included setup")
+        assert "Total due (USD) $500,000,000,007.00" in " ".join(summary.split())
