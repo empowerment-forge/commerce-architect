@@ -2,14 +2,14 @@
 
 ## Purpose
 
-Deliver application releases, dependency maintenance and emergency corrections independently. Production maintenance must be able to ship from the current production baseline while unrelated development work stays on `develop`.
+Deliver application releases, dependency maintenance and emergency corrections independently. Production maintenance must be able to ship from the current production baseline even when `develop` has unreleased work or a synchronization conflict.
 
 ## Design principles
 
 - Keep production source admission, approval and deployment tied to the exact reviewed candidate. Protect the release controls independently of candidate code.
 - Retain the `develop`-to-`main` feature path and its development acceptance evidence. Give production maintenance its own evidence and optional isolated acceptance path.
 - Build once per eligible candidate and promote the validated digest pair. Reuse evidence when its inputs and policy still match.
-- Treat merge, verified deployment and synchronization as distinct milestones. A successful production release is operationally complete when `develop` contains the production merge and retains the fix and concurrent development work.
+- Track verified production deployment and synchronization separately. A development conflict keeps synchronization open and blocks feature promotion. A later maintenance release can proceed from a verified production tip, with every unsynchronized correction tracked through reconciliation.
 - Keep release tags optional. Record the source, approvals, merge and deployed artifacts independently of tags.
 
 ## Requirements
