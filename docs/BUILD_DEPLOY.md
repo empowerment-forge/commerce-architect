@@ -195,6 +195,11 @@ integrated no-op. The probe has no production deployment job.
 
 ## Release procedures
 
+For the independent maintenance entry checks and isolated rehearsal, see the
+[REL-01 verification and cutover runbook](development/design/release-engineering/REL-01_RUNBOOK.md).
+The promotion and synchronization procedures below govern releases until the
+owner completes the REL-01 cutover.
+
 ### Feature candidates for Railway sandbox acceptance
 
 From an authenticated clone, dispatch trusted CI on `develop` with the exact
