@@ -32,6 +32,8 @@ from organizations.models import (
     OrganizationMembership,
 )
 
+from tests.test_storefront_api import DEFAULT_HEADER
+
 pytestmark = pytest.mark.django_db(transaction=True)
 PASSWORD = "Disposable-test-credential-18$"
 RECIPIENT = "first@example.test"
@@ -109,15 +111,20 @@ def test_schema_migration_preserves_existing_association_security_and_membership
     try:
         old_apps = executor.loader.project_state(previous).apps
         user = User.objects.create_user("existing")
-        organization = Organization.objects.create(name="Existing")
-        associate_primary_organization(organization)
-        OrganizationMembership.objects.create(user=user, organization=organization, role="owner", status="active")
+        organization = old_apps.get_model("organizations", "Organization").objects.create(name="Existing")
+        old_apps.get_model("organizations", "InstallationConfiguration").objects.create(
+            primary_organization_id=organization.pk,
+        )
+        old_apps.get_model("organizations", "OrganizationMembership").objects.create(
+            user_id=user.pk, organization_id=organization.pk, role="owner", status="active",
+        )
         old_apps.get_model("accounts", "AccountSecurityState").objects.create(
             user_id=user.pk, session_generation=3, operator_reauthentication_attempts=[1.0]
         )
         MigrationExecutor(connection).migrate(latest)
-        assert get_primary_organization() == organization
-        assert organization.memberships.get().user_id == user.pk
+        primary = get_primary_organization()
+        assert primary.pk == organization.pk
+        assert primary.memberships.get().user_id == user.pk
         assert user.security_state.session_generation == 3
         assert user.security_state.operator_reauthentication_attempts == [1.0]
         assert user.security_state.first_owner_acceptance_attempts == []
@@ -458,13 +465,13 @@ def test_acceptance_is_transactional_and_management_requires_no_capabilities(iss
     assert FirstOwnerInvitation.objects.get().token_digest == ""
     assert OrganizationMembership.objects.get().user == user
     organization = get_primary_organization()
-    assert client.get(access_url).json()["organizations"][0]["areas"] == ["organization", "capabilities"]
+    assert client.get(access_url).json()["organizations"][0]["areas"] == ["contacts", "invoicing", "capabilities", "organization"]
     assert client.get(f"/api/operator/organizations/{organization.pk}/capabilities/").json()["capabilities"][0]["state"] == {
         "configured": False, "is_enabled": False, "is_publicly_shown": False,
     }
     technical = InstallationBootstrap.objects.get().technical_user
     assert client_for(technical).get(access_url).status_code == 403
-    assert client.get("/api/installation/description/").json() == {"sections": []}
+    assert client.get("/api/installation/description/").json() == {"sections": [], **DEFAULT_HEADER}
     assert client.get("/api/products/").status_code == 404
     assert client.get("/api/installation/customer-identity/").json() == {"is_enabled": False}
     assert client.get(f"/api/operator/organizations/{organization.pk}/capabilities/ciam/").json()["state"] == {
@@ -492,8 +499,8 @@ def test_public_description_reports_setup_until_ownership_is_accepted(issued, de
     assert not OrganizationMembership.objects.exists()
     if not expired:
         assert post(client_for(owner()), issued).status_code == 204
-        for path in ("/api/installation/description/", "/api/storefront/description/"):
-            assert client.get(path).json() == {"sections": []}
+        assert client.get("/api/installation/description/").json() == {"sections": [], **DEFAULT_HEADER}
+        assert client.get("/api/storefront/description/").json() == {"sections": []}
 
 
 def test_inconsistent_bootstrap_state_does_not_look_like_setup(issued):

@@ -6,7 +6,10 @@ gunicorn
 psycopg2-binary
 whitenoise>=6.12,<7
 Pillow>=13.0.0,<14
-boto3>=1.45.6,<2
+boto3>=1.45.10,<2
+reportlab[shaping]==5.2.0
+pypdf==7.4.2
+python-bidi==0.7.0
 
 # Test tooling (the production image is also the CI/test image)
 pytest

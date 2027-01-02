@@ -52,7 +52,7 @@ def test_access_context_only_returns_authorized_organizations_in_order():
                     "status": "active",
                     "role": role,
                     "permissions": sorted(permissions_for_role(role)),
-                    "areas": ["organization", "capabilities"],
+                    "areas": ["contacts", "invoicing", "capabilities", "organization"],
                 }
                 for org, role in ((first, "owner"), (second, "administrator"))
             ]
@@ -65,7 +65,7 @@ def test_access_context_only_returns_authorized_organizations_in_order():
 
 
 @pytest.mark.parametrize("role", ["manager", "staff"])
-def test_read_only_roles_only_receive_the_organization_area(role):
+def test_manager_and_staff_receive_contacts_and_organization_areas(role):
     org = Organization.objects.create(name="Managed")
     owner = verified_user("area-owner")
     user = verified_user("area-member")
@@ -75,7 +75,7 @@ def test_read_only_roles_only_receive_the_organization_area(role):
     result = authenticated_client(user).get(ENDPOINT)
 
     assert result.status_code == 200
-    assert result.json()["organizations"][0]["areas"] == ["organization"]
+    assert result.json()["organizations"][0]["areas"] == ["contacts", "invoicing", "organization"]
     assert result.json()["organizations"][0]["permissions"] == sorted(permissions_for_role(role))
 
 

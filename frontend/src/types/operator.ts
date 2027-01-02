@@ -1,4 +1,4 @@
-export type ManagementArea = "organization" | "capabilities";
+export type ManagementArea = "contacts" | "invoicing" | "products" | "organization" | "capabilities";
 
 export type OperatorOrganization = {
   id: number;
@@ -7,6 +7,7 @@ export type OperatorOrganization = {
   role: "owner" | "administrator" | "manager" | "staff";
   permissions: string[];
   areas: ManagementArea[];
+  website_settings_available?: boolean;
 };
 
 export type OperatorAccessContext = {

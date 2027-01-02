@@ -7,15 +7,13 @@ from django.db import IntegrityError, connection, connections, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.db.models.deletion import ProtectedError
 
-from catalog.models import Product, ProductCommerceConfiguration
 from catalog.services import CatalogNotConfigured, get_storefront_organization
 from organizations.installation import (
     InstallationAssociationConflict,
-    InstallationUninitialized,
     associate_primary_organization,
     get_primary_organization,
 )
-from organizations.models import InstallationConfiguration, Organization, OrganizationMembership
+from organizations.models import InstallationConfiguration, Organization
 
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -41,29 +39,33 @@ def test_schema_migration_keeps_existing_rows_and_leaves_installation_uninitiali
     current = ("organizations", "0004_installationconfiguration")
     executor = MigrationExecutor(connection)
     executor.migrate([previous])
+    catalog = ("catalog", "0006_product_commerce_configuration")
+    model_names = (
+        ("organizations", "Organization"),
+        ("organizations", "OrganizationMembership"),
+        ("catalog", "Product"),
+        ("catalog", "ProductCommerceConfiguration"),
+    )
     try:
-        Organization.objects.create(name="Other Organization")
-        primary = Organization.objects.create(name="Legacy Organization")
-        Product.objects.create(
+        old_apps = executor.loader.project_state([previous, catalog]).apps
+        old_org, old_membership, old_product, old_capability = (old_apps.get_model(*name) for name in model_names)
+        old_org.objects.create(name="Other Organization")
+        primary = old_org.objects.create(name="Legacy Organization")
+        old_product.objects.create(
             organization=primary, name="Legacy product", product_type="physical",
             sku="LEGACY", price="12.00", stock_quantity=5,
         )
-        ProductCommerceConfiguration.objects.create(
+        old_capability.objects.create(
             organization=primary, is_enabled=True, is_publicly_shown=True,
         )
         user = get_user_model().objects.create_user(username="owner")
-        OrganizationMembership.objects.create(
-            organization=primary, user=user, role="owner", status="active",
-        )
-        models = (Organization, OrganizationMembership, Product, ProductCommerceConfiguration)
-        before = [list(model.objects.order_by("pk").values()) for model in models]
+        old_membership.objects.create(organization=primary, user_id=user.pk, role="owner", status="active")
+        before = [list(old_apps.get_model(*name).objects.order_by("pk").values()) for name in model_names]
 
         MigrationExecutor(connection).migrate([current])
-
-        assert [list(model.objects.order_by("pk").values()) for model in models] == before
-        assert not InstallationConfiguration.objects.exists()
-        with pytest.raises(InstallationUninitialized):
-            get_primary_organization()
+        new_apps = executor.loader.project_state([current, catalog]).apps
+        assert [list(new_apps.get_model(*name).objects.order_by("pk").values()) for name in model_names] == before
+        assert not new_apps.get_model("organizations", "InstallationConfiguration").objects.exists()
     finally:
         executor = MigrationExecutor(connection)
         executor.migrate(executor.loader.graph.leaf_nodes())

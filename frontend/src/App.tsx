@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Feedback } from "./components/Feedback";
 import type { FormEvent, ReactNode } from "react";
 
 import {
@@ -14,9 +15,13 @@ import {
 } from "./api/auth";
 import type { AuthUser } from "./api/auth";
 import { getOperatorAccessContext, signInToManagement } from "./api/operator";
-import { getInstallationDescription } from "./api/storefront";
+import type { WebsiteHeader } from "./api/storefront";
+import { defaultWebsiteHeader, getInstallationDescription } from "./api/storefront";
 import { ApiError, createAuthenticatedRequester, SessionExpiredError, SESSION_EXPIRED_MESSAGE } from "./api/client";
 import type { AuthenticatedRequester } from "./api/client";
+import { ValidationField, ValidationForm } from "./components/ValidationForm";
+import { requestFieldErrors } from "./components/validationMessages";
+import type { ValidationErrors } from "./components/validationMessages";
 import { KnownEmailResend } from "./components/KnownEmailResend";
 import { PasswordInput } from "./components/PasswordInput";
 import { PasswordRecoveryRequestForm } from "./components/PasswordRecoveryRequestForm";
@@ -47,22 +52,7 @@ type AuthPanelProps = {
   onLogin: (access: string) => Promise<void>;
 };
 
-type RegistrationField = "username" | "first_name" | "last_name" | "phone" | "email" | "password";
-type RegistrationFieldErrors = Partial<Record<RegistrationField, string[]>>;
-
-const registrationFields: RegistrationField[] = ["username", "first_name", "last_name", "phone", "email", "password"];
-
-function registrationErrors(error: ApiError): RegistrationFieldErrors {
-  return Object.fromEntries(
-    registrationFields.flatMap((field) => {
-      const value = error.body[field];
-      const messages = Array.isArray(value)
-        ? value.filter((item): item is string => typeof item === "string")
-        : [];
-      return messages.length ? [[field, messages]] : [];
-    }),
-  );
-}
+const registrationFields = ["username", "first_name", "last_name", "phone", "email", "password"] as const;
 
 function registrationGlobalError(error: ApiError): string {
   if (typeof error.body.detail === "string") return error.body.detail;
@@ -74,20 +64,11 @@ function registrationGlobalError(error: ApiError): string {
   return "Registration failed. Please try again.";
 }
 
-function FieldErrors({ field, errors }: { field: RegistrationField; errors?: string[] }) {
-  if (!errors?.length) return null;
-  return (
-    <ul className="mt-1 list-disc pl-5 text-sm font-normal text-red-700" id={`${field}-errors`} role="alert">
-      {errors.map((message, index) => <li key={`${field}-${index}`}>{message}</li>)}
-    </ul>
-  );
-}
-
 function AuthPanel({ onClose, onLogin, operator = false, signInOnly = false }: AuthPanelProps) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<RegistrationFieldErrors>({});
+  const [fieldErrors, setFieldErrors] = useState<ValidationErrors>({});
   const [registrationEmail, setRegistrationEmail] = useState<string | null>(null);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [passwordRecoveryOpen, setPasswordRecoveryOpen] = useState(false);
@@ -129,7 +110,7 @@ function AuthPanel({ onClose, onLogin, operator = false, signInOnly = false }: A
     } catch (requestError) {
       setMessage(null);
       if (mode === "register" && requestError instanceof ApiError) {
-        const nextFieldErrors = registrationErrors(requestError);
+        const nextFieldErrors = requestFieldErrors(requestError, registrationFields);
         setFieldErrors(nextFieldErrors);
         const hasFieldErrors = Object.keys(nextFieldErrors).length > 0;
         setError(hasFieldErrors ? null : registrationGlobalError(requestError));
@@ -172,47 +153,41 @@ function AuthPanel({ onClose, onLogin, operator = false, signInOnly = false }: A
         ))}
       </div>}
       <h2 className="mt-5 text-xl font-semibold">{operator ? "Operator sign-in" : mode === "login" ? "Welcome back" : "Create account"}</h2>
-      <form className="mt-4 space-y-4" onSubmit={submit}>
+      <ValidationForm className="mt-4 space-y-4" onSubmit={submit} fieldErrors={fieldErrors}
+        feedback={message ? { text: message, tone: "success" } : error ? { text: error, tone: "error" } : undefined}
+        actions={<button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={busy} type="submit">
+          {busy ? "Working…" : mode === "login" ? "Sign in" : "Register"}
+        </button>}>
         <div>
           <label className="block text-sm font-medium" htmlFor="auth-username">{mode === "login" ? "Username or Email" : "Username"}</label>
-          <input aria-describedby={fieldErrors.username ? "username-errors" : undefined} aria-invalid={Boolean(fieldErrors.username)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" id="auth-username" name="username" required autoComplete="username" />
-          {mode === "register" && <FieldErrors errors={fieldErrors.username} field="username" />}
+          <ValidationField><input className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" id="auth-username" name="username" required autoComplete="username" /></ValidationField>
         </div>
         {mode === "register" && (
           <>
             <div>
               <label className="block text-sm font-medium" htmlFor="auth-first-name">First name *</label>
-              <input aria-describedby={fieldErrors.first_name ? "first_name-errors" : undefined} aria-invalid={Boolean(fieldErrors.first_name)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" id="auth-first-name" name="first_name" required />
-              <FieldErrors errors={fieldErrors.first_name} field="first_name" />
+              <ValidationField><input className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" id="auth-first-name" name="first_name" required /></ValidationField>
             </div>
             <div>
               <label className="block text-sm font-medium" htmlFor="auth-last-name">Last name *</label>
-              <input aria-describedby={fieldErrors.last_name ? "last_name-errors" : undefined} aria-invalid={Boolean(fieldErrors.last_name)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" id="auth-last-name" name="last_name" required />
-              <FieldErrors errors={fieldErrors.last_name} field="last_name" />
+              <ValidationField><input className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" id="auth-last-name" name="last_name" required /></ValidationField>
             </div>
             <div>
               <label className="block text-sm font-medium" htmlFor="auth-phone">Phone <span className="font-normal text-slate-500">(optional)</span></label>
-              <input aria-describedby={fieldErrors.phone ? "phone-errors" : undefined} aria-invalid={Boolean(fieldErrors.phone)} autoComplete="tel" className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" id="auth-phone" inputMode="tel" name="phone" />
-              <FieldErrors errors={fieldErrors.phone} field="phone" />
+              <ValidationField><input autoComplete="tel" className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" id="auth-phone" inputMode="tel" name="phone" /></ValidationField>
             </div>
             <div>
               <label className="block text-sm font-medium" htmlFor="auth-email">Email</label>
-              <input aria-describedby={fieldErrors.email ? "email-errors" : undefined} aria-invalid={Boolean(fieldErrors.email)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" id="auth-email" name="email" required type="email" />
-              <FieldErrors errors={fieldErrors.email} field="email" />
+              <ValidationField><input className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" id="auth-email" name="email" required type="email" /></ValidationField>
             </div>
           </>
         )}
         <div>
           <label className="mb-1 block text-sm font-medium" htmlFor="auth-password">Password</label>
-          <PasswordInput aria-describedby={fieldErrors.password ? "password-errors" : undefined} aria-invalid={Boolean(fieldErrors.password)} id="auth-password" name="password" required autoComplete={mode === "login" ? "current-password" : "new-password"} visibilityLabel="Hold to show password" />
-          {mode === "register" && <FieldErrors errors={fieldErrors.password} field="password" />}
+          <ValidationField><PasswordInput id="auth-password" name="password" required autoComplete={mode === "login" ? "current-password" : "new-password"} visibilityLabel="Hold to show password" /></ValidationField>
         </div>
-        <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={busy} type="submit">
-          {busy ? "Working…" : mode === "login" ? "Sign in" : "Register"}
-        </button>
-      </form>
-      {message && <p className="mt-4 text-sm text-emerald-700" role="status">{message}</p>}
-      {error && <p className="mt-4 text-sm text-red-700" role="alert">{error}</p>}
+
+      </ValidationForm>
       {registrationEmail ? (
         <KnownEmailResend email={registrationEmail} />
       ) : recoveryOpen ? (
@@ -269,9 +244,12 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileMessage, setProfileMessage] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileFields, setProfileFields] = useState<ValidationErrors>({});
   const [emailMessage, setEmailMessage] = useState<string | null>(null);
   const [emailError, setEmailError] = useState<string | null>(null);
+  const [emailFields, setEmailFields] = useState<ValidationErrors>({});
   const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordFields, setPasswordFields] = useState<ValidationErrors>({});
   const [profileBusy, setProfileBusy] = useState(false);
   const [emailBusy, setEmailBusy] = useState(false);
   const [passwordBusy, setPasswordBusy] = useState(false);
@@ -282,9 +260,12 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
   function clearFeedback() {
     setProfileMessage(null);
     setProfileError(null);
+    setProfileFields({});
     setEmailMessage(null);
     setEmailError(null);
+    setEmailFields({});
     setPasswordError(null);
+    setPasswordFields({});
     setResendMessage(null);
     setResendError(null);
   }
@@ -315,6 +296,7 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
     setProfileBusy(true);
     setProfileMessage(null);
     setProfileError(null);
+    setProfileFields({});
     const data = new FormData(event.currentTarget);
     try {
       const result = await updatePersonalInformation(
@@ -331,7 +313,9 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
       });
       setProfileMessage("Personal information updated.");
     } catch (requestError) {
-      setProfileError(errorMessage(requestError, "Unable to update personal information. Please try again."));
+      const fields = requestFieldErrors(requestError, ["first_name", "last_name", "phone"]);
+      setProfileFields(fields);
+      setProfileError(Object.keys(fields).length ? null : errorMessage(requestError, "Unable to update personal information. Please try again."));
     } finally {
       setProfileBusy(false);
     }
@@ -343,6 +327,7 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
     setEmailBusy(true);
     setEmailMessage(null);
     setEmailError(null);
+    setEmailFields({});
     const email = String(new FormData(form).get("email"));
     try {
       const result = await changeEmail(request, email);
@@ -364,7 +349,9 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
           email_verified_at: null,
         });
       }
-      setEmailError(errorMessage(requestError, "Unable to change email. Please try again."));
+      const fields = requestFieldErrors(requestError, ["email"]);
+      setEmailFields(fields);
+      setEmailError(Object.keys(fields).length ? null : errorMessage(requestError, "Unable to change email. Please try again."));
     } finally {
       setEmailBusy(false);
     }
@@ -375,6 +362,7 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
     const form = event.currentTarget;
     setPasswordBusy(true);
     setPasswordError(null);
+    setPasswordFields({});
     const data = new FormData(form);
     try {
       const result = await changePassword(
@@ -386,7 +374,9 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
       form.reset();
       onPasswordChanged(result.detail);
     } catch (requestError) {
-      setPasswordError(errorMessage(requestError, "Unable to change password. Please try again."));
+      const fields = requestFieldErrors(requestError, ["current_password", "new_password", "new_password_confirmation"]);
+      setPasswordFields(fields);
+      setPasswordError(Object.keys(fields).length ? null : errorMessage(requestError, "Unable to change password. Please try again."));
     } finally {
       setPasswordBusy(false);
     }
@@ -403,48 +393,38 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
             <button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium disabled:opacity-60" disabled={profileBusy || emailBusy || passwordBusy} onClick={closeSettings} type="button">Back to account</button>
           </div>
         </div>
-        <form className="mt-6 space-y-4" onSubmit={submitProfile}>
-          <h3 className="text-lg font-semibold">Personal information</h3>
-          <label className="block min-w-0 text-sm font-medium">First name
-            <input className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" defaultValue={user.first_name} name="first_name" required />
-          </label>
-          <label className="block min-w-0 text-sm font-medium">Last name
-            <input className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" defaultValue={user.last_name} name="last_name" required />
-          </label>
-          <label className="block min-w-0 text-sm font-medium">Phone <span className="font-normal text-slate-500">(required for SMS messages)</span>
-            <input autoComplete="tel" className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" defaultValue={user.phone} inputMode="tel" name="phone" />
-          </label>
-          <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={profileBusy} type="submit">{profileBusy ? "Updating…" : "Update information"}</button>
-          {profileMessage && <p className="text-sm text-emerald-700" role="status">{profileMessage}</p>}
-          {profileError && <p className="text-sm text-red-700" role="alert">{profileError}</p>}
-        </form>
-        <form className="mt-6 space-y-4 border-t border-slate-200 pt-6" onSubmit={submitEmail}>
-          <h3 className="text-lg font-semibold">Email</h3>
+        <ValidationForm className="mt-6 space-y-4" onSubmit={submitProfile} fieldErrors={profileFields}
+          feedback={profileMessage ? { text: profileMessage, tone: "success" } : profileError ? { text: profileError, tone: "error" } : undefined}
+          actions={<><h3 className="text-lg font-semibold">Personal information</h3><button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={profileBusy} type="submit">{profileBusy ? "Updating…" : "Update information"}</button></>}>
+
+          <div className="min-w-0"><ValidationField label={<>First name</>}><input className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" defaultValue={user.first_name} name="first_name" required /></ValidationField></div>
+          <div className="min-w-0"><ValidationField label={<>Last name</>}><input className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" defaultValue={user.last_name} name="last_name" required /></ValidationField></div>
+          <div className="min-w-0"><ValidationField label={<>Phone <span className="font-normal text-slate-500">(required for SMS messages)</span></>}><input autoComplete="tel" className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" defaultValue={user.phone} inputMode="tel" name="phone" /></ValidationField></div>
+        </ValidationForm>
+        <ValidationForm className="mt-6 space-y-4 border-t border-slate-200 pt-6" onSubmit={submitEmail} fieldErrors={emailFields}
+          feedback={emailMessage ? { text: emailMessage, tone: "success" } : emailError ? { text: emailError, tone: "error" } : undefined}
+          actions={<><h3 className="text-lg font-semibold">Email</h3><button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={emailBusy} type="submit">{emailBusy ? "Changing…" : "Send verification to new email"}</button></>}>
+
           <p><span className="font-medium">Current email:</span> {user.email}</p>
-          <label className="block min-w-0 text-sm font-medium">New email
-            <input className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" name="email" required type="email" />
-          </label>
-          <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={emailBusy} type="submit">{emailBusy ? "Changing…" : "Send verification to new email"}</button>
-          {emailMessage && <p className="text-sm text-emerald-700" role="status">{emailMessage}</p>}
-          {emailError && <p className="text-sm text-red-700" role="alert">{emailError}</p>}
-        </form>
-        <form className="mt-6 space-y-4 border-t border-slate-200 pt-6" onSubmit={submitPassword}>
-          <h3 className="text-lg font-semibold">Password</h3>
+          <div className="min-w-0"><ValidationField label={<>New email</>}><input className="mt-1 w-full min-w-0 rounded-md border border-slate-300 px-3 py-2" name="email" required type="email" /></ValidationField></div>
+        </ValidationForm>
+        <ValidationForm className="mt-6 space-y-4 border-t border-slate-200 pt-6" onSubmit={submitPassword} fieldErrors={passwordFields}
+          feedback={passwordError ? { text: passwordError, tone: "error" } : undefined}
+          actions={<><h3 className="text-lg font-semibold">Password</h3><button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={passwordBusy} type="submit">{passwordBusy ? "Changing…" : "Change password"}</button></>}>
+
           <div>
             <label className="mb-1 block text-sm font-medium" htmlFor="account-current-password">Current password</label>
-            <PasswordInput autoComplete="current-password" id="account-current-password" name="current_password" required visibilityLabel="Hold to show current password" />
+            <ValidationField><PasswordInput autoComplete="current-password" id="account-current-password" name="current_password" required visibilityLabel="Hold to show current password" /></ValidationField>
           </div>
           <div>
             <label className="mb-1 block text-sm font-medium" htmlFor="account-new-password">New password</label>
-            <PasswordInput autoComplete="new-password" id="account-new-password" name="new_password" required visibilityLabel="Hold to show new password" />
+            <ValidationField><PasswordInput autoComplete="new-password" id="account-new-password" name="new_password" required visibilityLabel="Hold to show new password" /></ValidationField>
           </div>
           <div>
             <label className="mb-1 block text-sm font-medium" htmlFor="account-confirm-password">Confirm new password</label>
-            <PasswordInput autoComplete="new-password" id="account-confirm-password" name="new_password_confirmation" required visibilityLabel="Hold to show new password confirmation" />
+            <ValidationField><PasswordInput autoComplete="new-password" id="account-confirm-password" name="new_password_confirmation" required visibilityLabel="Hold to show new password confirmation" /></ValidationField>
           </div>
-          <button className="rounded-md bg-blue-700 px-4 py-2 font-medium text-white disabled:opacity-60" disabled={passwordBusy} type="submit">{passwordBusy ? "Changing…" : "Change password"}</button>
-          {passwordError && <p className="text-sm text-red-700" role="alert">{passwordError}</p>}
-        </form>
+        </ValidationForm>
       </section>
     );
   }
@@ -452,25 +432,13 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-semibold">Account</h2>
-          <p className="mt-2"><span className="font-medium">Username:</span> {user.username}</p>
-          <p><span className="font-medium">Name:</span> {[user.first_name, user.last_name].filter(Boolean).join(" ") || "Not set"}</p>
-          <p><span className="font-medium">Phone:</span> {user.phone || "Not set"}</p>
-          <p><span className="font-medium">Email:</span> {user.email}</p>
-          <p>
-            <span className="font-medium">Account status:</span>{" "}
-            {user.email_verified ? "Verified" : "Not Verified"}
-            {!user.email_verified && (
-              <button className="ml-3 text-sm font-medium text-blue-700 underline disabled:opacity-60" disabled={resendBusy} onClick={resendCurrentEmail} type="button">
-                {resendBusy ? "Sending…" : "Resend verification email"}
-              </button>
-            )}
-          </p>
-          {resendMessage && <p className="mt-2 text-sm text-emerald-700" role="status">{resendMessage}</p>}
-          {resendError && <p className="mt-2 text-sm text-red-700" role="alert">{resendError}</p>}
-        </div>
+        <h2 className="text-xl font-semibold">Account</h2>
         <div aria-label="Account actions" className="flex flex-wrap gap-3" role="group">
+          {!user.email_verified && (
+            <button className="text-sm font-medium text-blue-700 underline disabled:opacity-60" disabled={resendBusy} onClick={resendCurrentEmail} type="button">
+              {resendBusy ? "Sending…" : "Resend verification email"}
+            </button>
+          )}
           <button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium" onClick={() => { clearFeedback(); setSettingsOpen(true); }} type="button">Update account</button>
           {showManagementLink && (
             <ManageBusinessLink key={`${user.id}:${user.email}:${user.email_verified}`} request={request} />
@@ -481,6 +449,16 @@ function AccountPanel({ request, user, onUserChange, onPasswordChanged, onLogout
           <button className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium" onClick={() => { clearFeedback(); onClose(); }} type="button">Close</button>
         </div>
       </div>
+      {resendMessage && <Feedback tone="success" className="mt-2">{resendMessage}</Feedback>}
+      {resendError && <Feedback tone="error" className="mt-2">{resendError}</Feedback>}
+      <p className="mt-2"><span className="font-medium">Username:</span> {user.username}</p>
+      <p><span className="font-medium">Name:</span> {[user.first_name, user.last_name].filter(Boolean).join(" ") || "Not set"}</p>
+      <p><span className="font-medium">Phone:</span> {user.phone || "Not set"}</p>
+      <p><span className="font-medium">Email:</span> {user.email}</p>
+      <p>
+        <span className="font-medium">Account status:</span>{" "}
+        {user.email_verified ? "Verified" : "Not Verified"}
+      </p>
     </section>
   );
 }
@@ -508,10 +486,12 @@ function ManageBusinessLink({ request }: { request: AuthenticatedRequester }) {
 }
 
 function ManagementReadiness({ children, renderPage }: {
-  children: ReactNode;
+  children: (websiteTitle: string) => ReactNode;
   renderPage: (content: ReactNode) => ReactNode;
 }) {
-  const [readiness, setReadiness] = useState<"loading" | "uninitialized" | "ready" | "error">("loading");
+  const [readiness, setReadiness] = useState<
+    { state: "loading" | "uninitialized" | "error" } | { state: "ready"; websiteTitle: string }
+  >({ state: "loading" });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -519,25 +499,28 @@ function ManagementReadiness({ children, renderPage }: {
     getInstallationDescription(controller.signal)
       .then((description) => {
         if (!controller.signal.aborted) {
-          setReadiness(description.setupPending && description.uninitialized ? "uninitialized" : "ready");
+          setReadiness(description.setupPending && description.uninitialized ? { state: "uninitialized" } : {
+            state: "ready",
+            websiteTitle: (description.setupPending ? defaultWebsiteHeader : description.header).website_title,
+          });
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setReadiness("error");
+        if (!controller.signal.aborted) setReadiness({ state: "error" });
       });
     return () => controller.abort();
   }, [attempt]);
 
-  if (readiness === "ready") return children;
-  if (readiness === "loading") return renderPage(<p role="status">Checking installation readiness…</p>);
-  if (readiness === "uninitialized") return renderPage(<p>This site is currently being prepared.</p>);
+  if (readiness.state === "ready") return children(readiness.websiteTitle);
+  if (readiness.state === "loading") return renderPage(<p role="status">Checking installation readiness…</p>);
+  if (readiness.state === "uninitialized") return renderPage(<p>This site is currently being prepared.</p>);
   return renderPage(
     <div className="space-y-3">
-      <p role="alert">Management is temporarily unavailable. Try again.</p>
+      <Feedback tone="error">Management is temporarily unavailable. Try again.</Feedback>
       <button
         className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
         onClick={() => {
-          setReadiness("loading");
+          setReadiness({ state: "loading" });
           setAttempt((value) => value + 1);
         }}
         type="button"
@@ -713,12 +696,12 @@ function App() {
     authTrigger.current?.focus();
   }
 
-  function renderManagementPage(content: ReactNode, authorized = false) {
+  function renderManagementPage(content: ReactNode, authorized = false, websiteTitle = defaultWebsiteHeader.website_title) {
     return (
       <>
         <header className="border-b border-slate-200 bg-white">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-6">
-            <h1 className="text-2xl font-bold">Commerce Architect Management</h1>
+            <h1 className="min-w-0 break-words text-2xl font-bold">{websiteTitle} Management</h1>
             <div className="flex flex-wrap items-center gap-4">
               <a className="text-sm font-semibold text-blue-700 underline" href="/">View site</a>
               {authorized && user && accessToken && (
@@ -741,7 +724,7 @@ function App() {
           </div>
         </header>
         <main className="mx-auto max-w-6xl space-y-5 px-4 py-8 sm:px-6">
-          {sessionMessage && <p role={sessionMessageSuccess ? "status" : "alert"}>{sessionMessage}</p>}
+          {sessionMessage && <Feedback tone={sessionMessageSuccess ? "success" : "error"}>{sessionMessage}</Feedback>}
           {authorized && user && visiblePanel === "account" && (
             <AccountPanel
               request={authenticatedRequest}
@@ -762,7 +745,7 @@ function App() {
       <FirstOwnerAcceptancePage
         authPanel={
           <>
-            {sessionMessage && <p role="alert">{sessionMessage}</p>}
+            {sessionMessage && <Feedback tone="error">{sessionMessage}</Feedback>}
             <AuthPanel onLogin={completeLogin} signInOnly />
           </>
         }
@@ -779,14 +762,14 @@ function App() {
     );
   }
 
-  function managementContent() {
+  function managementContent(websiteTitle: string) {
+    const renderPage = (content: ReactNode, authorized = false) => renderManagementPage(content, authorized, websiteTitle);
     if (restoring || signingOut) {
-      return renderManagementPage(<p role="status">{restoring ? "Restoring your session…" : "Signing out…"}</p>);
+      return renderPage(<p role="status">{restoring ? "Restoring your session…" : "Signing out…"}</p>);
     }
     if (managementDenied) {
-      return renderManagementPage(
+      return renderPage(
         <div className="space-y-3">
-          <p role="alert">You do not have access to the management workspace.</p>
           <p>Sign out to use a different account.</p>
           <button
             className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
@@ -795,13 +778,13 @@ function App() {
           >
             Sign out
           </button>
+          <Feedback tone="error">You do not have access to the management workspace.</Feedback>
         </div>,
       );
     }
     if (restoreFailed) {
-      return renderManagementPage(
+      return renderPage(
         <div className="space-y-3">
-          <p role="alert">Your session could not be restored. Try again.</p>
           <button
             className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
             onClick={() => {
@@ -814,6 +797,7 @@ function App() {
           >
             Try again
           </button>
+          <Feedback tone="error">Your session could not be restored. Try again.</Feedback>
         </div>,
       );
     }
@@ -829,33 +813,33 @@ function App() {
             setSessionMessage("Sign in again before reauthenticating.");
             setSessionMessageSuccess(false);
           }}
-          renderPage={renderManagementPage}
+          renderPage={renderPage}
         />
       );
     }
-    return renderManagementPage(<AuthPanel onLogin={completeLogin} operator />);
+    return renderPage(<AuthPanel onLogin={completeLogin} operator />);
   }
 
   if (management) {
-    return <ManagementReadiness renderPage={renderManagementPage}>{managementContent()}</ManagementReadiness>;
+    return <ManagementReadiness renderPage={renderManagementPage}>{managementContent}</ManagementReadiness>;
   }
 
   const publicPanelVisible = !restoring && !signingOut && visiblePanel !== null;
   const authPanelOpen = publicPanelVisible && visiblePanel === "auth" && !user && !accessToken;
 
-  const renderPublicShell = (showControls: boolean, customerIdentityEnabled: boolean) => (
+  const renderPublicShell = (showControls: boolean, customerIdentityEnabled: boolean, header: WebsiteHeader) => (
     <>
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-start justify-between gap-4 px-4 py-5 sm:px-6">
-          <div>
-            <h1 className="text-2xl font-bold">Commerce Architect</h1>
-            {showControls && <p className="mt-1 text-sm text-slate-600">Authentication and catalog development surface</p>}
+          <div className="min-w-0 break-words">
+            <h1 className="text-2xl font-bold">{header.website_title}</h1>
+            {showControls && header.website_description && <p className="mt-1 text-sm text-slate-600">{header.website_description}</p>}
           </div>
           {showControls && customerIdentityEnabled && !restoring && !signingOut && (
             user && accessToken ? (
               <button
                 aria-expanded={visiblePanel === "account"}
-                className="text-sm font-semibold text-blue-700 underline"
+                className="max-w-[45%] shrink-0 break-words text-sm font-semibold text-blue-700 underline"
                 onClick={toggleAccountPanel}
                 type="button"
               >
@@ -865,7 +849,7 @@ function App() {
               <button
                 aria-controls="public-auth-panel"
                 aria-expanded={authPanelOpen}
-                className="text-sm font-semibold text-blue-700 underline"
+                className="max-w-[45%] shrink-0 break-words text-sm font-semibold text-blue-700 underline"
                 onClick={() => {
                   if (authPanelOpen) closeAuthPanel();
                   else {
@@ -884,12 +868,9 @@ function App() {
       </header>
       {showControls && customerIdentityEnabled && <main className="mx-auto max-w-6xl px-4 pt-8 sm:px-6" hidden={!publicPanelVisible}>
         {publicPanelVisible && sessionMessage && (
-          <p
-            className={`mb-4 text-sm ${sessionMessageSuccess ? "text-emerald-700" : "text-red-700"}`}
-            role={sessionMessageSuccess ? "status" : "alert"}
-          >
+          <Feedback className="mb-4" tone={sessionMessageSuccess ? "success" : "error"}>
             {sessionMessage}
-          </p>
+          </Feedback>
         )}
         {publicPanelVisible && visiblePanel === "account" && user && accessToken && (
           <AccountPanel

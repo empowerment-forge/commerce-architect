@@ -129,6 +129,12 @@ def verify_storefront(origin, expected=None, proxy_host=None):
         headers.update({"Host": proxy_host, "X-Forwarded-Proto": "https"})
     _, description, description_metadata = read_public_json(origin, DESCRIPTION_PATH, {200}, headers)
     status, products, products_metadata = read_public_json(origin, PRODUCTS_PATH, {200, 404}, headers)
+    if isinstance(description, dict) and {"website_title", "website_description"} & description.keys():
+        title = description.pop("website_title", None)
+        text = description.pop("website_description", None)
+        if (not isinstance(title, str) or not title.strip() or len(title) > 120
+                or not isinstance(text, str) or len(text) > 300):
+            raise SmokeFailure(f"Invalid public website header ({description_metadata})")
     if description == ELIGIBLE and status == 200 and isinstance(products, list):
         observed = "eligible"
     elif description == HIDDEN and status == 404 and products == UNAVAILABLE:

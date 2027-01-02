@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Feedback } from "./Feedback";
 
 import { resendVerification } from "../api/auth";
 import { ApiError } from "../api/client";
@@ -41,13 +42,8 @@ export function KnownEmailResend({ email }: KnownEmailResendProps) {
       <button className="text-sm font-medium text-blue-700 underline disabled:opacity-60" disabled={busy} onClick={resend} type="button">
         {busy ? "Requesting…" : "Didn't receive the email? Resend verification"}
       </button>
-      {(message || error) && (
-        <div className="mt-3">
-          {message && <p className="text-sm text-emerald-700" role="status">{message}</p>}
-          {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
-          <button className="mt-2 text-sm font-medium text-slate-600 underline" onClick={dismiss} type="button">Dismiss</button>
-        </div>
-      )}
+      {message && <Feedback tone="success" className="mt-3" onDismiss={dismiss}>{message}</Feedback>}
+      {error && <Feedback tone="error" className="mt-3" onDismiss={dismiss}>{error}</Feedback>}
     </div>
   );
 }

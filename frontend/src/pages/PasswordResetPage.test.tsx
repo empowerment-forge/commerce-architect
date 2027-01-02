@@ -27,7 +27,9 @@ describe("PasswordResetPage", () => {
     await user.type(screen.getByLabelText("New password"), "NewSecure123!");
     await user.type(screen.getByLabelText("Confirm password"), "different");
     await user.click(screen.getByRole("button", { name: "Change password" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Passwords do not match");
+    await screen.findByText(/Passwords do not match/);
+    expect(screen.getByLabelText("Confirm password", { exact: true })).toHaveAccessibleDescription(/Passwords do not match/);
+    expect(screen.getByLabelText("Confirm password", { exact: true })).toHaveFocus();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -40,7 +42,9 @@ describe("PasswordResetPage", () => {
     await user.type(screen.getByLabelText("New password"), "password");
     await user.type(screen.getByLabelText("Confirm password"), "password");
     await user.click(screen.getByRole("button", { name: "Change password" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("too common");
+    await screen.findByText(/too common/);
+    expect(screen.getByLabelText("New password", { exact: true })).toHaveAccessibleDescription(/too common/);
+    expect(screen.getByLabelText("New password", { exact: true })).toHaveFocus();
     expect(document.body).not.toHaveTextContent("secret-token");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });

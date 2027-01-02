@@ -1,4 +1,4 @@
-"""The versioned, ORM-independent Catalog Portability v1 schema.
+"""The versioned, ORM-independent Catalog Portability schema.
 
 This module deliberately contains no Django model or transport introspection.
 Later packets may use these contracts, but validation here has no side effects.
@@ -18,7 +18,13 @@ from typing import Any, Mapping
 FORMAT = "commerce-architect-catalog"
 FORMAT_VERSION = 1
 DOMAIN_SCHEMA = "product-commerce-catalog/1"
+TYPED_DOMAIN_SCHEMA = "product-commerce-catalog/2"
 ENTITY_VERSIONS = {"product": 1, "product_image": 1}
+DOMAIN_ENTITY_VERSIONS = {
+    DOMAIN_SCHEMA: ENTITY_VERSIONS,
+    TYPED_DOMAIN_SCHEMA: {"product": 2, "product_image": 1},
+}
+PRODUCT_TYPES = ("physical", "digital", "service")
 REQUIRED_FEATURES = (
     "embedded-images",
     "organization-scope",
@@ -61,6 +67,7 @@ MANIFEST_FIELDS = (
 FILE_DESCRIPTOR_FIELDS = ("path", "sha256", "size_bytes", "media_type")
 
 SKU_PATTERN = re.compile(r"[A-Z0-9][A-Z0-9._-]{0,63}\Z")
+PRICE_PATTERN = re.compile(r"(?:0|[1-9][0-9]{0,7})\.[0-9]{2}")
 UUID4_PATTERN = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z"
 )
@@ -201,10 +208,13 @@ def _uuid4(value: Any, path: str) -> str:
     return value
 
 
-def _validate_product(value: Any, index: int) -> str:
+def _validate_product(value: Any, index: int, *, typed: bool) -> str:
     path = f"products[{index}]"
     product = _object(value, path)
-    _exact_keys(product, PRODUCT_FIELDS, path)
+    fields = (*PRODUCT_FIELDS, "product_type") if typed else PRODUCT_FIELDS
+    _exact_keys(product, fields, path)
+    if typed and product["product_type"] not in PRODUCT_TYPES:
+        _fail(f"{path}.product_type", "must be physical, digital or service")
     portable_id = _uuid4(product["portable_id"], f"{path}.portable_id")
     sku = _string(product["sku"], f"{path}.sku")
     if not SKU_PATTERN.fullmatch(sku):
@@ -216,7 +226,7 @@ def _validate_product(value: Any, index: int) -> str:
     if len(description.encode("utf-8")) > MAX_DESCRIPTION_UTF8_BYTES:
         _fail(f"{path}.description", "must be at most 1 MiB in UTF-8")
     price = _string(product["price"], f"{path}.price")
-    if not re.fullmatch(r"(?:0|[1-9][0-9]{0,7})\.[0-9]{2}", price):
+    if not PRICE_PATTERN.fullmatch(price):
         _fail(f"{path}.price", "must be a canonical unsigned USD decimal")
     try:
         decimal_price = Decimal(price)
@@ -225,6 +235,8 @@ def _validate_product(value: Any, index: int) -> str:
     if not MIN_PRICE <= decimal_price <= MAX_PRICE:
         _fail(f"{path}.price", "is outside the v1 USD range")
     _integer(product["stock_quantity"], f"{path}.stock_quantity", minimum=0, maximum=MAX_STOCK_QUANTITY)
+    if typed and product["product_type"] != "physical" and product["stock_quantity"] != 0:
+        _fail(f"{path}.stock_quantity", "nonphysical products require zero stock")
     if not isinstance(product["status"], str) or product["status"] not in PRODUCT_STATUSES:
         _fail(f"{path}.status", "must be active or inactive")
     return portable_id
@@ -255,8 +267,11 @@ def _validate_product_image(value: Any, index: int, product_ids: set[str]) -> tu
     return image_id, product_id
 
 
-def validate_catalog(value: Any) -> None:
+def validate_catalog(value: Any, *, domain_schema: str = DOMAIN_SCHEMA) -> None:
     """Validate a decoded catalog.json document without mutating it."""
+    if domain_schema not in DOMAIN_ENTITY_VERSIONS:
+        _fail("manifest.domain_schema", "unsupported domain schema", ErrorCode.UNSUPPORTED_SCHEMA)
+    typed = domain_schema == TYPED_DOMAIN_SCHEMA
     catalog = _object(value, "catalog")
     _exact_keys(catalog, ("products", "product_images"), "catalog")
     if not isinstance(catalog["products"], list) or not isinstance(catalog["product_images"], list):
@@ -265,7 +280,7 @@ def validate_catalog(value: Any) -> None:
         _fail("catalog.products", "product limit exceeded", ErrorCode.LIMIT_EXCEEDED)
     if len(catalog["product_images"]) > MAX_PRODUCT_IMAGES:
         _fail("catalog.product_images", "image record limit exceeded", ErrorCode.LIMIT_EXCEEDED)
-    product_ids = [_validate_product(product, index) for index, product in enumerate(catalog["products"])]
+    product_ids = [_validate_product(product, index, typed=typed) for index, product in enumerate(catalog["products"])]
     if len(product_ids) != len(set(product_ids)):
         _fail("catalog.products", "duplicate product portable_id", ErrorCode.DUPLICATE_ID)
     image_ids_by_product: dict[str, set[str]] = {}
@@ -290,12 +305,12 @@ def validate_manifest(value: Any) -> None:
     """Validate the exact manifest contract; archive membership is T07."""
     manifest = _object(value, "manifest")
     _exact_keys(manifest, MANIFEST_FIELDS, "manifest")
-    if not isinstance(manifest["format"], str) or not isinstance(manifest["domain_schema"], str) or manifest["format"] != FORMAT or manifest["domain_schema"] != DOMAIN_SCHEMA:
+    if not isinstance(manifest["format"], str) or not isinstance(manifest["domain_schema"], str) or manifest["format"] != FORMAT or manifest["domain_schema"] not in DOMAIN_ENTITY_VERSIONS:
         _fail("manifest", "unsupported format or domain schema", ErrorCode.UNSUPPORTED_SCHEMA)
     if isinstance(manifest["format_version"], bool) or not isinstance(manifest["format_version"], int) or manifest["format_version"] != FORMAT_VERSION:
         _fail("manifest.format_version", "unsupported format version", ErrorCode.UNSUPPORTED_SCHEMA)
     entity_versions = manifest["entity_versions"]
-    if not isinstance(entity_versions, dict) or entity_versions != ENTITY_VERSIONS or any(
+    if not isinstance(entity_versions, dict) or entity_versions != DOMAIN_ENTITY_VERSIONS[manifest["domain_schema"]] or any(
         isinstance(version, bool) or not isinstance(version, int) for version in entity_versions.values()
     ):
         _fail("manifest.entity_versions", "unsupported entity versions", ErrorCode.UNSUPPORTED_SCHEMA)

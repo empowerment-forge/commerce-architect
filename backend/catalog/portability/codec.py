@@ -1,4 +1,4 @@
-"""Pure canonical JSON and ZIP codec for Catalog Portability v1."""
+"""Pure canonical JSON and ZIP codec for Catalog Portability."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ def _descriptor_map(manifest: dict) -> dict[str, dict]:
 def encode_package(manifest: dict, catalog: dict, media: Mapping[str, bytes]) -> bytes:
     """Build canonical stored-only ZIP bytes without accessing Django or storage."""
     validate_manifest(manifest)
-    validate_catalog(catalog)
+    validate_catalog(catalog, domain_schema=manifest["domain_schema"])
     catalog_bytes = canonical_json_bytes(catalog)
     manifest_bytes = canonical_json_bytes(manifest)
     if len(manifest_bytes) > MANIFEST_LIMIT_BYTES:
@@ -134,7 +134,7 @@ def decode_package(source) -> CatalogPackage:
     manifest = archive.json_members["manifest.json"]
     catalog = archive.json_members["catalog.json"]
     validate_manifest(manifest)
-    validate_catalog(catalog)
+    validate_catalog(catalog, domain_schema=manifest["domain_schema"])
     descriptors = _descriptor_map(manifest)
     actual_media = {path: data for path, data in archive.members.items() if path.startswith("media/")}
     expected = {path for path in descriptors if path not in {"manifest.json", "catalog.json"}}

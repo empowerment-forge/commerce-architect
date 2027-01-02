@@ -679,7 +679,9 @@ describe("App authentication flow", () => {
 
     await user.type(screen.getByLabelText("New email"), "taken@example.com");
     await user.click(screen.getByRole("button", { name: "Send verification to new email" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
+    await screen.findByText(/already exists/);
+    expect(screen.getByLabelText("New email", { exact: true })).toHaveAccessibleDescription(/already exists/);
+    expect(screen.getByLabelText("New email", { exact: true })).toHaveFocus();
 
     await user.clear(screen.getByLabelText("New email"));
     await user.type(screen.getByLabelText("New email"), "corrected@example.com");
@@ -699,7 +701,7 @@ describe("App authentication flow", () => {
     render(<App />);
 
     await user.click(await screen.findByRole("button", { name: "alice" }));
-    const identity = screen.getByRole("heading", { name: "Account" }).parentElement;
+    const identity = screen.getByRole("heading", { name: "Account" }).closest("section");
     expect(identity).toHaveTextContent("Username: alice");
     expect(identity).toHaveTextContent("Name: Alice Architect");
     expect(identity).toHaveTextContent("Phone: +1 317 555 0123");
@@ -786,7 +788,9 @@ describe("App authentication flow", () => {
     await user.type(screen.getByLabelText("New password"), "OtherSecure456!");
     await user.type(screen.getByLabelText("Confirm new password"), "OtherSecure456!");
     await user.click(screen.getByRole("button", { name: "Change password" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Current password is incorrect");
+    await screen.findByText(/Current password is incorrect/);
+    expect(screen.getByLabelText("Current password", { exact: true })).toHaveAccessibleDescription(/Current password is incorrect/);
+    expect(screen.getByLabelText("Current password", { exact: true })).toHaveFocus();
     expect(screen.getByRole("button", { name: "alice" })).toBeInTheDocument();
 
     await user.clear(screen.getByLabelText("Current password"));

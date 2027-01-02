@@ -65,10 +65,13 @@ def test_final_migration_rejects_unresolved_populated_rows():
 @pytest.mark.django_db(transaction=True)
 def test_reviewed_bootstrap_preserves_identity_and_existing_fields():
     executor = MigrationExecutor(connection)
-    executor.migrate(_target(executor, "0002_prepare_catalog_portability"))
-    apps = executor.loader.project_state(
-        _target(executor, "0002_prepare_catalog_portability")
-    ).apps
+    organization_targets = executor.loader.graph.leaf_nodes("organizations")
+    previous = ("catalog", "0002_prepare_catalog_portability")
+    current = ("catalog", "0003_enforce_catalog_foundation")
+    executor.migrate([previous])
+    executor = MigrationExecutor(connection)
+    executor.migrate(organization_targets)
+    apps = executor.loader.project_state([previous, *organization_targets]).apps
     LegacyOrganization = apps.get_model("organizations", "Organization")
     LegacyProduct = apps.get_model("catalog", "Product")
     organization = LegacyOrganization.objects.create(name="Reviewed Organization")
@@ -90,10 +93,8 @@ def test_reviewed_bootstrap_preserves_identity_and_existing_fields():
     plan = apply_mapping(mapping, organization.pk, mapping_fingerprint(mapping))
     assert plan.assignments == ((product.pk, "LEGACY-1", 0),)
     executor = MigrationExecutor(connection)
-    executor.migrate(_target(executor, "0003_enforce_catalog_foundation"))
-    apps = executor.loader.project_state(
-        _target(executor, "0003_enforce_catalog_foundation")
-    ).apps
+    executor.migrate([current])
+    apps = executor.loader.project_state([current, *organization_targets]).apps
     migrated = apps.get_model("catalog", "Product").objects.get(pk=product.pk)
     assert migrated.portable_id == portable_id
     assert migrated.created_at == created_at

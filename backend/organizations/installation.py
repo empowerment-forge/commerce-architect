@@ -13,6 +13,12 @@ class InstallationAssociationConflict(Exception):
     """The installation already has a different primary Organization."""
 
 
+def get_primary_organization_id():
+    return InstallationConfiguration.objects.filter(pk=InstallationConfiguration.SINGLETON_ID).values_list(
+        "primary_organization_id", flat=True,
+    ).first()
+
+
 def get_primary_organization():
     try:
         configuration = InstallationConfiguration.objects.select_related(

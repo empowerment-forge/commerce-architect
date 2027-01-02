@@ -152,3 +152,16 @@ def _operator_contexts_for_user(user):
             yield _resolve_membership(user, organization_id, ORGANIZATION_VIEW)
         except OperatorAuthorizationDenied:
             continue
+
+
+def lock_operator_write(request, organization_id):
+    """Acquire the operator identity and scope locks inside a write transaction."""
+    actor = get_user_model().objects.select_for_update().filter(pk=request.user.pk).first()
+    if actor is None:
+        _deny()
+    AccountSecurityState.objects.select_for_update().filter(user=actor).first()
+    organization = Organization.objects.select_for_update().filter(pk=organization_id).first()
+    if organization is None:
+        _deny()
+    OrganizationMembership.objects.select_for_update().filter(organization=organization, user=actor).first()
+    return actor, organization

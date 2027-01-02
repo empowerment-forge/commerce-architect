@@ -16,7 +16,7 @@ from organizations.models import Organization
 def restore_catalog_schema():
     executor = MigrationExecutor(connection)
     executor.migrate([
-        ("organizations", "0001_initial"),
+        *executor.loader.graph.leaf_nodes("organizations"),
         ("catalog", "0005_catalog_operation_receipt"),
     ])
 

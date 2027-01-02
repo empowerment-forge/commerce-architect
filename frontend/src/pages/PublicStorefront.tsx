@@ -1,16 +1,19 @@
 import { useCallback, useLayoutEffect, useState } from "react";
+import { Feedback } from "../components/Feedback";
 import type { ReactNode } from "react";
 
-import { getInstallationDescription, getPublicCustomerIdentity } from "../api/storefront";
+import type { WebsiteHeader } from "../api/storefront";
+import { defaultWebsiteHeader, getInstallationDescription, getPublicCustomerIdentity } from "../api/storefront";
 import { ProductListPage } from "./ProductListPage";
 
 type StorefrontView = "loading" | "setup" | "empty" | "products" | "error";
 
 export function PublicStorefront({ renderShell }: {
-  renderShell?: (showControls: boolean, customerIdentityEnabled: boolean) => ReactNode;
+  renderShell?: (showControls: boolean, customerIdentityEnabled: boolean, header: WebsiteHeader) => ReactNode;
 }) {
   const [customerIdentityEnabled, setCustomerIdentityEnabled] = useState(false);
   const hasShell = Boolean(renderShell);
+  const [header, setHeader] = useState(defaultWebsiteHeader);
   const [view, setView] = useState<StorefrontView>("loading");
   const [load, setLoad] = useState({ attempt: 0, recheck: false });
 
@@ -20,7 +23,10 @@ export function PublicStorefront({ renderShell }: {
     getInstallationDescription(signal).then((description) => {
       if (signal.aborted) return;
       if (description.setupPending) setView("setup");
-      else setView(description.showProducts ? (load.recheck ? "error" : "products") : "empty");
+      else {
+        setHeader(description.header);
+        setView(description.showProducts ? (load.recheck ? "error" : "products") : "empty");
+      }
     }).catch(() => {
       if (!signal.aborted) setView("error");
     });
@@ -50,7 +56,7 @@ export function PublicStorefront({ renderShell }: {
 
   return (
     <>
-      {renderShell?.(view !== "setup" && (view !== "loading" || load.attempt > 0), customerIdentityEnabled)}
+      {renderShell?.(view !== "setup" && (view !== "loading" || load.attempt > 0), customerIdentityEnabled, header)}
       {view === "setup" && (
         <main className="mx-auto max-w-6xl space-y-3 px-4 py-12 sm:px-6">
           <h2 className="text-2xl font-semibold">Coming soon</h2>
@@ -64,7 +70,6 @@ export function PublicStorefront({ renderShell }: {
             <p role="status">Loading storefront…</p>
           ) : (
             <>
-              <p role="alert">Unable to load the storefront right now.</p>
               <button
                 className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium"
                 onClick={() => reload(false)}
@@ -72,6 +77,7 @@ export function PublicStorefront({ renderShell }: {
               >
                 Try again
               </button>
+              <Feedback tone="error">Unable to load the storefront right now.</Feedback>
             </>
           )}
         </main>
