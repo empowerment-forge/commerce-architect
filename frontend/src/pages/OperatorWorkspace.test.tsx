@@ -922,7 +922,7 @@ describe("Management Products", () => {
     window.history.replaceState({}, "", "/manage");
   });
 
-  it("navigates in area order, searches and pages, and opens read-only service records for staff", async () => {
+  it("navigates in area order, searches and pages, and opens service records without edit controls for staff", async () => {
     const service = { ...widget, name: "Garden Service", sku: "SERVICE", product_type: "service" };
     const product = vi.fn((url: string, init?: RequestInit) => {
       if (url === productDetail) return reply(service);
@@ -1020,7 +1020,7 @@ describe("Management Products", () => {
     const posts = products.mock.calls.filter(([, init]) => init?.method === "POST");
     expect(posts).toHaveLength(2);
     expect(JSON.parse(String(posts[1][1]?.body))).toEqual({
-      name: widget.name, sku: widget.sku, price: widget.price, stock_quantity: 0, description: "", is_active: true,
+      name: widget.name, sku: widget.sku, price: widget.price, product_type: "physical", stock_quantity: 0, description: "", is_active: true,
     });
     saved = { ...widget, description: "", is_active: true };
     await act(async () => pending.resolve(reply(saved, 201)));
@@ -1116,4 +1116,58 @@ describe("Management Products", () => {
     expect(await screen.findByText("This product is unavailable.")).toBeVisible();
     expect(screen.getByRole("heading", { name: "Products" })).toHaveFocus();
   });
+});
+
+it("edits catalog types and requires confirmation before clearing stored stock", async () => {
+  window.history.replaceState({}, "", "/manage");
+  let saved: { product_type: string; stock_quantity: number; name: string } & Omit<
+    typeof widget, "product_type" | "stock_quantity" | "name"
+  > = { ...widget, stock_quantity: 7 };
+  const products = vi.fn((url: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") {
+      saved = { ...saved, ...JSON.parse(String(init.body)) };
+      return reply(saved);
+    }
+    return url === productDetail ? reply(saved) : reply({ results: [saved], page: 1, has_more: false });
+  });
+  mockSession({ access: () => reply({ organizations: [withProducts] }), products });
+  render(<App />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Products" }));
+  await user.click(await screen.findByRole("button", { name: widget.name }));
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  expect(screen.getByLabelText("Product type")).toHaveValue("physical");
+  expect(screen.getByLabelText("Stock quantity")).toHaveValue("7");
+  await user.selectOptions(screen.getByLabelText("Product type"), "digital");
+  expect(screen.queryByLabelText("Stock quantity")).toBeNull();
+  const clear = screen.getByRole("checkbox", { name: "Clear stored stock on save" });
+  const save = screen.getByRole("button", { name: "Save product" });
+  await user.click(save);
+  expect(clear).toHaveFocus();
+  expect(clear).toHaveAttribute("aria-invalid", "true");
+  expect(products.mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(false);
+  await user.click(clear);
+  await user.click(save);
+  expect(await screen.findByText("Not applicable")).toBeVisible();
+  expect(screen.getByText("Digital", { exact: true })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  await user.selectOptions(screen.getByLabelText("Product type"), "service");
+  expect(screen.queryByLabelText("Stock quantity")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Save product" }));
+  expect(await screen.findByText("Service", { exact: true })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  await user.selectOptions(screen.getByLabelText("Product type"), "physical");
+  const stock = screen.getByLabelText("Stock quantity");
+  expect(stock).toHaveValue("");
+  await user.click(screen.getByRole("button", { name: "Save product" }));
+  expect(stock).toHaveFocus();
+  await user.type(stock, "0");
+  await user.click(screen.getByRole("button", { name: "Save product" }));
+  expect(await screen.findByText("Physical", { exact: true })).toBeVisible();
+  expect(products.mock.calls.filter(([, options]) => options?.method === "PATCH").map(([, options]) =>
+    JSON.parse(String(options?.body)))).toEqual([
+    { product_type: "digital", stock_quantity: 0 },
+    { product_type: "service" },
+    { product_type: "physical", stock_quantity: 0 },
+  ]);
 });

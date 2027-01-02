@@ -1,17 +1,20 @@
 import type { AuthenticatedRequester } from "./client";
 
+export const productTypes = { physical: "Physical", digital: "Digital", service: "Service" } as const;
+export type ProductType = keyof typeof productTypes;
+
 export type ProductInput = {
   name: string;
   description: string;
   sku: string;
   price: string;
+  product_type: ProductType;
   stock_quantity: number;
   is_active: boolean;
 };
 
 export type ProductSummary = Omit<ProductInput, "description"> & {
   portable_id: string;
-  product_type: "physical" | "service";
 };
 export type OperatorProduct = ProductSummary & Pick<ProductInput, "description"> & {
   created_at: string;

@@ -127,6 +127,7 @@ def _bounded_errors(errors: list[PlanError]) -> tuple[tuple[PlanError, ...], int
 def _product_snapshot(product: Product) -> dict[str, Any]:
     return {
         "portable_id": str(product.portable_id),
+        **({"product_type": product.product_type} if product.product_type != "physical" else {}),
         "sku": product.sku,
         "name": product.name,
         "description": product.description,
@@ -143,13 +144,6 @@ def _capture_target_rows_locked(
     products = list(
         Product.objects.filter(organization_id=organization_id).order_by("portable_id")
     )
-    for product in products:
-        if product.product_type != "physical":
-            raise CatalogPackageError(
-                ErrorCode.UNSUPPORTED_SCHEMA,
-                "target contains an unsupported service Product",
-                path=f"products[{product.portable_id}].product_type",
-            )
     product_ids = {product.pk: str(product.portable_id) for product in products}
     images = list(
         ProductImage.objects.filter(product__organization_id=organization_id)
@@ -288,7 +282,7 @@ def compute_target_digest(organization_id, *, storage_adapter=None) -> str:
 def _package_parts(package, package_sha256: str | None):
     if isinstance(package, CatalogPackage):
         validate_manifest(package.manifest)
-        validate_catalog(package.catalog)
+        validate_catalog(package.catalog, domain_schema=package.manifest["domain_schema"])
         from catalog.portability.codec import encode_package
 
         encoded = encode_package(package.manifest, package.catalog, package.media)
@@ -348,6 +342,9 @@ def _product_changes(target: dict[str, Any], incoming: dict[str, Any], inventory
     for field in ("sku", "name", "description", "price", "status"):
         if target[field] != incoming[field]:
             changes[field] = incoming[field]
+    incoming_type = incoming.get("product_type", "physical")
+    if target.get("product_type", "physical") != incoming_type:
+        changes["product_type"] = incoming_type
     incoming_stock = incoming["stock_quantity"]
     stock_preserved = inventory_policy == "preserve"
     if inventory_policy == "restore-snapshot" and target["stock_quantity"] != incoming_stock:
@@ -423,6 +420,11 @@ def _make_plan(
                 )
             )
         else:
+            if incoming.get("product_type", "physical") != "physical" and target_product["stock_quantity"]:
+                errors.append(_error(
+                    ErrorCode.OPERATION_NOT_ALLOWED, f"products[{index}].stock_quantity",
+                    "clear existing target stock before importing a nonphysical product",
+                ))
             changes, incoming_stock, stock_preserved = _product_changes(
                 target_product,
                 incoming,

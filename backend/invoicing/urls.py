@@ -5,6 +5,7 @@ from . import views
 
 urlpatterns = [
     path("", views.CollectionView.as_view(), name="invoice-list"),
+    path("catalog/search/", views.CatalogSearchView.as_view(), name="invoice-catalog-search"),
     path("search/", views.SearchView.as_view(), name="invoice-search"),
     path("settings/", views.SettingsView.as_view(), name="invoice-settings"),
     path("settings/graphic/", views.GraphicView.as_view(), name="invoice-graphic"),

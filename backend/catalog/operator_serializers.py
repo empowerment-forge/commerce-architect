@@ -8,7 +8,7 @@ from organizations.operator_serializers import SearchInput, StrictFields, Strict
 
 from .models import Product
 from .portability.schema import (
-    MAX_DESCRIPTION_UTF8_BYTES, MAX_NAME_CHARS, MAX_STOCK_QUANTITY, PRICE_PATTERN, SKU_PATTERN,
+    MAX_DESCRIPTION_UTF8_BYTES, MAX_NAME_CHARS, MAX_STOCK_QUANTITY, PRICE_PATTERN, PRODUCT_TYPES, SKU_PATTERN,
 )
 
 
@@ -31,7 +31,8 @@ class ProductInput(StrictFields):
     description = Text(required=False, allow_blank=True, trim_whitespace=False)
     sku = Text(trim_whitespace=False)
     price = Text(trim_whitespace=False)
-    stock_quantity = StrictInteger(min_value=0, max_value=MAX_STOCK_QUANTITY)
+    product_type = Text(required=False, trim_whitespace=False)
+    stock_quantity = StrictInteger(min_value=0, max_value=MAX_STOCK_QUANTITY, required=False)
     is_active = StrictBoolean(required=False)
 
     def validate_description(self, value):
@@ -49,9 +50,22 @@ class ProductInput(StrictFields):
             raise serializers.ValidationError("Enter a USD price from 0.00 to 99999999.99 with two decimal places.")
         return Decimal(value)
 
+    def validate_product_type(self, value):
+        if value not in PRODUCT_TYPES:
+            raise serializers.ValidationError("Choose Physical, Digital or Service.")
+        return value
+
     def validate(self, attrs):
         if self.partial and not attrs:
             raise serializers.ValidationError("Enter at least one field to update.")
+        previous = self.instance
+        product_type = attrs.get("product_type", previous.product_type if previous else "physical")
+        stock = attrs.get("stock_quantity", previous.stock_quantity if previous else 0)
+        if product_type == "physical" and (previous is None or previous.product_type != "physical"):
+            if "stock_quantity" not in attrs:
+                raise serializers.ValidationError({"stock_quantity": ["Enter stock quantity for a physical product."]})
+        if product_type != "physical" and stock != 0:
+            raise serializers.ValidationError({"stock_quantity": ["Clear stock before saving a nonphysical product."]})
         return attrs
 
 

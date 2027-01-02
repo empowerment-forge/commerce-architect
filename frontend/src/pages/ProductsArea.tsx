@@ -2,7 +2,7 @@ import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { ApiError, SessionExpiredError } from "../api/client";
 import type { AuthenticatedRequester } from "../api/client";
-import { operatorProductsApi } from "../api/operatorProducts";
+import { operatorProductsApi, productTypes } from "../api/operatorProducts";
 import type { OperatorProduct, ProductInput, ProductPage, ProductSummary } from "../api/operatorProducts";
 import { Feedback } from "../components/Feedback";
 import type { FormMessage } from "../components/ValidationForm";
@@ -22,8 +22,9 @@ type Props = {
 
 function productValues(product: ProductSummary) {
   return [
-    product.sku, product.product_type === "service" ? "Service" : "Physical",
-    `$${product.price}`, product.stock_quantity, product.is_active ? "Active" : "Inactive",
+    product.sku, productTypes[product.product_type],
+    `$${product.price}`, product.product_type === "physical" ? product.stock_quantity : "Not applicable",
+    product.is_active ? "Active" : "Inactive",
   ];
 }
 
@@ -127,8 +128,6 @@ export function ProductsArea({ organizationId, permissions, request, onAuthoriza
           : "Product could not be saved. Search by SKU to verify the outcome before trying again.";
         if (error instanceof ApiError && error.body.code === "catalog_busy") {
           text = "The catalog is busy. Refresh the product data and try again.";
-        } else if (error instanceof ApiError && error.body.code === "product_type_read_only") {
-          text = "Service products are read-only. Return to the list and reopen the product.";
         }
         setNotice({ tone: "error", text });
       }
@@ -205,7 +204,7 @@ export function ProductsArea({ organizationId, permissions, request, onAuthoriza
         <Feedback tone="error">Products could not be loaded.</Feedback>
       </>}
       {location.kind === "detail" && <>
-        {canEdit && location.product.product_type === "physical" &&
+        {canEdit &&
           <button className={productButton} type="button" onClick={() => go({ kind: "form", product: location.product })}>Edit</button>}
         <dl className="space-y-3">
           {[...productValues(location.product), location.product.description].map((value, index) =>

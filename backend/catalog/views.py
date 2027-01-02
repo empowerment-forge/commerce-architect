@@ -25,7 +25,6 @@ class ProductListView(PublicStorefrontView):
         products = scoped_products(
             eligibility.organization_id,
             active_only=True,
-            physical_only=True,
         ).prefetch_related(
             Prefetch("images", queryset=images, to_attr="presentation_images")
         )

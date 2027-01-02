@@ -22,7 +22,6 @@ class ProductAdmin(admin.ModelAdmin):
             return self.model.objects.none()
         return super().get_queryset(request).filter(
             organization_id=organization.pk,
-            product_type="physical",
         )
 
     def save_model(self, request, obj, form, change):

@@ -36,6 +36,28 @@ Use a conventional business invoice layout:
 
 Calculate USD totals from the line items and operator-entered adjustments. A discount can be a fixed amount or a percentage of the subtotal. Tax can be a fixed amount or a percentage of the discounted subtotal. Operators select each mode and enter its value. Preserve the mode, input and calculated amount.
 
+### 3.1. Catalog line selection
+
+Draft editors can add a line manually or search the active catalog for the
+selected organization. Choosing a Physical, Digital or Service item copies its
+name and USD price into a line with quantity one. The line uses the existing
+default taxable designation. Operators can edit its description, price,
+quantity, taxable designation and discount.
+
+`POST /api/operator/organizations/{organization_id}/invoices/catalog/search/`
+requires the existing invoice view and edit grants and returns private,
+non-cacheable JSON. Send `{"query": "item or SKU", "page": 1}`. The query is
+required, accepts up to 255 characters and is trimmed. An empty query lists
+active items. Page defaults to 1. The response contains `results`, `page` and
+`has_more`, with up to 50 items ordered by case-insensitive name and portable
+ID. Each result contains only `name`, `sku`, `product_type` and a two-decimal
+`price`. Lookup is available while Product Commerce is disabled or hidden.
+
+The draft saves the copied values through the existing invoice line contract.
+Catalog changes do not alter saved invoices or their issued PDF bytes.
+Selection leaves inventory and fulfillment unchanged.
+[Catalog selection requirements](../operator-experience/capabilities/product/PRD-01-ENH-01.md)
+
 ## 4. Invoice numbering
 
 - Maintain an immutable internal identifier separate from the customer-facing invoice number.
