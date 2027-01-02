@@ -2,18 +2,18 @@
 
 ## Purpose
 
-Deliver application releases, dependency maintenance and emergency corrections independently, safely and efficiently. Production maintenance must not require promotion of unrelated development functionality.
+Deliver application releases, dependency maintenance and emergency corrections independently. Production maintenance must be able to ship from the current production baseline while unrelated development work stays on `develop`.
 
 ## Design principles
 
-- Preserve protected branches, explicit production authorization, immutable artifact identity and auditable deployment evidence.
-- Distinguish feature promotion from production maintenance; route workflows according to authorized source and purpose.
-- Build once and promote verified artifacts. Reuse applicable validation evidence rather than repeating equivalent work.
-- Synchronize production changes into development without losing in-flight work.
-- Formal release tags are optional.
+- Keep production source admission, approval and deployment tied to the exact reviewed candidate. Protect the release controls independently of candidate code.
+- Retain the `develop`-to-`main` feature path and its development acceptance evidence. Give production maintenance its own evidence and optional isolated acceptance path.
+- Build once per eligible candidate and promote the validated digest pair. Reuse evidence when its inputs and policy still match.
+- Treat merge, verified deployment and synchronization as distinct milestones. A successful production release is operationally complete when `develop` contains the production merge and retains the fix and concurrent development work.
+- Keep release tags optional. Record the source, approvals, merge and deployed artifacts independently of tags.
 
 ## Requirements
 
 - [REL-01 — Independent production maintenance and emergency delivery](REL-01.md)
 
-The existing [Build and Deployment Contract](../../../BUILD_DEPLOY.md) remains the operational authority until the implementation of REL-01 updates it.
+The [Build and Deployment Contract](../../../BUILD_DEPLOY.md) governs current operations. REL-01 is a proposed change. Activate it through the existing protected release process after verifying the new controls and publishing the corresponding contract update.
