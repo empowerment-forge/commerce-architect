@@ -5,7 +5,7 @@ updates:
     target-branch: develop
     schedule:
       interval: monthly
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     groups:
       routine-npm-runtime:
         # Keep React, React DOM, and their TypeScript declarations together.
@@ -33,7 +33,7 @@ updates:
     target-branch: develop
     schedule:
       interval: monthly
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     groups:
       routine-pip-test-tooling:
         # The shared requirements file contains runtime and test dependencies.
@@ -61,7 +61,7 @@ updates:
     target-branch: develop
     schedule:
       interval: monthly
-    open-pull-requests-limit: 1
+    open-pull-requests-limit: 0
     groups:
       routine-actions-updates:
         patterns:
